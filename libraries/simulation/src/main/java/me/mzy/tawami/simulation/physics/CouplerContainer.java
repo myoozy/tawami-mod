@@ -42,7 +42,32 @@ public final class CouplerContainer {
 
     private final Map<String, List<Integer>> breakGroupToCouplers = new HashMap<>();
     private final Map<String, List<Integer>> latchGroups = new HashMap<>();
+    private final Map<String, GroupForces> groupForceConfig = new HashMap<>();
+    private final Map<String, Float> openForceRemaining = new HashMap<>();
+    private final Map<String, Float> closeForceRemaining = new HashMap<>();
     private boolean[] attachedNodeMask = new boolean[0];
+
+    private record GroupForces(float openMagnitude, float openDuration,
+                               float closeMagnitude, float closeDuration) {
+    }
+
+    /** Installs authored advancedCouplerControl opening/closing forces for a latch group. */
+    public void configureLatchGroupForces(String group, float openMagnitude, float openDuration,
+                                          float closeMagnitude, float closeDuration) {
+        String key = normalizeGroup(group);
+        if (key == null) return;
+        float openMag = positive(openMagnitude);
+        float openDur = positive(openDuration);
+        float closeMag = positive(closeMagnitude);
+        float closeDur = positive(closeDuration);
+        if ((openMag > 0.0f && openDur > 0.0f) || (closeMag > 0.0f && closeDur > 0.0f)) {
+            groupForceConfig.put(key, new GroupForces(openMag, openDur, closeMag, closeDur));
+        }
+    }
+
+    private static float positive(float value) {
+        return Float.isFinite(value) && value > 0.0f ? value : 0.0f;
+    }
 
     /** Derived scratch, refreshed after internal integration before each soft-contact solve. */
     void prepareSelfCollisionMask() {
@@ -134,6 +159,18 @@ public final class CouplerContainer {
         List<Integer> indices = latchGroups.get(group);
         if (indices == null) return false;
         boolean engaged = isLatchGroupEngaged(group);
+        GroupForces forces = groupForceConfig.get(normalizeGroup(group));
+        if (engaged) {
+            closeForceRemaining.remove(group);
+            if (forces != null && forces.openMagnitude > 0.0f && forces.openDuration > 0.0f) {
+                openForceRemaining.put(group, forces.openDuration);
+            }
+        } else {
+            openForceRemaining.remove(group);
+            if (forces != null && forces.closeMagnitude > 0.0f && forces.closeDuration > 0.0f) {
+                closeForceRemaining.put(group, forces.closeDuration);
+            }
+        }
         for (int index : indices) {
             if (state[index] == BROKEN) continue;
             if (!engaged) {
@@ -158,6 +195,79 @@ public final class CouplerContainer {
             released |= state[index] == RELEASED || state[index] == OPEN;
         }
         return released;
+    }
+
+    /**
+     * Applies BeamNG advancedCouplerControl {@code openForceMagnitude} /
+     * {@code closeForceMagnitude} forces along each released latch pair's axis.
+     * Opening pushes the two nodes apart; closing pulls them together.
+     */
+    void applyLatchGroupForces(NodeContainer nodes, float dt) {
+        if (!(dt > 0.0f) || !Float.isFinite(dt)) return;
+        if (openForceRemaining.isEmpty() && closeForceRemaining.isEmpty()) return;
+        applyGroupForceTimers(openForceRemaining, true, nodes, dt);
+        applyGroupForceTimers(closeForceRemaining, false, nodes, dt);
+    }
+
+    private void applyGroupForceTimers(Map<String, Float> timers, boolean opening,
+                                       NodeContainer nodes, float dt) {
+        var iterator = timers.entrySet().iterator();
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
+            String group = entry.getKey();
+            GroupForces forces = groupForceConfig.get(group);
+            if (forces == null) {
+                iterator.remove();
+                continue;
+            }
+            float magnitude = opening ? forces.openMagnitude : forces.closeMagnitude;
+            float remaining = entry.getValue();
+            if (!(magnitude > 0.0f) || remaining <= 0.0f) {
+                iterator.remove();
+                continue;
+            }
+            float scale = Math.min(1.0f, remaining / dt);
+            boolean applied = false;
+            List<Integer> indices = latchGroups.get(group);
+            if (indices != null) {
+                for (int index : indices) {
+                    byte stateValue = state[index];
+                    if (stateValue == BROKEN) continue;
+                    if (opening) {
+                        if (stateValue == ATTACHED || stateValue == LATCHING) continue;
+                    } else if (stateValue == ATTACHED) {
+                        continue;
+                    }
+                    int n1 = node1[index], n2 = node2[index];
+                    if (!(nodes.mass[n1] > PhysicsWorld.KINDA_SMALL_NUMBER)
+                            || !(nodes.mass[n2] > PhysicsWorld.KINDA_SMALL_NUMBER)) continue;
+                    float dx = nodes.posX[n2] - nodes.posX[n1];
+                    float dy = nodes.posY[n2] - nodes.posY[n1];
+                    float dz = nodes.posZ[n2] - nodes.posZ[n1];
+                    float distSq = dx * dx + dy * dy + dz * dz;
+                    if (!(distSq > PhysicsWorld.KINDA_SMALL_NUMBER * PhysicsWorld.KINDA_SMALL_NUMBER)) continue;
+                    float invDist = 1.0f / (float) Math.sqrt(distSq);
+                    float f = magnitude * scale;
+                    float fx = dx * invDist * f;
+                    float fy = dy * invDist * f;
+                    float fz = dz * invDist * f;
+                    if (opening) {
+                        nodes.forceX[n1] -= fx; nodes.forceY[n1] -= fy; nodes.forceZ[n1] -= fz;
+                        nodes.forceX[n2] += fx; nodes.forceY[n2] += fy; nodes.forceZ[n2] += fz;
+                    } else {
+                        nodes.forceX[n1] += fx; nodes.forceY[n1] += fy; nodes.forceZ[n1] += fz;
+                        nodes.forceX[n2] -= fx; nodes.forceY[n2] -= fy; nodes.forceZ[n2] -= fz;
+                    }
+                    applied = true;
+                }
+            }
+            remaining -= dt;
+            if (remaining <= 0.0f || !applied) {
+                iterator.remove();
+            } else {
+                entry.setValue(remaining);
+            }
+        }
     }
 
     /** Solves each pair once after ordinary forces have updated node velocities. */
@@ -278,6 +388,8 @@ public final class CouplerContainer {
         for (int i = 0; i < count; i++) state[i] = LATCHING;
         Arrays.fill(manualClose, false);
         Arrays.fill(attachedNodeMask, false);
+        openForceRemaining.clear();
+        closeForceRemaining.clear();
     }
 
     public void clear() {
@@ -285,6 +397,9 @@ public final class CouplerContainer {
         Arrays.fill(attachedNodeMask, false);
         breakGroupToCouplers.clear();
         latchGroups.clear();
+        groupForceConfig.clear();
+        openForceRemaining.clear();
+        closeForceRemaining.clear();
     }
 
     private void ensureCapacity() {

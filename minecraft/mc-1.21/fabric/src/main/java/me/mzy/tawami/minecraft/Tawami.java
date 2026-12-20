@@ -1,11 +1,20 @@
 package me.mzy.tawami.minecraft;
 
+import me.mzy.tawami.assets.material.VehiclePaintColor;
 import me.mzy.tawami.minecraft.entity.PhysicsVehicleEntity;
+import me.mzy.tawami.minecraft.network.ServerHelloPayload;
+import me.mzy.tawami.minecraft.network.VehicleControlPayload;
+import me.mzy.tawami.minecraft.network.VehicleLightStatePayload;
+import me.mzy.tawami.minecraft.network.VehicleNodePayload;
+import me.mzy.tawami.minecraft.network.VehiclePositionPayload;
+import me.mzy.tawami.minecraft.network.VehicleStatePayload;
 import me.mzy.tawami.minecraft.network.VehicleSyncPayload;
 import me.mzy.tawami.minecraft.network.VehicleRidePayload;
 import me.mzy.tawami.minecraft.network.VehicleSpawnPayload;
+import me.mzy.tawami.minecraft.server.ServerVehicleManager;
 
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricEntityTypeBuilder;
 import net.minecraft.entity.EntityDimensions;
 import net.minecraft.entity.EntityType;
@@ -70,6 +79,20 @@ public class Tawami implements ModInitializer {
 		PayloadTypeRegistry.playC2S().register(VehicleSyncPayload.ID, VehicleSyncPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(VehicleRidePayload.ID, VehicleRidePayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(VehicleSpawnPayload.ID, VehicleSpawnPayload.CODEC);
+		PayloadTypeRegistry.playC2S().register(VehicleControlPayload.ID, VehicleControlPayload.CODEC);
+		PayloadTypeRegistry.playC2S().register(VehicleLightStatePayload.ID, VehicleLightStatePayload.CODEC);
+		PayloadTypeRegistry.playC2S().register(VehicleNodePayload.ID, VehicleNodePayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(ServerHelloPayload.ID, ServerHelloPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(VehicleStatePayload.ID, VehicleStatePayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(VehicleLightStatePayload.ID, VehicleLightStatePayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(VehiclePositionPayload.ID, VehiclePositionPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(VehicleNodePayload.ID, VehicleNodePayload.CODEC);
+		ServerVehicleManager.initialize();
+		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+			if (ServerPlayNetworking.canSend(handler.player, ServerHelloPayload.ID)) {
+				ServerPlayNetworking.send(handler.player, new ServerHelloPayload(ServerHelloPayload.PROTOCOL_VERSION));
+			}
+		});
 
 		// 2. 注册全局服务端接收器
 		ServerPlayNetworking.registerGlobalReceiver(VehicleSyncPayload.ID, (payload, context) -> {
@@ -85,9 +108,16 @@ public class Tawami implements ModInitializer {
 					vehicle.setRiderAnchor(
 							riderAnchor.x(), riderAnchor.y(), riderAnchor.z(), riderAnchor.eyePosition());
 					entity.velocityModified = true; // 挂起原版速度修正预测
+					ServerVehicleManager.applyPosition(context.player(), vehicle);
 				}
 			});
 		});
+
+		ServerPlayNetworking.registerGlobalReceiver(VehicleLightStatePayload.ID, (payload, context) ->
+				context.server().execute(() -> ServerVehicleManager.applyLightState(context.player(), payload)));
+
+		ServerPlayNetworking.registerGlobalReceiver(VehicleNodePayload.ID, (payload, context) ->
+				context.server().execute(() -> ServerVehicleManager.applyNodes(context.player(), payload)));
 
 		ServerPlayNetworking.registerGlobalReceiver(VehicleRidePayload.ID, (payload, context) ->
 				context.server().execute(() -> {
@@ -118,14 +148,21 @@ public class Tawami implements ModInitializer {
 			player.sendMessage(Text.literal("Invalid vehicle or PC file name"), false);
 			return;
 		}
+		String canonicalColor = VehiclePaintColor.canonical(payload.paintColor());
+		if (canonicalColor == null) {
+			player.sendMessage(Text.literal("Invalid paint color '" + payload.paintColor()
+					+ "'. Use a color name or #RRGGBB."), false);
+			return;
+		}
 
 		PhysicsVehicleEntity vehicle = new PhysicsVehicleEntity(PHYSICS_VEHICLE_ENTITY, player.getWorld());
-		vehicle.setSetupConfig(rootName, pcFile);
+		vehicle.setSetupConfig(rootName, pcFile, canonicalColor);
 		vehicle.refreshPositionAndAngles(
 				player.getX(), player.getY() + 1, player.getZ(), player.getYaw(), player.getPitch());
 		player.getWorld().spawnEntity(vehicle);
 		String configMessage = pcFile.isEmpty() ? "default parts" : "Config: " + pcFile;
-		player.sendMessage(Text.literal("🚗 Vehicle spawned: " + rootName + " (" + configMessage + ")"), false);
+		String colorMessage = canonicalColor.isEmpty() ? "" : ", Color: " + canonicalColor;
+		player.sendMessage(Text.literal("🚗 Vehicle spawned: " + rootName + " (" + configMessage + colorMessage + ")"), false);
 	}
 
 	private static boolean isSafeAssetName(String value, int maxLength) {

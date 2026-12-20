@@ -18,8 +18,15 @@ public final class BaselinePowertrainConfig {
             this(type, name, inputName, inputIndex, parameters, List.of());
         }
     }
-    public record Build(List<Drive> drives, List<String> diagnostics) {
-        public Build { drives = List.copyOf(drives); diagnostics = List.copyOf(diagnostics); }
+    public record Build(List<Drive> drives, List<String> diagnostics, List<Device> batteries) {
+        public Build {
+            drives = List.copyOf(drives);
+            diagnostics = List.copyOf(diagnostics);
+            batteries = List.copyOf(batteries);
+        }
+        public Build(List<Drive> drives, List<String> diagnostics) {
+            this(drives, diagnostics, List.of());
+        }
     }
     public record Drive(Device engine, Device clutch, Device gearbox, List<WheelLink> wheels,
                         List<ReactionLink> reactions, LsdLink lsd, SplitLink split, CenterLink center,

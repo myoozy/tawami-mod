@@ -3,10 +3,13 @@ package me.mzy.tawami.minecraft.client.input;
 import me.mzy.tawami.minecraft.Tawami;
 import me.mzy.tawami.assets.config.TawamiConfig;
 import me.mzy.tawami.minecraft.client.ClientVehicleManager;
+import me.mzy.tawami.minecraft.client.network.RemotePhysicsClient;
 import me.mzy.tawami.simulation.physics.SoftBodyVehicle;
 import me.mzy.tawami.simulation.physics.electrics.ElectricBus;
 import me.mzy.tawami.simulation.physics.electrics.ElectricSignals;
+import me.mzy.tawami.simulation.physics.lights.VehicleLighting;
 import me.mzy.tawami.minecraft.entity.PhysicsVehicleEntity;
+import me.mzy.tawami.minecraft.network.VehicleLightStatePayload;
 import me.mzy.tawami.minecraft.network.VehicleRidePayload;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.MinecraftClient;
@@ -14,6 +17,7 @@ import net.minecraft.client.input.Input;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.projectile.ProjectileUtil;
+import net.minecraft.text.Text;
 import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.Box;
@@ -41,6 +45,11 @@ public final class VehicleInputHandler {
     private final TawamiConfig.Input configured;
     private final List<InputUtil.Key> rangeBoxToggle;
     private final List<InputUtil.Key> resetVehicle;
+    private final List<InputUtil.Key> headlightToggle;
+    private final List<InputUtil.Key> leftIndicator;
+    private final List<InputUtil.Key> rightIndicator;
+    private final List<InputUtil.Key> hazardToggle;
+    private final List<InputUtil.Key> fogToggle;
 
     private final AxisTimes steeringTimes;
     private final AxisTimes throttleTimes;
@@ -53,9 +62,21 @@ public final class VehicleInputHandler {
     private boolean rangeBoxToggleWasPressed;
     private boolean resetWasPressed;
     private boolean exitWasPressed;
+    private boolean headlightWasPressed;
+    private boolean leftIndicatorWasPressed;
+    private boolean rightIndicatorWasPressed;
+    private boolean hazardWasPressed;
+    private boolean fogWasPressed;
     private SoftBodyVehicle controlledVehicle;
+    private final TawamiConfig.Gamepad gamepadConfig;
+    private final GamepadInput gamepad = new GamepadInput();
 
     public VehicleInputHandler(TawamiConfig.Input input) {
+        this(input, null);
+    }
+
+    public VehicleInputHandler(TawamiConfig.Input input, TawamiConfig.Gamepad gamepad) {
+        gamepadConfig = gamepad;
         TawamiConfig.Input defaults = TawamiConfig.Input.defaults();
         configured = input == null ? new TawamiConfig.Input() : input;
         exitVehicle = resolve(configured.exitVehicle, defaults.exitVehicle, "exitVehicle");
@@ -70,6 +91,11 @@ public final class VehicleInputHandler {
         autoClutchToggle = resolve(configured.autoClutchToggle, defaults.autoClutchToggle, "autoClutchToggle");
         rangeBoxToggle = resolve(configured.rangeBoxToggle, defaults.rangeBoxToggle, "rangeBoxToggle");
         resetVehicle = resolve(configured.resetVehicle, defaults.resetVehicle, "resetVehicle");
+        headlightToggle = resolve(configured.headlightToggle, defaults.headlightToggle, "headlightToggle");
+        leftIndicator = resolve(configured.leftIndicator, defaults.leftIndicator, "leftIndicator");
+        rightIndicator = resolve(configured.rightIndicator, defaults.rightIndicator, "rightIndicator");
+        hazardToggle = resolve(configured.hazardToggle, defaults.hazardToggle, "hazardToggle");
+        fogToggle = resolve(configured.fogToggle, defaults.fogToggle, "fogToggle");
 
         steeringTimes = times(configured.steering, defaults.steering);
         throttleTimes = times(configured.throttle, defaults.throttle);
@@ -78,20 +104,37 @@ public final class VehicleInputHandler {
     }
 
     public void tick(MinecraftClient client) {
+        gamepad.poll(gamepadConfig);
         long window = client.getWindow().getHandle();
         boolean gameplayInput = client.currentScreen == null;
-        boolean exitPressed = gameplayInput && pressed(window, exitVehicle);
-        boolean resetPressed = gameplayInput && pressed(window, resetVehicle);
-        boolean shiftUpPressed = gameplayInput && pressed(window, shiftUp);
-        boolean shiftDownPressed = gameplayInput && pressed(window, shiftDown);
-        boolean rangeBoxTogglePressed = gameplayInput && pressed(window, rangeBoxToggle);
+        boolean exitPressed = gameplayInput && (pressed(window, exitVehicle) || gamepad.exit);
+        boolean resetPressed = gameplayInput && (pressed(window, resetVehicle) || gamepad.reset);
+        boolean shiftUpPressed = gameplayInput && (pressed(window, shiftUp) || gamepad.shiftUp);
+        boolean shiftDownPressed = gameplayInput && (pressed(window, shiftDown) || gamepad.shiftDown);
+        boolean rangeBoxTogglePressed = gameplayInput && (pressed(window, rangeBoxToggle) || gamepad.rangeBox);
 
-        boolean shiftModePressed = gameplayInput && pressed(window, shiftModeToggle);
-        boolean autoClutchPressed = gameplayInput && pressed(window, autoClutchToggle);
+        boolean shiftModePressed = gameplayInput && (pressed(window, shiftModeToggle) || gamepad.shiftMode);
+        boolean autoClutchPressed = gameplayInput && (pressed(window, autoClutchToggle) || gamepad.autoClutch);
         boolean toggleShiftMode = shiftModePressed && !shiftModeWasPressed;
         boolean toggleAutoClutch = autoClutchPressed && !autoClutchWasPressed;
         shiftModeWasPressed = shiftModePressed;
         autoClutchWasPressed = autoClutchPressed;
+
+        boolean headlightPressed = gameplayInput && (pressed(window, headlightToggle) || gamepad.headlight);
+        boolean leftIndicatorPressed = gameplayInput && (pressed(window, leftIndicator) || gamepad.leftIndicator);
+        boolean rightIndicatorPressed = gameplayInput && (pressed(window, rightIndicator) || gamepad.rightIndicator);
+        boolean hazardPressed = gameplayInput && (pressed(window, hazardToggle) || gamepad.hazard);
+        boolean fogPressed = gameplayInput && (pressed(window, fogToggle) || gamepad.fog);
+        boolean toggleHeadlight = headlightPressed && !headlightWasPressed;
+        boolean toggleLeftIndicator = leftIndicatorPressed && !leftIndicatorWasPressed;
+        boolean toggleRightIndicator = rightIndicatorPressed && !rightIndicatorWasPressed;
+        boolean toggleHazard = hazardPressed && !hazardWasPressed;
+        boolean toggleFog = fogPressed && !fogWasPressed;
+        headlightWasPressed = headlightPressed;
+        leftIndicatorWasPressed = leftIndicatorPressed;
+        rightIndicatorWasPressed = rightIndicatorPressed;
+        hazardWasPressed = hazardPressed;
+        fogWasPressed = fogPressed;
 
         SoftBodyVehicle nextControlled = findControlledVehicle(client);
         if (controlledVehicle != nextControlled) {
@@ -110,13 +153,12 @@ public final class VehicleInputHandler {
         }
 
         if (!gameplayInput) controlledVehicle.driverInputs.reset();
-        float steeringValue = gameplayInput
-                ? axisValue(window, steering)
-                : 0.0f;
-        float throttleValue = gameplayInput ? axisValue(window, throttle) : 0.0f;
-        float brakeValue = gameplayInput ? axisValue(window, brake) : 0.0f;
-        float clutchValue = gameplayInput ? axisValue(window, clutch) : 0.0f;
-        boolean starterPressed = gameplayInput && pressed(window, starter);
+        float keyboardSteering = gameplayInput ? axisValue(window, steering) : 0.0f;
+        float steeringValue = gameplayInput ? clampAxis(keyboardSteering + gamepad.steering) : 0.0f;
+        float throttleValue = gameplayInput ? Math.max(axisValue(window, throttle), gamepad.throttle) : 0.0f;
+        float brakeValue = gameplayInput ? Math.max(axisValue(window, brake), gamepad.brake) : 0.0f;
+        float clutchValue = gameplayInput ? Math.max(axisValue(window, clutch), gamepad.clutch) : 0.0f;
+        boolean starterPressed = gameplayInput && (pressed(window, starter) || gamepad.starter);
 
         if (resetPressed && !resetWasPressed) {
             resetControlledVehicleAtPlayer(client, controlledVehicle);
@@ -136,6 +178,26 @@ public final class VehicleInputHandler {
         if (toggleAutoClutch) {
             setShiftPreference(electrics, ElectricSignals.AUTO_CLUTCH, electrics.get(ElectricSignals.AUTO_CLUTCH) < 0);
         }
+        VehicleLighting lighting = controlledVehicle.lighting;
+        if (toggleHeadlight) {
+            int mode = lighting.toggleHeadlights();
+            overlayMessage(client, mode == VehicleLighting.HEADLIGHTS_LOW ? "Headlights: LOW"
+                    : (mode == VehicleLighting.HEADLIGHTS_HIGH ? "Headlights: HIGH" : "Headlights: OFF"));
+        }
+        if (toggleLeftIndicator) {
+            int indicator = lighting.toggleLeftIndicator();
+            overlayMessage(client, indicator == VehicleLighting.INDICATOR_LEFT ? "Left indicator: ON" : "Left indicator: OFF");
+        }
+        if (toggleRightIndicator) {
+            int indicator = lighting.toggleRightIndicator();
+            overlayMessage(client, indicator == VehicleLighting.INDICATOR_RIGHT ? "Right indicator: ON" : "Right indicator: OFF");
+        }
+        if (toggleHazard) {
+            overlayMessage(client, lighting.indicator() == VehicleLighting.INDICATOR_HAZARD ? "Hazard lights: ON" : "Hazard lights: OFF");
+        }
+        if (toggleFog) {
+            overlayMessage(client, lighting.isFogOn() ? "Fog lights: ON" : "Fog lights: OFF");
+        }
         electrics.set(ElectricSignals.STEERING_INPUT, steeringValue);
         electrics.set(ElectricSignals.THROTTLE_INPUT, throttleValue);
         electrics.set(ElectricSignals.BRAKE_INPUT, brakeValue);
@@ -151,7 +213,42 @@ public final class VehicleInputHandler {
             incrementEvent(electrics, ElectricSignals.RANGE_BOX_TOGGLE_EVENT);
         }
 
+        if (RemotePhysicsClient.isEnabled() && ClientPlayNetworking.canSend(VehicleLightStatePayload.ID)) {
+            PhysicsVehicleEntity controlledEntity = ClientVehicleManager.entityFor(controlledVehicle);
+            if (controlledEntity != null) {
+                int runtime = 0;
+                if (lighting.isRunningSignal()) {
+                    runtime |= VehicleLightStatePayload.RUNTIME_RUNNING;
+                }
+                if (lighting.isReverseLightOn()) {
+                    runtime |= VehicleLightStatePayload.RUNTIME_REVERSE;
+                }
+                if (lighting.isBrakeLightsOn()) {
+                    runtime |= VehicleLightStatePayload.RUNTIME_BRAKE;
+                }
+                if (lighting.isLeftBlinkOn()) {
+                    runtime |= VehicleLightStatePayload.RUNTIME_LEFT_BLINK;
+                }
+                if (lighting.isRightBlinkOn()) {
+                    runtime |= VehicleLightStatePayload.RUNTIME_RIGHT_BLINK;
+                }
+                boolean electric = controlledVehicle.powertrain.isElectricDrive();
+                if (electric) {
+                    runtime |= VehicleLightStatePayload.RUNTIME_ELECTRIC;
+                }
+                float evSoc = electric ? controlledVehicle.powertrain.debugBatterySOC() : Float.NaN;
+                ClientPlayNetworking.send(new VehicleLightStatePayload(
+                        controlledEntity.getId(), lighting.packControls(), runtime, evSoc));
+            }
+        }
+
         updateEdgeState(exitPressed, resetPressed, shiftUpPressed, shiftDownPressed, rangeBoxTogglePressed);
+    }
+
+    private static void overlayMessage(MinecraftClient client, String message) {
+        if (client.player != null) {
+            client.player.sendMessage(Text.literal(message), true);
+        }
     }
 
     private static void applyDefault(ElectricBus electrics, String signal, Boolean enabled) {
@@ -194,7 +291,7 @@ public final class VehicleInputHandler {
         ClientPlayNetworking.send(new VehicleRidePayload(vehicle.getId(), false));
     }
 
-    private static void resetControlledVehicleAtPlayer(MinecraftClient client, SoftBodyVehicle vehicle) {
+    public static void resetControlledVehicleAtPlayer(MinecraftClient client, SoftBodyVehicle vehicle) {
         if (client.player == null) {
             return;
         }
@@ -229,6 +326,10 @@ public final class VehicleInputHandler {
             negative = Math.min(negative, key.value());
         }
         return Math.max(-1.0f, Math.min(1.0f, positive + negative));
+    }
+
+    private static float clampAxis(float value) {
+        return Float.isFinite(value) ? Math.max(-1.0f, Math.min(1.0f, value)) : 0.0f;
     }
 
     private static void releaseContinuousInputs(SoftBodyVehicle vehicle) {

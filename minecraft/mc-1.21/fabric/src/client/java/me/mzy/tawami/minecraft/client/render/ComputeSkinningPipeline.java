@@ -34,6 +34,7 @@ import org.joml.Matrix4f;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -58,7 +59,8 @@ public class ComputeSkinningPipeline {
 
     private enum Mode {
         TRANSFORM_FEEDBACK,
-        DIRECT_DRAW
+        DIRECT_DRAW,
+        CPU
     }
 
     /**
@@ -219,6 +221,9 @@ public class ComputeSkinningPipeline {
     private State state = State.NEW;
     private boolean hasValidOutput;
     private long lastRenderMoment = Long.MIN_VALUE;
+    private FlexbodyContainer cpuFlex;
+    private ByteBuffer cpuPosNormData;
+    private FloatBuffer cpuPosNormBuffer;
 
     public boolean init(FlexbodyContainer flex, int requestedNodeCapacity) {
         RenderSystem.assertOnRenderThread();
@@ -282,10 +287,29 @@ public class ComputeSkinningPipeline {
             );
             return true;
         } catch (RuntimeException | IOException exception) {
-            Tawami.LOGGER.error("Failed to initialize GPU-only soft-body skinning", exception);
+            Tawami.LOGGER.warn(
+                    "GPU soft-body skinning unavailable ({}); switching to CPU skinning fallback",
+                    exception.getMessage()
+            );
             releaseGlResources();
-            state = State.FAILED;
-            return false;
+            requiredNodes = 0;
+            try {
+                initializeCpuSkinning(flex);
+                mode = Mode.CPU;
+                state = State.READY;
+                Tawami.LOGGER.info(
+                        "Initialized CPU soft-body skinning fallback for {} vertices on {} ({})",
+                        totalVertices,
+                        GL11.glGetString(GL11.GL_VENDOR),
+                        GL11.glGetString(GL11.GL_RENDERER)
+                );
+                return true;
+            } catch (RuntimeException cpuFailure) {
+                Tawami.LOGGER.error("Failed to initialize CPU soft-body skinning fallback; this vehicle will no longer be rendered", cpuFailure);
+                releaseGlResources();
+                state = State.FAILED;
+                return false;
+            }
         } catch (Error error) {
             state = State.FAILED;
             releaseGlResources();
@@ -339,6 +363,20 @@ public class ComputeSkinningPipeline {
         directVao = GL30.glGenVertexArrays();
         createDirectRigAndIndexBuffers(flex, indices);
         createNodeTexture2D(rows);
+    }
+
+    private void initializeCpuSkinning(FlexbodyContainer flex) {
+        cpuFlex = flex;
+        createMinecraftVertexBuffer(flex);
+        createOutputBufferAndConfigureVertexArray();
+        int bytes = Math.multiplyExact(Math.multiplyExact(totalVertices, 6), Float.BYTES);
+        cpuPosNormData = MemoryUtil.memAlloc(bytes);
+        cpuPosNormBuffer = MemoryUtil.memFloatBuffer(MemoryUtil.memAddress(cpuPosNormData), totalVertices * 6);
+    }
+
+    /** True when the GL 3.2/3.1 GPU paths were unavailable and positions are skinned on the CPU. */
+    public boolean usesCpuSkinning() {
+        return mode == Mode.CPU;
     }
 
     public boolean isReady() {
@@ -870,6 +908,20 @@ public class ComputeSkinningPipeline {
         if (hasValidOutput && lastRenderMoment == renderMoment) {
             return true;
         }
+        if (mode == Mode.CPU) {
+            try {
+                updateCpuSkinning(interpX, interpY, interpZ, activeNodes);
+                hasValidOutput = true;
+                lastRenderMoment = renderMoment;
+                return true;
+            } catch (RuntimeException exception) {
+                Tawami.LOGGER.error("CPU soft-body skinning failed; this vehicle will no longer be rendered", exception);
+                hasValidOutput = false;
+                state = State.FAILED;
+                releaseGlResources();
+                return false;
+            }
+        }
 
         try {
             if (activeNodes < requiredNodes || activeNodes > interpX.length
@@ -899,6 +951,165 @@ public class ComputeSkinningPipeline {
             releaseGlResources();
             return false;
         }
+    }
+
+    /**
+     * CPU implementation of the same skinning formula as the GPU shader. Android
+     * OpenGL 3.1 translation layers may expose no texture-buffer or 2D-float
+     * node texture path, so the rest-pose rig and node positions are evaluated
+     * here and uploaded to the same position/normal VBO the entity shader draws.
+     */
+    private void updateCpuSkinning(float[] interpX, float[] interpY, float[] interpZ, int activeNodes) {
+        FlexbodyContainer flex = cpuFlex;
+        int total = totalVertices;
+        int nodeLimit = Math.min(activeNodes, Math.min(interpX.length, Math.min(interpY.length, interpZ.length)));
+        FloatBuffer out = cpuPosNormBuffer;
+        cpuPosNormData.clear();
+        out.clear();
+
+        for (int i = 0; i < total; i++) {
+            int centerNode = flex.vCenterNode[i];
+            float cx = cpuNode(interpX, centerNode, nodeLimit);
+            float cy = cpuNode(interpY, centerNode, nodeLimit);
+            float cz = cpuNode(interpZ, centerNode, nodeLimit);
+            float px;
+            float py;
+            float pz;
+            float nx;
+            float ny;
+            float nz;
+            float vzNodeValue = flex.vVzNode[i];
+            boolean streamDeform = flex.vUseCrossZ[i] || vzNodeValue >= 0.0f;
+            boolean usesDeformBasis = streamDeform && flex.vVxNode[i] >= 0;
+            if (usesDeformBasis) {
+                int vxNode = flex.vVxNode[i];
+                int vyNode = flex.vVyNode[i];
+                float vxx = cpuNode(interpX, vxNode, nodeLimit) - cx;
+                float vxy = cpuNode(interpY, vxNode, nodeLimit) - cy;
+                float vxz = cpuNode(interpZ, vxNode, nodeLimit) - cz;
+                float vyx = cpuNode(interpX, vyNode, nodeLimit) - cx;
+                float vyy = cpuNode(interpY, vyNode, nodeLimit) - cy;
+                float vyz = cpuNode(interpZ, vyNode, nodeLimit) - cz;
+                float bx = vxy * vyz - vxz * vyy;
+                float by = vxz * vyx - vxx * vyz;
+                float bz = vxx * vyy - vxy * vyx;
+                float basisLengthSquared = bx * bx + by * by + bz * bz;
+                float basisLength = (float) Math.sqrt(basisLengthSquared);
+                if (basisLengthSquared > 1.0e-10f) {
+                    float invBasis = 1.0f / basisLength;
+                    bx *= invBasis;
+                    by *= invBasis;
+                    bz *= invBasis;
+                } else {
+                    bx = 0.0f;
+                    by = 0.0f;
+                    bz = 0.0f;
+                }
+
+                float restBasisLength = Math.max(flex.vRestCrossLength[i], 1.0e-6f);
+                float collapseT = Math.max(0.0f, Math.min(1.0f, (basisLength / restBasisLength - 0.05f) / 0.2f));
+                float crossThicknessScale = collapseT * collapseT * (3.0f - 2.0f * collapseT);
+                float vzx;
+                float vzy;
+                float vzz;
+                if (vzNodeValue >= 0.0f) {
+                    int vzNode = (int) (vzNodeValue + 0.5f);
+                    vzx = cpuNode(interpX, vzNode, nodeLimit) - cx;
+                    vzy = cpuNode(interpY, vzNode, nodeLimit) - cy;
+                    vzz = cpuNode(interpZ, vzNode, nodeLimit) - cz;
+                } else {
+                    vzx = bx * crossThicknessScale;
+                    vzy = by * crossThicknessScale;
+                    vzz = bz * crossThicknessScale;
+                }
+
+                float wx = flex.vWeightX[i];
+                float wy = flex.vWeightY[i];
+                float wz = flex.vWeightZ[i];
+                px = cx + vxx * wx + vyx * wy + vzx * wz;
+                py = cy + vxy * wx + vyy * wy + vzy * wz;
+                pz = cz + vxz * wx + vyz * wy + vzz * wz;
+                float nwx = flex.vNormWeightX[i];
+                float nwy = flex.vNormWeightY[i];
+                float nwz = flex.vNormWeightZ[i];
+                float rnx = vxx * nwx + vyx * nwy + vzx * nwz;
+                float rny = vxy * nwx + vyy * nwy + vzy * nwz;
+                float rnz = vxz * nwx + vyz * nwy + vzz * nwz;
+                float normalLengthSquared = rnx * rnx + rny * rny + rnz * rnz;
+                if (normalLengthSquared > 1.0e-10f) {
+                    float invNormal = 1.0f / (float) Math.sqrt(normalLengthSquared);
+                    nx = rnx * invNormal;
+                    ny = rny * invNormal;
+                    nz = rnz * invNormal;
+                } else {
+                    float vxLengthSquared = vxx * vxx + vxy * vxy + vxz * vxz;
+                    float vyLengthSquared = vyx * vyx + vyy * vyy + vyz * vyz;
+                    float sx;
+                    float sy;
+                    float sz;
+                    float survivingLengthSquared;
+                    if (vxLengthSquared >= vyLengthSquared) {
+                        sx = vxx;
+                        sy = vxy;
+                        sz = vxz;
+                        survivingLengthSquared = vxLengthSquared;
+                    } else {
+                        sx = vyx;
+                        sy = vyy;
+                        sz = vyz;
+                        survivingLengthSquared = vyLengthSquared;
+                    }
+                    if (survivingLengthSquared > 1.0e-10f) {
+                        float invSurviving = 1.0f / (float) Math.sqrt(survivingLengthSquared);
+                        nx = sx * invSurviving;
+                        ny = sy * invSurviving;
+                        nz = sz * invSurviving;
+                    } else {
+                        nx = 0.0f;
+                        ny = 1.0f;
+                        nz = 0.0f;
+                    }
+                }
+            } else {
+                float auxX = streamDeform ? flex.vRestCrossLength[i] : flex.skinnedPosX[i];
+                float auxY = streamDeform ? 0.0f : flex.skinnedPosY[i];
+                float auxZ = streamDeform ? 0.0f : flex.skinnedPosZ[i];
+                px = cx + auxX;
+                py = cy + auxY;
+                pz = cz + auxZ;
+                float nwx = flex.vNormWeightX[i];
+                float nwy = flex.vNormWeightY[i];
+                float nwz = flex.vNormWeightZ[i];
+                float normalLengthSquared = nwx * nwx + nwy * nwy + nwz * nwz;
+                if (normalLengthSquared > 1.0e-10f) {
+                    float invNormal = 1.0f / (float) Math.sqrt(normalLengthSquared);
+                    nx = nwx * invNormal;
+                    ny = nwy * invNormal;
+                    nz = nwz * invNormal;
+                } else {
+                    nx = 0.0f;
+                    ny = 1.0f;
+                    nz = 0.0f;
+                }
+            }
+
+            out.put(px);
+            out.put(py);
+            out.put(pz);
+            out.put(nx);
+            out.put(ny);
+            out.put(nz);
+        }
+
+        out.flip();
+        int previousBuffer = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, customPosNormVbo);
+        GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, 0L, cpuPosNormData);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, previousBuffer);
+    }
+
+    private static float cpuNode(float[] positions, int node, int limit) {
+        return node >= 0 && node < limit ? positions[node] : 0.0f;
     }
 
     private void ensureNodeCapacity(int activeNodes) {
@@ -1294,5 +1505,11 @@ public class ComputeSkinningPipeline {
             MemoryUtil.memFree(nodeUploadBuffer);
             nodeUploadBuffer = null;
         }
+        if (cpuPosNormData != null) {
+            MemoryUtil.memFree(cpuPosNormData);
+            cpuPosNormData = null;
+            cpuPosNormBuffer = null;
+        }
+        cpuFlex = null;
     }
 }

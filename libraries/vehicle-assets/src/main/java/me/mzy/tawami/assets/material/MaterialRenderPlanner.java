@@ -165,6 +165,12 @@ public final class MaterialRenderPlanner {
             }
         }
         if (diffusePath == null) {
+            // A glow-map-only material without a colour map or factor is a pure
+            // emissive sheet: paint its base as black so the additive glow pass
+            // carries the visible light instead of the fallback white.
+            if (material.hasEmissive() && colorOnlyBaseFactor == null && material.baseColorFactor == null) {
+                return MaterialRenderPlan.colorOnly(new RgbaColor(0f, 0f, 0f, 1f));
+            }
             stageOpacityFactor = colorOnlyStageOpacityFactor;
             // A material with no colour map is not thereby a material with no mask, and
             // its stage factor is still its colour.
@@ -186,6 +192,40 @@ public final class MaterialRenderPlanner {
         RgbaColor factor = applyOpacityFactor(baseFactor, opacityFactor,
                 MaterialDefinition.isPremultipliedBlend(material.translucentBlendOp));
         return classify(material, diffusePath, opacityPath, factor);
+    }
+
+    /**
+     * Builds the additive emissive pass for a material declaring an
+     * {@code emissiveMap}. Its colour is {@code emissiveFactor} (white when
+     * absent) boosted by {@code emissiveIntensityNits}, clamped to a usable
+     * range so authored nits values neither vanish nor blow out the framebuffer.
+     *
+     * @param material the resolved material, or null
+     * @return the emissive plan, or null when the material has no emissive map
+     */
+    public static MaterialRenderPlan emissivePlan(MaterialDefinition material) {
+        if (material == null || material.emissiveMap == null || material.emissiveMap.isEmpty()) {
+            return null;
+        }
+        RgbaColor raw = material.emissiveFactor != null ? material.emissiveFactor : RgbaColor.WHITE;
+        float boost = 1f;
+        if (Float.isFinite(material.emissiveIntensityNits) && material.emissiveIntensityNits > 0f) {
+            boost = Math.max(0.85f, Math.min(4f, material.emissiveIntensityNits / 5000f));
+        }
+        RgbaColor factor = new RgbaColor(
+                clampEmissive(raw.r() * boost),
+                clampEmissive(raw.g() * boost),
+                clampEmissive(raw.b() * boost),
+                1f);
+        return MaterialRenderPlan.emissive(material.emissiveMap, factor);
+    }
+
+    /** Clamps one emissive channel into [0, 8]; non-finite values fall back to white. */
+    private static float clampEmissive(float value) {
+        if (!Float.isFinite(value)) {
+            return 1f;
+        }
+        return Math.max(0f, Math.min(8f, value));
     }
 
     /**

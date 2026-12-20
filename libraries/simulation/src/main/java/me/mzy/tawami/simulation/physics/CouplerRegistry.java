@@ -50,8 +50,43 @@ public class CouplerRegistry {
         }
     }
 
+    /** Group-level opening/closing forces declared by an advancedCouplerControl object. */
+    public static final class GroupForce {
+        public final String controllerName;
+        public final float openMagnitude;
+        public final float openDuration;
+        public final float closeMagnitude;
+        public final float closeDuration;
+
+        public GroupForce(String controllerName, float openMagnitude, float openDuration,
+                          float closeMagnitude, float closeDuration) {
+            this.controllerName = controllerName;
+            this.openMagnitude = openMagnitude;
+            this.openDuration = openDuration;
+            this.closeMagnitude = closeMagnitude;
+            this.closeDuration = closeDuration;
+        }
+    }
+
     public final List<CouplerDef> definitions = new ArrayList<>();
     public final List<DirectCouplerDef> directDefinitions = new ArrayList<>();
+    public final List<GroupForce> groupForces = new ArrayList<>();
+
+    public void registerGroupForce(String controllerName, double openMagnitude, double openDuration,
+                                   double closeMagnitude, double closeDuration) {
+        if (controllerName == null || controllerName.isBlank()) return;
+        float openMag = finiteNonnegative(openMagnitude);
+        float openDur = finiteNonnegative(openDuration);
+        float closeMag = finiteNonnegative(closeMagnitude);
+        float closeDur = finiteNonnegative(closeDuration);
+        if ((openMag > 0.0f && openDur > 0.0f) || (closeMag > 0.0f && closeDur > 0.0f)) {
+            groupForces.add(new GroupForce(controllerName, openMag, openDur, closeMag, closeDur));
+        }
+    }
+
+    private static float finiteNonnegative(double value) {
+        return Double.isFinite(value) && value > 0.0 ? (float) value : 0.0f;
+    }
 
     public void register(String nodeName, String tag, String couplerTag, double startRadius, double latchSpeed, double strength, boolean weld, double lockRadius) {
         if ((tag != null && !tag.isEmpty()) || (couplerTag != null && !couplerTag.isEmpty())) {

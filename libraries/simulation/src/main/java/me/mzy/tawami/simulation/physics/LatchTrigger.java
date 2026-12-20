@@ -91,5 +91,15 @@ public record LatchTrigger(
                     (bits & 2) == 0 ? lower.y() : upper.y(),
                     (bits & 4) == 0 ? lower.z() : upper.z(), new Vector3d()).add(origin);
         }
+
+        /** Representative world-space center used by the interaction highlight marker. */
+        public Vector3d center() {
+            return radius > 0 ? new Vector3d(origin) : corner(0).lerp(corner(7), 0.5);
+        }
+
+        /** Conservative world-space radius of the volume for proximity highlighting. */
+        public double boundingRadius() {
+            return radius > 0 ? radius : lower.distance(upper) * 0.5;
+        }
     }
 }

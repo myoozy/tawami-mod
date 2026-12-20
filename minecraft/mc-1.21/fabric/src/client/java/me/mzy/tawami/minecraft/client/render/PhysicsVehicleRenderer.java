@@ -7,7 +7,9 @@ import me.mzy.tawami.assets.material.MaterialDefinition;
 import me.mzy.tawami.assets.material.MaterialLibrary;
 import me.mzy.tawami.assets.material.MaterialRenderPlan;
 import me.mzy.tawami.assets.material.MaterialRenderPlanner;
+import me.mzy.tawami.assets.material.RgbaColor;
 import me.mzy.tawami.assets.material.TextureResource;
+import me.mzy.tawami.assets.material.VehiclePaintColor;
 import me.mzy.tawami.visuals.model.FlexbodyBindingUtil;
 import me.mzy.tawami.simulation.physics.FlexbodyContainer;
 import me.mzy.tawami.simulation.physics.SoftBodyVehicle;
@@ -33,7 +35,9 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntSupplier;
 
 public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity> {
@@ -47,14 +51,25 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
     private static final Set<String> WARNED_MISSING_MATERIALS = new HashSet<>();
     private static final Set<String> WARNED_UNRESOLVED_TEXTURES = new HashSet<>();
     private static final Set<String> WARNED_MISSING_OPACITY = new HashSet<>();
+    private static final Map<String, String> LOGGED_GLOW_STATE = new ConcurrentHashMap<>();
+    private static final Set<String> LOGGED_EMISSIVE_DRAW = ConcurrentHashMap.newKeySet();
+    private static final int FULL_BRIGHT_LIGHT = 15728880;
 
     /**
      * One opaque/cutout or translucent draw: the range, its resolved plan, and
      * the resolved {@link MaterialDefinition} it was planned from. The material
      * is retained because the translucent culling decision consults resolved
      * material provenance (see {@link #isDoubleSidedTranslucentGlass}).
+     * {@code glowLevel} is the active lighting glowMap state (0 = off, 1 = on,
+     * 2 = on_intense) used to promote the range to full-bright and to drive the
+     * additive emissive pass ({@code emissivePlan}, when the material has one).
      */
-    private record RangeDraw(SubMeshRange range, MaterialRenderPlan plan, MaterialDefinition material) {
+    private record RangeDraw(SubMeshRange range, MaterialRenderPlan plan, MaterialDefinition material,
+                             int glowLevel, MaterialRenderPlan emissivePlan) {
+    }
+
+    /** Resolved material plus its current lighting glowMap state. */
+    private record ResolvedMaterial(MaterialDefinition material, int glowLevel) {
     }
 
     public PhysicsVehicleRenderer(EntityRendererFactory.Context context) {
@@ -109,7 +124,13 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
         var lightmap = gameRenderer.getLightmapTextureManager();
         var overlay = gameRenderer.getOverlayTexture();
         try {
-            RenderSystem.setShader(GameRenderer::getRenderTypeEntityCutoutProgram);
+            if (FlexbodyGpuStore.pipelineFor(flex).usesCpuSkinning()) {
+                // The CPU fallback (GL < 3.2 translation layers) uses the
+                // lightmap-independent emissive entity channel.
+                RenderSystem.setShader(GameRenderer::getRenderTypeEntityTranslucentEmissiveProgram);
+            } else {
+                RenderSystem.setShader(GameRenderer::getRenderTypeEntityCutoutProgram);
+            }
             RenderSystem.disableBlend();
             RenderSystem.enableDepthTest();
             RenderSystem.depthFunc(GL11.GL_LEQUAL);
@@ -132,7 +153,8 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
             Matrix4f projection = RenderSystem.getProjectionMatrix();
 
             if (!FlexbodyGpuStore.pipelineFor(flex).getSubMeshRanges().isEmpty()) {
-                renderSubMeshes(vehicle, flex, modelView, projection, packedLight);
+                RgbaColor paintOverride = VehiclePaintColor.parse(entity.getPaintColor());
+                renderSubMeshes(vehicle, flex, modelView, projection, packedLight, paintOverride);
             } else {
                 // No per-material ranges computed: draw the whole mesh against the
                 // shared white fallback texture, which is always a valid Sampler0.
@@ -197,16 +219,24 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
      * differ (cutout materials carry an alpha map composed into the diffuse).
      */
     private void renderSubMeshes(SoftBodyVehicle vehicle, FlexbodyContainer flex, Matrix4f modelView,
-                                 Matrix4f projection, int packedLight) {
+                                 Matrix4f projection, int packedLight, RgbaColor paintOverride) {
         List<RangeDraw> opaqueCutout = new ArrayList<>();
         List<RangeDraw> translucent = new ArrayList<>();
+        List<RangeDraw> emissive = new ArrayList<>();
         for (SubMeshRange range : FlexbodyGpuStore.pipelineFor(flex).getSubMeshRanges()) {
-            MaterialDefinition material = resolveMaterial(vehicle, flex, range);
-            MaterialRenderPlan plan = MaterialRenderPlanner.plan(material);
+            ResolvedMaterial resolved = resolveMaterial(vehicle, flex, range);
+            MaterialDefinition material = resolved.material();
+            MaterialRenderPlan plan = VehiclePaintColor.applyTo(MaterialRenderPlanner.plan(material), paintOverride);
+            MaterialRenderPlan emissivePlan = resolved.glowLevel() > 0
+                    ? MaterialRenderPlanner.emissivePlan(material) : null;
+            RangeDraw draw = new RangeDraw(range, plan, material, resolved.glowLevel(), emissivePlan);
+            if (emissivePlan != null) {
+                emissive.add(draw);
+            }
             if (plan.mode() == MaterialRenderPlan.RenderMode.TRANSLUCENT) {
-                translucent.add(new RangeDraw(range, plan, material));
+                translucent.add(draw);
             } else {
-                opaqueCutout.add(new RangeDraw(range, plan, material));
+                opaqueCutout.add(draw);
             }
         }
 
@@ -225,6 +255,88 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
         }
         if (!translucent.isEmpty()) {
             drawTranslucentRanges(flex, translucent, modelView, projection, packedLight);
+        }
+        if (!emissive.isEmpty()) {
+            drawEmissivePass(flex, emissive, modelView, projection);
+        }
+    }
+
+    /**
+     * Additive glow-map pass for lit lamp/emissive sheets: samples each active
+     * material's {@code emissiveMap} with the emissive colour factor, full-bright
+     * light, additive blending and depth writes disabled. Drawn last so the
+     * light adds over the opaque housing/body and translucent lens.
+     */
+    private void drawEmissivePass(FlexbodyContainer flex, List<RangeDraw> draws,
+                                  Matrix4f modelView, Matrix4f projection) {
+        if (draws.isEmpty()) {
+            return;
+        }
+        Set<String> meshMaterialNames = collectMeshMaterialNames(flex);
+        boolean previousBlend = GL11.glIsEnabled(GL11.GL_BLEND);
+        boolean previousDepthWrite = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+        int previousDepthFunc = GL11.glGetInteger(GL11.GL_DEPTH_FUNC);
+        int previousSrcRgb = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
+        int previousDstRgb = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
+        int previousSrcAlpha = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA);
+        int previousDstAlpha = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
+        boolean previousCull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+        ShaderProgram previousShader = RenderSystem.getShader();
+        RenderSystem.setShader(GameRenderer::getRenderTypeEntityTranslucentEmissiveProgram);
+
+        try {
+            RenderSystem.enableBlend();
+            RenderSystem.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE);
+            RenderSystem.depthMask(false);
+            RenderSystem.depthFunc(GL11.GL_LEQUAL);
+
+            for (RangeDraw draw : draws) {
+                MaterialRenderPlan plan = draw.emissivePlan();
+                if (plan == null) {
+                    continue;
+                }
+                boolean doubleSided = isDoubleSided(draw.range().materialName, meshMaterialNames, draw.material());
+                if (doubleSided) {
+                    RenderSystem.disableCull();
+                } else {
+                    RenderSystem.enableCull();
+                }
+
+                int textureId = resolveSampler0TextureId(flex, draw.range(), plan);
+                String drawKey = flex.vehicleNamespace + "|" + draw.range().materialName + "|"
+                        + plan.diffusePath() + "|" + textureId;
+                if (LOGGED_EMISSIVE_DRAW.add(drawKey)) {
+                    Tawami.LOGGER.info(
+                            "Tawami lights emissive draw: submesh '{}' material '{}' tex={} factor=({},{},{}) path={}",
+                            draw.range().materialName,
+                            draw.material() != null ? draw.material().name : "null",
+                            textureId,
+                            plan.colorFactor().r(),
+                            plan.colorFactor().g(),
+                            plan.colorFactor().b(),
+                            plan.diffusePath()
+                    );
+                }
+
+                FlexbodyGpuStore.pipelineFor(flex).drawRange(draw.range(), textureId, plan,
+                        modelView, projection, RenderSystem.getShader(), FULL_BRIGHT_LIGHT);
+            }
+        } finally {
+            RenderSystem.depthMask(previousDepthWrite);
+            RenderSystem.depthFunc(previousDepthFunc);
+            RenderSystem.blendFuncSeparate(previousSrcRgb, previousDstRgb,
+                    previousSrcAlpha, previousDstAlpha);
+            if (previousBlend) {
+                RenderSystem.enableBlend();
+            } else {
+                RenderSystem.disableBlend();
+            }
+            if (previousCull) {
+                RenderSystem.enableCull();
+            } else {
+                RenderSystem.disableCull();
+            }
+            RenderSystem.setShader(() -> previousShader);
         }
     }
 
@@ -261,10 +373,12 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
         List<SubMeshRange> ranges = new ArrayList<>(draws.size());
         Map<SubMeshRange, MaterialRenderPlan> planByRange = new IdentityHashMap<>();
         Map<SubMeshRange, MaterialDefinition> materialByRange = new IdentityHashMap<>();
+        Map<SubMeshRange, Integer> glowByRange = new IdentityHashMap<>();
         for (RangeDraw draw : draws) {
             ranges.add(draw.range);
             planByRange.put(draw.range, draw.plan);
             materialByRange.put(draw.range, draw.material);
+            glowByRange.put(draw.range, draw.glowLevel);
         }
         List<SubMeshRange> sorted = ComputeSkinningPipeline.sortTranslucentBackToFront(ranges, modelView);
         Set<String> meshMaterialNames = collectMeshMaterialNames(flex);
@@ -279,7 +393,11 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
         boolean previousCull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
         ShaderProgram previousShader = RenderSystem.getShader();
 
-        RenderSystem.setShader(GameRenderer::getRenderTypeEntityTranslucentProgram);
+        if (FlexbodyGpuStore.pipelineFor(flex).usesCpuSkinning()) {
+            RenderSystem.setShader(GameRenderer::getRenderTypeEntityTranslucentEmissiveProgram);
+        } else {
+            RenderSystem.setShader(GameRenderer::getRenderTypeEntityTranslucentProgram);
+        }
         try {
             RenderSystem.enableBlend();
             RenderSystem.depthMask(false);
@@ -313,8 +431,9 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
                     RenderSystem.blendFunc(blend[0], blend[1]);
                 }
                 int textureId = resolveSampler0TextureId(flex, range, plan);
+                int light = glowByRange.getOrDefault(range, 0) > 0 ? FULL_BRIGHT_LIGHT : packedLight;
                 FlexbodyGpuStore.pipelineFor(flex).drawRange(range, textureId, plan, modelView, projection,
-                        RenderSystem.getShader(), packedLight);
+                        RenderSystem.getShader(), light);
             }
         } finally {
             RenderSystem.depthMask(previousDepthWrite);
@@ -340,8 +459,9 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
     private void drawRangeWithPlan(FlexbodyContainer flex, RangeDraw draw, Matrix4f modelView,
                                    Matrix4f projection, int packedLight) {
         int textureId = resolveSampler0TextureId(flex, draw.range, draw.plan);
+        int light = draw.glowLevel > 0 ? FULL_BRIGHT_LIGHT : packedLight;
         FlexbodyGpuStore.pipelineFor(flex).drawRange(draw.range, textureId, draw.plan, modelView, projection,
-                RenderSystem.getShader(), packedLight);
+                RenderSystem.getShader(), light);
     }
 
     /**
@@ -683,7 +803,7 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
      * the namespace's static glowMap aliases, then the common library). Returns
      * null when nothing resolves, after a one-time warning.
      */
-    private MaterialDefinition resolveMaterial(SoftBodyVehicle vehicle, FlexbodyContainer flex,
+    private ResolvedMaterial resolveMaterial(SoftBodyVehicle vehicle, FlexbodyContainer flex,
                                                SubMeshRange range) {
         String namespace = flex.vehicleNamespace;
         MaterialDefinition baseMaterial = MaterialLibrary.getMaterial(namespace, range.materialName);
@@ -695,21 +815,56 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
                     vehicle.isDeformGroupTriggered(group));
         }
 
-        if (!java.util.Objects.equals(selectedName, range.materialName)) {
+        MaterialDefinition resolved = baseMaterial;
+        int glowLevel = vehicle.lighting.glowLevel(selectedName);
+        if (!Objects.equals(selectedName, range.materialName)) {
             if (shouldKeepInvisibleGlassFallback(selectedName, baseMaterial)) {
-                return baseMaterial;
+                return new ResolvedMaterial(baseMaterial, 0);
             }
             MaterialDefinition damagedMaterial = MaterialLibrary.getMaterial(namespace, selectedName);
             if (damagedMaterial != null) {
-                return damagedMaterial;
+                return new ResolvedMaterial(damagedMaterial, glowLevel);
             }
             warnOnceMissingDamagedMaterial(namespace, selectedName, range.materialName);
+            selectedName = range.materialName;
+            resolved = baseMaterial;
+            glowLevel = vehicle.lighting.glowLevel(selectedName);
         }
 
-        if (baseMaterial == null) {
+        if (vehicle.lighting.isGlowMaterial(selectedName)) {
+            String activeMaterial = vehicle.lighting.activeMaterialName(selectedName);
+            if (activeMaterial != null && !activeMaterial.isEmpty()) {
+                MaterialDefinition glowMaterial = MaterialLibrary.getMaterial(namespace, activeMaterial);
+                if (glowMaterial != null) {
+                    resolved = glowMaterial;
+                } else if (glowLevel > 0) {
+                    warnOnceMissingGlowMaterial(namespace, activeMaterial, selectedName);
+                }
+            }
+        }
+
+        if (resolved == null) {
             warnOnceMissingMaterial(namespace, range.materialName);
         }
-        return baseMaterial;
+        logGlowRenderState(namespace, range.materialName, glowLevel, resolved);
+        return new ResolvedMaterial(resolved, glowLevel);
+    }
+
+    private static void logGlowRenderState(String namespace, String rawName, int glowLevel,
+                                           MaterialDefinition resolved) {
+        String key = namespace + "/" + rawName;
+        String signature = glowLevel + "|" + (resolved == null ? "null" : resolved.name) + "|"
+                + (resolved != null && resolved.hasEmissive()) + "|"
+                + (resolved != null && resolved.emissiveMap != null ? resolved.emissiveMap : "");
+        String previous = LOGGED_GLOW_STATE.put(key, signature);
+        if (!signature.equals(previous)) {
+            Tawami.LOGGER.info(
+                    "Tawami lights state: submesh '{}' ({}) glowLevel={} material='{}' emissive={} emissiveMap='{}'",
+                    rawName, namespace, glowLevel,
+                    resolved == null ? "null" : resolved.name,
+                    resolved != null && resolved.hasEmissive(),
+                    resolved != null && resolved.emissiveMap != null ? resolved.emissiveMap : "");
+        }
     }
 
     static String selectDeformMaterialName(FlexbodyContainer flex, int meshIndex,
@@ -747,6 +902,15 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
         }
         return "glass_invisible".equalsIgnoreCase(intactMaterial.name)
                 || "glass_invisible".equalsIgnoreCase(intactMaterial.mapTo);
+    }
+
+    private static void warnOnceMissingGlowMaterial(String namespace, String activeMaterial, String glowKey) {
+        String key = namespace + ":glow:" + activeMaterial;
+        if (WARNED_MISSING_MATERIALS.add(key)) {
+            Tawami.LOGGER.warn(
+                    "Tawami: glowMap material '{}' (glow key '{}', namespace '{}') was not found; keeping fallback material",
+                    activeMaterial, glowKey, namespace);
+        }
     }
 
     private static void warnOnceMissingMaterial(String namespace, String materialName) {

@@ -9,11 +9,13 @@ import java.util.List;
 public final class TawamiConfigManager {
     private static volatile TawamiConfig current;
     private static volatile List<File> assetRoots = List.of();
+    private static volatile Path configDirectory;
 
     private TawamiConfigManager() {
     }
 
     public static TawamiConfig initialize(Path configDir, File gameDir) {
+        configDirectory = configDir;
         TawamiConfig loaded = TawamiConfig.load(configDir);
         current = loaded;
         assetRoots = List.copyOf(loaded.resolveAssetRoots(gameDir));
@@ -31,5 +33,10 @@ public final class TawamiConfigManager {
     public static List<File> assetRoots() {
         get();
         return assetRoots;
+    }
+
+    /** Writes the live config instance back to {@code config/tawami.json}. */
+    public static boolean save() {
+        return TawamiConfig.save(configDirectory, current);
     }
 }

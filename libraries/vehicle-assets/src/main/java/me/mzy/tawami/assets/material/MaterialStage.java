@@ -36,6 +36,15 @@ public final class MaterialStage {
     /** Palette assignment for this layer; null when absent. */
     public final String colorPaletteMap;
 
+    /** Emissive/glow map (logical BeamNG path), from {@code emissiveMap}. May be null. */
+    public final String emissiveMap;
+
+    /** Stage-level {@code emissiveFactor}, or null when absent. */
+    public final RgbaColor emissiveFactor;
+
+    /** Stage-level {@code emissiveIntensityNits}; 0 when absent. */
+    public final float emissiveIntensityNits;
+
     public MaterialStage(int index, String baseColorMap, String opacityMap, RgbaColor baseColorFactor,
                          Float opacityFactor) {
         this(index, baseColorMap, opacityMap, baseColorFactor, opacityFactor, null);
@@ -43,11 +52,21 @@ public final class MaterialStage {
 
     public MaterialStage(int index, String baseColorMap, String opacityMap, RgbaColor baseColorFactor,
                          Float opacityFactor, String colorPaletteMap) {
+        this(index, baseColorMap, opacityMap, baseColorFactor, opacityFactor, colorPaletteMap,
+                null, null, 0f);
+    }
+
+    public MaterialStage(int index, String baseColorMap, String opacityMap, RgbaColor baseColorFactor,
+                         Float opacityFactor, String colorPaletteMap,
+                         String emissiveMap, RgbaColor emissiveFactor, float emissiveIntensityNits) {
         this.index = index;
         this.baseColorMap = baseColorMap;
         this.opacityMap = opacityMap;
         this.baseColorFactor = baseColorFactor;
         this.opacityFactor = opacityFactor;
         this.colorPaletteMap = colorPaletteMap;
+        this.emissiveMap = emissiveMap;
+        this.emissiveFactor = emissiveFactor;
+        this.emissiveIntensityNits = emissiveIntensityNits;
     }
 }

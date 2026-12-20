@@ -104,10 +104,20 @@ public final class MaterialDefinition {
     public final String source;
     final boolean glowMapPlaceholder;
 
+    /** First stage emissive map within the active layers (or any stage), or null. */
+    public final String emissiveMap;
+
+    /** Accompanying {@code emissiveFactor} for {@link #emissiveMap}, or null. */
+    public final RgbaColor emissiveFactor;
+
+    /** Highest {@code emissiveIntensityNits} declared by an active stage; 0 when absent. */
+    public final float emissiveIntensityNits;
+
     MaterialDefinition(String name, String mapTo, int activeLayers,
                        List<MaterialStage> stages, RgbaColor baseColorFactor,
                        float alphaRef, boolean translucent, boolean doubleSided, Float opacityFactor,
-                       String translucentBlendOp, float version, String source, boolean glowMapPlaceholder) {
+                       String translucentBlendOp, float version, String source, boolean glowMapPlaceholder,
+                       String emissiveMap, RgbaColor emissiveFactor, float emissiveIntensityNits) {
         this.name = name;
         this.mapTo = mapTo;
         this.activeLayers = activeLayers;
@@ -121,6 +131,14 @@ public final class MaterialDefinition {
         this.version = version;
         this.source = source;
         this.glowMapPlaceholder = glowMapPlaceholder;
+        this.emissiveMap = emissiveMap;
+        this.emissiveFactor = emissiveFactor;
+        this.emissiveIntensityNits = emissiveIntensityNits;
+    }
+
+    /** True when a usable emissive/glow map was declared. */
+    public boolean hasEmissive() {
+        return emissiveMap != null && !emissiveMap.isEmpty();
     }
 
     /**
@@ -140,11 +158,13 @@ public final class MaterialDefinition {
 
         JsonElement stages = json.get("Stages");
         String blendOp = string(json, "translucentBlendOp");
+        int activeLayers = integer(json, "activeLayers", 1);
+        List<MaterialStage> parsedStages = parseStages(stages);
         return new MaterialDefinition(
                 name,
                 mapTo,
-                integer(json, "activeLayers", 1),
-                parseStages(stages),
+                activeLayers,
+                parsedStages,
                 parseColorFactor(json),
                 normalizeAlphaRef(number(json, "alphaRef", 0f)),
                 bool(json, "translucent", false),
@@ -153,8 +173,60 @@ public final class MaterialDefinition {
                 blendOp,
                 number(json, "version", 0f),
                 source,
-                isGlowMapPlaceholder(json, stages, blendOp)
+                isGlowMapPlaceholder(json, stages, blendOp),
+                findEmissiveMap(parsedStages, activeLayers),
+                findEmissiveFactor(parsedStages, activeLayers),
+                findEmissiveIntensityNits(parsedStages, activeLayers)
         );
+    }
+
+    /** Emissive map lookup: the first active layer with a map wins, then any remaining stage. */
+    private static int emissiveStageLimit(List<MaterialStage> stages, int activeLayers) {
+        return activeLayers > 0 ? Math.min(activeLayers, stages.size()) : stages.size();
+    }
+
+    private static String findEmissiveMap(List<MaterialStage> stages, int activeLayers) {
+        int limit = emissiveStageLimit(stages, activeLayers);
+        for (int i = 0; i < limit; i++) {
+            MaterialStage stage = stages.get(i);
+            if (stage != null && stage.emissiveMap != null && !stage.emissiveMap.isEmpty()) {
+                return stage.emissiveMap;
+            }
+        }
+        for (MaterialStage stage : stages) {
+            if (stage != null && stage.emissiveMap != null && !stage.emissiveMap.isEmpty()) {
+                return stage.emissiveMap;
+            }
+        }
+        return null;
+    }
+
+    private static RgbaColor findEmissiveFactor(List<MaterialStage> stages, int activeLayers) {
+        int limit = emissiveStageLimit(stages, activeLayers);
+        for (int i = 0; i < limit; i++) {
+            MaterialStage stage = stages.get(i);
+            if (stage != null && stage.emissiveFactor != null) {
+                return stage.emissiveFactor;
+            }
+        }
+        for (MaterialStage stage : stages) {
+            if (stage != null && stage.emissiveFactor != null) {
+                return stage.emissiveFactor;
+            }
+        }
+        return null;
+    }
+
+    private static float findEmissiveIntensityNits(List<MaterialStage> stages, int activeLayers) {
+        int limit = emissiveStageLimit(stages, activeLayers);
+        float best = 0f;
+        for (int i = 0; i < limit; i++) {
+            MaterialStage stage = stages.get(i);
+            if (stage != null && stage.emissiveIntensityNits > best) {
+                best = stage.emissiveIntensityNits;
+            }
+        }
+        return best;
     }
 
     private static boolean isGlowMapPlaceholder(JsonObject json, JsonElement stages, String blendOp) {
@@ -192,9 +264,55 @@ public final class MaterialDefinition {
             String opacityMap = string(stageObject, "opacityMap");
             RgbaColor colorFactor = parseColorFactor(stageObject);
             out.add(new MaterialStage(i, baseColorMap, opacityMap, colorFactor, parseOpacityFactor(stageObject),
-                    string(stageObject, "colorPaletteMap")));
+                    string(stageObject, "colorPaletteMap"),
+                    string(stageObject, "emissiveMap"),
+                    parseColor(stageObject, "emissiveFactor"),
+                    number(stageObject, "emissiveIntensityNits", 0f)));
         }
         return Collections.unmodifiableList(out);
+    }
+
+    /** Parses an arbitrary RGBA colour field; null when absent or unparseable. */
+    private static RgbaColor parseColor(JsonObject json, String key) {
+        if (json == null || !json.has(key)) {
+            return null;
+        }
+        JsonElement factor = json.get(key);
+        if (factor == null || factor.isJsonNull()) {
+            return null;
+        }
+        try {
+            float[] rgba = new float[]{0f, 0f, 0f, 1f};
+            int components = 0;
+            if (factor.isJsonArray()) {
+                JsonArray array = factor.getAsJsonArray();
+                for (int i = 0; i < array.size() && i < 4; i++) {
+                    JsonElement element = array.get(i);
+                    if (element == null || element.isJsonNull()) {
+                        break;
+                    }
+                    rgba[i] = element.getAsFloat();
+                    components++;
+                }
+            } else if (factor.isJsonPrimitive() && factor.getAsJsonPrimitive().isString()) {
+                String[] parts = factor.getAsString().trim().split("\\s+");
+                for (int i = 0; i < parts.length && i < 4; i++) {
+                    rgba[i] = Float.parseFloat(parts[i]);
+                    components++;
+                }
+            } else {
+                return null;
+            }
+            if (components == 0) {
+                return null;
+            }
+            if (components == 3) {
+                rgba[3] = 1f;
+            }
+            return new RgbaColor(rgba[0], rgba[1], rgba[2], rgba[3]);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static RgbaColor parseColorFactor(JsonObject json) {

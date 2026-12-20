@@ -30,8 +30,10 @@ public final class TawamiConfig {
 
     public Conflict conflict = new Conflict();
     public Input input = new Input();
+    public Gamepad gamepad = new Gamepad();
     public Diagnostics diagnostics = new Diagnostics();
     public VehicleCache vehicleCache = new VehicleCache();
+    public Collision collision = new Collision();
 
     public static final class Conflict {
         public boolean notify = false;
@@ -53,6 +55,19 @@ public final class TawamiConfig {
         public int sleepingMemoryMiB = 512;
         /** Emergency eviction starts when the JVM heap reaches this fraction. */
         public double heapHighWatermark = 0.85;
+    }
+
+    public static final class Collision {
+        /**
+         * Default collision softness for newly spawned vehicles. 1.0 preserves
+         * the authored BeamNG beam response; higher values deform more easily
+         * (softer collision), lower values stiffen the body.
+         */
+        public double softness = 1.0;
+        /** Contact penetration relaxation (PBD relaxation); lower cushions impacts. */
+        public double relaxation = 1.0;
+        /** Global plastic deformation relaxation per substep; 1.0 is authored default. */
+        public double plasticRelaxation = 1.0;
     }
 
     /**
@@ -78,6 +93,11 @@ public final class TawamiConfig {
         public Boolean autoUpshiftLift;
         public KeyBinding rangeBoxToggle;
         public KeyBinding resetVehicle;
+        public KeyBinding headlightToggle;
+        public KeyBinding leftIndicator;
+        public KeyBinding rightIndicator;
+        public KeyBinding hazardToggle;
+        public KeyBinding fogToggle;
 
         /** Runtime defaults; these are deliberately not serialized into a new config file. */
         public static Input defaults() {
@@ -99,8 +119,41 @@ public final class TawamiConfig {
             defaults.autoClutchToggle = new KeyBinding("key.keyboard.n");
             defaults.rangeBoxToggle = new KeyBinding("key.keyboard.b");
             defaults.resetVehicle = new KeyBinding("key.keyboard.g");
+            defaults.headlightToggle = new KeyBinding("key.keyboard.u");
+            defaults.leftIndicator = new KeyBinding("key.keyboard.comma");
+            defaults.rightIndicator = new KeyBinding("key.keyboard.period");
+            defaults.hazardToggle = new KeyBinding("key.keyboard.semicolon");
+            defaults.fogToggle = new KeyBinding("key.keyboard.apostrophe");
             return defaults;
         }
+    }
+
+    /**
+     * Standard GLFW gamepad mapping (Xbox-style layout). Names are case-insensitive:
+     * axes: left_x, left_y, right_x, right_y, left_trigger, right_trigger;
+     * buttons: a, b, x, y, back, guide, start, ls, rs, lb, rb, dpad_up, dpad_right, dpad_down, dpad_left.
+     */
+    public static final class Gamepad {
+        public Boolean enabled = true;
+        public Double steeringDeadzone = 0.15;
+        public Double triggerDeadzone = 0.05;
+        public String steeringAxis = "left_x";
+        public String throttleAxis = "right_trigger";
+        public String brakeAxis = "left_trigger";
+        public String clutchButton = "ls";
+        public String starter = "a";
+        public String shiftUp = "rb";
+        public String shiftDown = "lb";
+        public String shiftModeToggle = "dpad_up";
+        public String autoClutchToggle = "dpad_down";
+        public String rangeBoxToggle = "rs";
+        public String resetVehicle = "back";
+        public String exitVehicle = "start";
+        public String headlightToggle = "b";
+        public String leftIndicator = "x";
+        public String rightIndicator = "y";
+        public String hazardToggle = "dpad_right";
+        public String fogToggle = "dpad_left";
     }
 
     public static class KeyBinding {
@@ -203,6 +256,22 @@ public final class TawamiConfig {
         }
     }
 
+    /** Persists the current settings while preserving the existing config filename. */
+    public static boolean save(Path configDir, TawamiConfig config) {
+        if (configDir == null || config == null) {
+            return false;
+        }
+        try {
+            Files.createDirectories(configDir);
+            writeAtomically(configDir.resolve(FILE_NAME), GSON.toJson(config));
+            return true;
+        } catch (Exception e) {
+            System.err.println("[Tawami] Failed to save config " + configDir.resolve(FILE_NAME)
+                    + ": " + e.getMessage());
+            return false;
+        }
+    }
+
     private TawamiConfig normalize() {
         if (assetRoots == null || assetRoots.isEmpty()) {
             assetRoots = new ArrayList<>(List.of(DEFAULT_ROOT));
@@ -213,11 +282,32 @@ public final class TawamiConfig {
         if (input == null) {
             input = new Input();
         }
+        if (gamepad == null) {
+            gamepad = new Gamepad();
+        }
         if (diagnostics == null) {
             diagnostics = new Diagnostics();
         }
         if (vehicleCache == null) {
             vehicleCache = new VehicleCache();
+        }
+        if (collision == null) {
+            collision = new Collision();
+        }
+        if (!Double.isFinite(collision.softness)
+                || collision.softness < 0.5
+                || collision.softness > 2.0) {
+            collision.softness = 1.0;
+        }
+        if (!Double.isFinite(collision.relaxation)
+                || collision.relaxation < 0.05
+                || collision.relaxation > 1.0) {
+            collision.relaxation = 1.0;
+        }
+        if (!Double.isFinite(collision.plasticRelaxation)
+                || collision.plasticRelaxation < 0.05
+                || collision.plasticRelaxation > 1.0) {
+            collision.plasticRelaxation = 1.0;
         }
         vehicleCache.sleepingMemoryMiB = Math.max(0, vehicleCache.sleepingMemoryMiB);
         if (!Double.isFinite(vehicleCache.heapHighWatermark)

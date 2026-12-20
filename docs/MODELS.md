@@ -42,6 +42,27 @@ the admitted induction gain envelope. This is not a native default or safety
 certification. Explicit zero lockup stays zero; hydraulic coefficients are not
 multiplied by this dry-capacity policy.
 
+### Electric motor and battery
+
+A root `electricMotor` (with optional finite nonzero `gearRatio`, at least one
+direct output, and a `torque` scalar or strictly increasing `[RPM, torque]`
+curve) compiles into one drive by synthesizing a `electricCoupling` clutch and an
+`electricDirectDrive` R/N/D selector. It starts in D; shift down cycles D → N →
+R and shift up cycles forward again. The motor applies
+`curve(rpm) * throttle * torqueFactor` with rotor inertia, constant `friction`
+and viscous `dynamicFriction`, a hard `maxRPM` cut, and no combustion idle.
+`electricBattery` devices come from the `energyStorage` JBeam section (matching
+the authored parser's existing device resolution); `batteryCapacity` and
+`startingCapacity` are interpreted as kWh. Motoring draws shaft work divided by
+discharge efficiency; with throttle released/braking, regen torque is
+`maxRegenTorque` scaled by 45% coast or 100% brake and capped by `maxRegenPower`
+(kW) and remaining battery room. Defaults are 0.92 discharge and 0.65 regen
+efficiency; `tawamiDischargeEfficiency` / `tawamiRegenEfficiency` override them
+on the motor or battery. `electricalEfficiency` is retained as metadata and
+diagnosed. Missing/zero battery energy tapers positive motor torque to zero;
+low SOC (< 15%) drives the lighting model's `lowfuel`/`battery` signals. These
+are Tawami project approximations, not BeamNG internals.
+
 ### Driver shift control
 
 AT and DCT start in sport automatic selection, and friction-clutch manual and

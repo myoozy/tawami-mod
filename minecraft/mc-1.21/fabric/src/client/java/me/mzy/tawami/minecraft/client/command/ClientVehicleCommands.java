@@ -4,8 +4,10 @@ import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
+import me.mzy.tawami.assets.material.VehiclePaintColor;
 import me.mzy.tawami.assets.vehicle.VehicleCatalog;
 import me.mzy.tawami.minecraft.client.input.VehicleInputHandler;
+import me.mzy.tawami.minecraft.client.ui.TawamiMenuScreen;
 import me.mzy.tawami.simulation.physics.electrics.ElectricSignals;
 import net.minecraft.client.MinecraftClient;
 import me.mzy.tawami.minecraft.client.render.BeamDebugRenderer;
@@ -25,11 +27,19 @@ public final class ClientVehicleCommands {
 
     public static void register(VehicleCatalog catalog) {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
+            var colorArgument = ClientCommandManager.argument("color", StringArgumentType.string())
+                    .suggests((context, builder) -> CommandSource.suggestMatching(
+                            VehiclePaintColor.colorNames(), builder))
+                    .executes(context -> requestSpawn(
+                            context,
+                            StringArgumentType.getString(context, "pcFile"),
+                            StringArgumentType.getString(context, "color")));
             var pcArgument = ClientCommandManager.argument("pcFile", StringArgumentType.string())
                     .suggests((context, builder) -> CommandSource.suggestMatching(
                             catalog.pcFiles(StringArgumentType.getString(context, "name")), builder))
                     .executes(context -> requestSpawn(
-                            context, StringArgumentType.getString(context, "pcFile")));
+                            context, StringArgumentType.getString(context, "pcFile"), ""))
+                    .then(colorArgument);
             var nameArgument = ClientCommandManager.argument("name", StringArgumentType.string())
                     .suggests((context, builder) ->
                             CommandSource.suggestMatching(catalog.vehicleNames(), builder))
@@ -37,6 +47,18 @@ public final class ClientVehicleCommands {
                     .then(pcArgument);
             dispatcher.register(ClientCommandManager.literal("spawnvehicle").then(nameArgument));
             dispatcher.register(ClientCommandManager.literal("tawami")
+                    .executes(context -> {
+                        TawamiMenuScreen.requestOpen(catalog);
+                        return 1;
+                    })
+                    .then(ClientCommandManager.literal("menu").executes(context -> {
+                        TawamiMenuScreen.requestOpen(catalog);
+                        return 1;
+                    }))
+                    .then(ClientCommandManager.literal("ui").executes(context -> {
+                        TawamiMenuScreen.requestOpen(catalog);
+                        return 1;
+                    }))
                     .then(ClientCommandManager.literal("transmission")
                             .then(ClientCommandManager.literal("sport").executes(context ->
                                     setTransmission(context, ElectricSignals.SHIFT_MODE, true, "Sport mode")))
@@ -89,12 +111,22 @@ public final class ClientVehicleCommands {
         return 1;
     }
     private static int requestSpawn(CommandContext<FabricClientCommandSource> context, String pcFile) {
+        return requestSpawn(context, pcFile, "");
+    }
+
+    private static int requestSpawn(CommandContext<FabricClientCommandSource> context, String pcFile, String color) {
         if (!ClientPlayNetworking.canSend(VehicleSpawnPayload.ID)) {
             context.getSource().sendError(Text.literal("The server does not support Tawami vehicle spawning"));
             return 0;
         }
+        String canonicalColor = VehiclePaintColor.canonical(color);
+        if (canonicalColor == null) {
+            context.getSource().sendError(Text.literal("Invalid paint color '" + color
+                    + "'. Use a color name or #RRGGBB."));
+            return 0;
+        }
         String vehicleName = StringArgumentType.getString(context, "name");
-        ClientPlayNetworking.send(new VehicleSpawnPayload(vehicleName, pcFile));
+        ClientPlayNetworking.send(new VehicleSpawnPayload(vehicleName, pcFile, canonicalColor));
         return 1;
     }
 }

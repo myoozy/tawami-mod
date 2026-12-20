@@ -174,6 +174,50 @@ class CouplerContainerTest {
         }
     }
 
+    @Test
+    void authoredOpenAndCloseForcesActAlongTheCouplerAxisForTheirDuration() {
+        NodeContainer nodes = twoNodes(1.0f);
+        CouplerContainer couplers = new CouplerContainer();
+        couplers.add(new PhysicsSpecs.CouplerSpec(
+                "body", "flap", 50_000.0f, 0.04f, 0.005f, 0.2f, null), 0, 1, "hood");
+        couplers.configureLatchGroupForces("hood", 50.0f, 0.5f, 100.0f, 1.0f);
+        couplers.solveVelocityConstraints(nodes, 0.0005f);
+
+        assertTrue(couplers.toggleLatchGroup("hood"));
+        couplers.applyLatchGroupForces(nodes, 0.0005f);
+        assertEquals(-50.0f, nodes.forceX[0], 1e-5f, "opening pushes body node away from flap");
+        assertEquals(50.0f, nodes.forceX[1], 1e-5f, "opening pushes flap node away from body");
+        assertEquals(0.0f, nodes.forceX[0] + nodes.forceX[1], 1e-5f, "equal and opposite opening force");
+        assertEquals(0.0f, nodes.forceY[0] + nodes.forceY[1], 1e-5f);
+        assertEquals(0.0f, nodes.forceZ[0] + nodes.forceZ[1], 1e-5f);
+
+        // Force is finite-duration: once the authored duration elapses it stops.
+        for (int i = 0; i < 1001; i++) {
+            nodes.forceX[0] = nodes.forceX[1] = 0.0f;
+            couplers.applyLatchGroupForces(nodes, 0.0005f);
+        }
+        assertEquals(0.0f, nodes.forceX[0], 0.0f);
+        assertEquals(0.0f, nodes.forceX[1], 0.0f);
+
+        // Closing force pulls the flap back toward the body while latching.
+        nodes.posX[0] = 0.0f;
+        nodes.posX[1] = 1.0f;
+        couplers.state[0] = CouplerContainer.OPEN;
+        assertFalse(couplers.toggleLatchGroup("hood"));
+        couplers.applyLatchGroupForces(nodes, 0.0005f);
+        assertEquals(100.0f, nodes.forceX[0], 1e-5f);
+        assertEquals(-100.0f, nodes.forceX[1], 1e-5f);
+        assertEquals(0.0f, nodes.forceX[0] + nodes.forceX[1], 1e-5f);
+
+        // The close timer also expires cleanly.
+        for (int i = 0; i < 2001; i++) {
+            nodes.forceX[0] = nodes.forceX[1] = 0.0f;
+            couplers.applyLatchGroupForces(nodes, 0.0005f);
+        }
+        assertEquals(0.0f, nodes.forceX[0], 0.0f);
+        assertEquals(0.0f, nodes.forceX[1], 0.0f);
+    }
+
     private static CouplerContainer coupler(NodeContainer nodes, float strength,
                                              float lockRadius, float latchSpeed) {
         CouplerContainer result = new CouplerContainer();

@@ -29,8 +29,12 @@ public final class PowertrainSystem implements PowertrainControlPort {
     private boolean turboTorqueEnabled=true;
     private ProjectTurboPreparedDriver.SupplyMode turboSupplyMode=ProjectTurboPreparedDriver.SupplyMode.REQUEST;
     private long consumedUp, consumedDown;
-    private float throttle, pedal;
+    private float throttle, pedal, brake;
     private boolean starter;
+    private Map<String, ElectricMotorSolver.Battery> batteries = Map.of();
+    private volatile boolean electricDrive;
+    private volatile float electricMotorTorque;
+    private volatile float batterySoc = Float.NaN, batteryChargeKWh = Float.NaN, batteryCapacityKWh = Float.NaN;
     private volatile String diagnostic = "no powertrain data";
     private List<String> configurationDiagnostics = List.of();
     private volatile float rpm, actualThrottle, clutchTorque, combustionTorque, activeRatio;
@@ -84,9 +88,18 @@ public final class PowertrainSystem implements PowertrainControlPort {
         pending.clear();
         List<Unit> ready = new ArrayList<>();
         List<String> issues = new ArrayList<>(build.diagnostics());
+        Map<String, ElectricMotorSolver.Battery> batteryStates = new java.util.LinkedHashMap<>();
+        for (Device batteryDevice : build.batteries()) {
+            try {
+                batteryStates.put(batteryDevice.name(), ElectricMotorSolver.Battery.fromDevice(batteryDevice, issues));
+            } catch (IllegalArgumentException failure) {
+                issues.add("Battery '" + batteryDevice.name() + "' disabled: " + failure.getMessage());
+            }
+        }
+        batteries = Map.copyOf(batteryStates);
         for (Drive drive : build.drives()) {
             try {
-                Unit unit = new Unit(drive, vehicle, issues, vehicleController);
+                Unit unit = new Unit(drive, vehicle, issues, vehicleController, batteryStates);
                 var scAdmission=pendingSupercharger.get(unit.name);
                 boolean combined=scAdmission!=null && pendingTurbo.containsKey(unit.name);
                 if(scAdmission!=null) {
@@ -128,8 +141,11 @@ public final class PowertrainSystem implements PowertrainControlPort {
         releaseTurboObservers();
         units = ready.toArray(Unit[]::new);
         pendingTurbo.clear();pendingSupercharger.clear();
-        for (Drive drive : build.drives()) if (!drive.engine().parameters().containsKey("starterTorque"))
-            issues.add("Drive '" + drive.engine().name() + "': starter sized from inertia, losses and starterSpinupTime (Tawami policy)");
+        for (Drive drive : build.drives()) {
+            if ("electricMotor".equals(drive.engine().type())) continue;
+            if (!drive.engine().parameters().containsKey("starterTorque"))
+                issues.add("Drive '" + drive.engine().name() + "': starter sized from inertia, losses and starterSpinupTime (Tawami policy)");
+        }
         configurationDiagnostics = List.copyOf(issues);
         diagnostic = units.length + " mechanical drive(s)" + (issues.isEmpty() ? "" : "; " + issues.size() + " configuration notices (see log)");
         System.out.println("[powertrain] " + units.length + " mechanical drive(s)");
@@ -316,6 +332,7 @@ public final class PowertrainSystem implements PowertrainControlPort {
     public void solve(float dt, ElectricValues inputs) {
         if (!Float.isFinite(dt) || dt <= 0) return;
         setControls(axis(inputs.get(throttleId)), axis(inputs.get(clutchId)), inputs.get(starterId) > 0.5);
+        brake = axis(inputs.get(brakeId));
         long up = event(inputs.get(upId)), down = event(inputs.get(downId));
         long upSteps = up >= consumedUp ? up - consumedUp : 0;
         long downSteps = down >= consumedDown ? down - consumedDown : 0;
@@ -362,7 +379,8 @@ public final class PowertrainSystem implements PowertrainControlPort {
             float clutchPedal = unit.externalControls ? unit.commandPedal : policy ? unit.shiftController.pedal : pedal;
             unit.updateCvt(dt,unit.effectiveThrottle,vehicle);
             unit.prepareRatio();
-            unit.effectivePedal = unit.centrifugal == null ? clutchPedal : Math.max(clutchPedal,
+            unit.effectivePedal = unit.electric != null ? 0
+                    : unit.centrifugal == null ? clutchPedal : Math.max(clutchPedal,
                     unit.centrifugal.releasePedal(unit.engine.angularVelocity*30/Math.PI));
             unit.selectDryCapacity(turboTorqueEnabled);
             if (unit.driveline != null) { solveCoupledDriveline(unit,dt); continue; }
@@ -385,6 +403,7 @@ public final class PowertrainSystem implements PowertrainControlPort {
                 inverseInertia += jacobian * jacobian / inertia;
             }
             boolean connected = valid && gear != 0 && inverseInertia > 0 && Double.isFinite(inverseInertia);
+            unit.electricCoupled = connected;
             float transfer = unit.clutch.solve(dt, unit.engine.angularVelocity, outputSpeed,
                     unit.parameters.inertia(), connected ? 1 / inverseInertia : 1, unit.effectivePedal, connected);
             advanceEngine(unit,dt,transfer);
@@ -750,6 +769,11 @@ public final class PowertrainSystem implements PowertrainControlPort {
     /** Shared post-transfer combustion step; current gain influences the next coupling solve.
      * Transfer solvers use beginning engine omega, not a second combustion prediction. */
     private void advanceEngine(Unit unit,double dt,double load) {
+        if (unit.electric != null) {
+            unit.electric.step(unit.engine, dt, unit.effectiveThrottle, brake, load, unit.torqueFactor,
+                    unit.electricCoupled && unit.selectedRatio() != 0);
+            return;
+        }
         if(unit.supercharger!=null && unit.scActive) {
             try {
                 unit.supercharger.step(dt,unit.effectiveThrottle,unit.effectiveStarter,load,unit.torqueFactor);
@@ -777,6 +801,8 @@ public final class PowertrainSystem implements PowertrainControlPort {
         turboSupplyType=turboSupplyMode.name();
         turboTorqueType=turboTorqueEnabled?"NA FALLBACK":"OFF";
         turboCombustionGain=1;scPressure=0;scGain=1;scObservation="not equipped";
+        electricDrive=false;electricMotorTorque=0;
+        batterySoc=batteryChargeKWh=batteryCapacityKWh=Float.NaN;
         if (units.length == 0) { rpm = actualThrottle = clutchTorque = combustionTorque = activeRatio = turboAngularVelocity = limiterCutFraction = 0; limiterType="HARD"; turboPressurePSI=turboPressureTargetPSI=turboSignedCurvePSI=Float.NaN; running = limiting = false; gearName = "N"; turboObservation = "no turbo observer"; return; }
         Unit first = units[0];
         drivingShiftDisplay = first.shiftController == null ? "" : first.shiftController.sport()
@@ -816,8 +842,18 @@ public final class PowertrainSystem implements PowertrainControlPort {
         limiting = first.engine.limiterActive;
         limiterCutFraction=(float)first.engine.limiterCutFraction;
         limiterType=first.parameters.limiterMode().name();
-        gearName = first.dct != null && first.dct.externalControl() ? "EXT"
-                : first.shiftPolicyApplied ? first.shiftController.displayedGear() : first.gearbox.label();
+        if (first.electric != null) {
+            electricDrive=true;
+            electricMotorTorque=(float)first.engine.combustionTorque;
+            batterySoc=(float)first.electric.stateOfCharge();
+            batteryChargeKWh=(float)first.electric.chargeKWh();
+            batteryCapacityKWh=(float)first.electric.capacityKWh();
+            String label=first.gearbox.label();
+            gearName="1".equals(label)?"D":label;
+        } else {
+            gearName = first.dct != null && first.dct.externalControl() ? "EXT"
+                    : first.shiftPolicyApplied ? first.shiftController.displayedGear() : first.gearbox.label();
+        }
         turboAngularVelocity = (float)turboObservedAngularVelocity(0);
         turboPressureTargetPSI = (float)turboObservedPressureTargetPSI(0);
         turboPressurePSI = (float)turboObservedPressurePSI(0);
@@ -827,11 +863,14 @@ public final class PowertrainSystem implements PowertrainControlPort {
     public void reset() {
         turboTorqueEnabled=true;
         turboSupplyMode=ProjectTurboPreparedDriver.SupplyMode.REQUEST;
+        for (ElectricMotorSolver.Battery battery : batteries.values()) battery.reset();
         for (Unit unit : units) {
             unit.effectiveSupplyMode=turboSupplyMode;
             unit.effectiveDryCapacity=unit.nominalDryCapacity;
             unit.hydraulic=unit.nominalHydraulic;
-            if(unit.supercharger!=null) {
+            unit.electricCoupled=true;
+            if(unit.electric!=null) unit.electric.reset(unit.engine);
+            else if(unit.supercharger!=null) {
                 unit.supercharger.reset();unit.scActive=true;unit.scDiagnostic="project SC enabled automatically";
             }
             else if (unit.turboObserver==null) NaturallyAspiratedEngineSolver.reset(unit.engine, unit.parameters);
@@ -839,7 +878,8 @@ public final class PowertrainSystem implements PowertrainControlPort {
             if (unit.shiftController != null) unit.shiftController.reset();
             unit.shiftControllerActive = unit.shiftPolicyApplied = false;
             unit.lockupOverride = Double.NaN;
-            unit.gearbox.reset(); unit.resetRanges(); unit.clutch.reset(); unit.resetDualClutch(); unit.transmittedTorque = 0; unit.failed = false;
+            unit.gearbox.reset(); if(unit.electric!=null) unit.gearbox.select(2);
+            unit.resetRanges(); unit.clutch.reset(); unit.resetDualClutch(); unit.transmittedTorque = 0; unit.failed = false;
             unit.externalControls = unit.externalGear = false;
             unit.commandThrottle = unit.commandPedal = unit.effectiveThrottle = 0;
             unit.commandStarter = unit.effectiveStarter = false; unit.torqueFactor = 1;
@@ -853,9 +893,15 @@ public final class PowertrainSystem implements PowertrainControlPort {
         consumedUp = event(vehicle.electrics.get(upId)); consumedDown = event(vehicle.electrics.get(downId));
         publish();
     }
-    public void clear() { vehicleController = Map.of(); drivingShiftDisplay = ""; releaseTurboObservers(); pending.clear(); pendingTurbo.clear(); pendingSupercharger.clear(); inputDevices = List.of(); units = new Unit[0]; configurationDiagnostics = List.of(); diagnostic = "no powertrain data"; reset(); }
+    public void clear() { vehicleController = Map.of(); drivingShiftDisplay = ""; releaseTurboObservers(); pending.clear(); pendingTurbo.clear(); pendingSupercharger.clear(); inputDevices = List.of(); units = new Unit[0]; batteries = Map.of(); configurationDiagnostics = List.of(); diagnostic = "no powertrain data"; reset(); }
     public String diagnostic() { return diagnostic; }
     public List<String> configurationDiagnostics() { return configurationDiagnostics; }
+    public boolean isElectricDrive() { return electricDrive; }
+    public float debugElectricMotorTorque() { return electricMotorTorque; }
+    public float debugBatterySOC() { return batterySoc; }
+    public float debugBatteryChargeKWh() { return batteryChargeKWh; }
+    public float debugBatteryCapacityKWh() { return batteryCapacityKWh; }
+    public boolean debugRunning() { return running; }
     /** Resolved setup declarations for local configuration inspection; never live mechanical state. */
     public List<Device> inputDevices() { return inputDevices; }
     public int driveCount() { return units.length; }
@@ -943,6 +989,8 @@ public final class PowertrainSystem implements PowertrainControlPort {
         double torqueFactor = 1;
         final NaturallyAspiratedEngineSolver.State engine = new NaturallyAspiratedEngineSolver.State();
         final NaturallyAspiratedEngineSolver.Parameters parameters;
+        final ElectricMotorSolver electric;
+        boolean electricCoupled = true;
         ProjectTurboPreparedDriver.SupplyMode effectiveSupplyMode=ProjectTurboPreparedDriver.SupplyMode.REQUEST;
         final ManualGearboxSolver gearbox;
         final DrivingShiftController shiftController;
@@ -1107,22 +1155,37 @@ public final class PowertrainSystem implements PowertrainControlPort {
             java.util.Arrays.fill(joint.torque,0); java.util.Arrays.fill(jointStiffness,0);
             java.util.Arrays.fill(dctGeneration,-1); dctRangeProduct = Double.NaN;
         }
-        Unit(Drive drive, SoftBodyVehicle vehicle, List<String> diagnostics, Map<String, Object> controller) {
+        Unit(Drive drive, SoftBodyVehicle vehicle, List<String> diagnostics, Map<String, Object> controller,
+             Map<String, ElectricMotorSolver.Battery> batteryStates) {
             name = drive.engine().name();
             Map<String,Object> p = drive.engine().parameters();
-            double idle = number(p, "idleRPM", 0), max = number(p, "maxRPM", 0);
-            double inertia = number(p,"inertia",0) + (INERTIAL_COUPLINGS.contains(drive.clutch().type())
-                    ? number(drive.clutch().parameters(),"additionalEngineInertia",0) : 0), friction = number(p,"friction",0), viscous = number(p,"dynamicFriction",0);
-            double starterMaxRPM = number(p,"starterMaxRPM",idle);
-            double starterTargetSpeed = starterMaxRPM * Math.PI / 30;
-            // Size a constant starter to overcome modeled losses at target speed and
-            // accelerate a stopped crank over the explicitly chosen spin-up duration.
-            double inferredStarterTorque = friction + viscous * starterTargetSpeed
-                    + inertia * starterTargetSpeed / number(p,"starterSpinupTime",1);
-            parameters = new NaturallyAspiratedEngineSolver.Parameters(inertia, idle,max,
-                    friction,viscous,number(p,"starterTorque",inferredStarterTorque),
-                    starterMaxRPM,number(p,"crankingRPM",idle * 0.25),
-                    curve(p.get("torque"),max,0),curve(p.get("torque"),max,1),NaturallyAspiratedEngineSolver.limiterMode(p.get("revLimiterType")));
+            double idle, max;
+            if ("electricMotor".equals(drive.engine().type())) {
+                ElectricMotorSolver solver = new ElectricMotorSolver(drive.engine(), batteryStates, diagnostics);
+                electric = solver;
+                idle = solver.compatibilityIdleRPM();
+                max = solver.maxRPM();
+                parameters = new NaturallyAspiratedEngineSolver.Parameters(
+                        solver.inertia(), idle, max, solver.friction(), solver.dynamicFriction(),
+                        0, idle, idle * 0.5,
+                        curve(p.get("torque"), max, 0), curve(p.get("torque"), max, 1),
+                        NaturallyAspiratedEngineSolver.LimiterMode.HARD);
+            } else {
+                electric = null;
+                idle = number(p, "idleRPM", 0); max = number(p, "maxRPM", 0);
+                double inertia = number(p,"inertia",0) + (INERTIAL_COUPLINGS.contains(drive.clutch().type())
+                        ? number(drive.clutch().parameters(),"additionalEngineInertia",0) : 0), friction = number(p,"friction",0), viscous = number(p,"dynamicFriction",0);
+                double starterMaxRPM = number(p,"starterMaxRPM",idle);
+                double starterTargetSpeed = starterMaxRPM * Math.PI / 30;
+                // Size a constant starter to overcome modeled losses at target speed and
+                // accelerate a stopped crank over the explicitly chosen spin-up duration.
+                double inferredStarterTorque = friction + viscous * starterTargetSpeed
+                        + inertia * starterTargetSpeed / number(p,"starterSpinupTime",1);
+                parameters = new NaturallyAspiratedEngineSolver.Parameters(inertia, idle,max,
+                        friction,viscous,number(p,"starterTorque",inferredStarterTorque),
+                        starterMaxRPM,number(p,"crankingRPM",idle * 0.25),
+                        curve(p.get("torque"),max,0),curve(p.get("torque"),max,1),NaturallyAspiratedEngineSolver.limiterMode(p.get("revLimiterType")));
+            }
             Map<String,Object> gearboxParameters = drive.gearbox().parameters();
             List<?> ratios = (List<?>) gearboxParameters.getOrDefault("gearRatios",List.of(0,1));
             if ("cvtGearbox".equals(drive.gearbox().type())) {

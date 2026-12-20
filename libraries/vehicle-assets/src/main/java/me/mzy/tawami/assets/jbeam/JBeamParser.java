@@ -564,9 +564,26 @@ public class JBeamParser {
 
             JsonElement couplerNodes = part.getAsJsonObject(controllerName).get("couplerNodes");
             if (couplerNodes == null || !couplerNodes.isJsonArray()) continue;
+            JsonObject groupObject = part.getAsJsonObject(controllerName);
+            double openMagnitude = groupForceValue(groupObject, "openForceMagnitude", 0.0, variables);
+            double openDuration = groupForceValue(groupObject, "openForceDuration",
+                    openMagnitude > 0.0 ? 0.5 : 0.0, variables);
+            double closeMagnitude = groupForceValue(groupObject, "closeForceMagnitude", 0.0, variables);
+            double closeDuration = groupForceValue(groupObject, "closeForceDuration",
+                    closeMagnitude > 0.0 ? 0.5 : 0.0, variables);
+            registry.registerGroupForce(controllerName, openMagnitude, openDuration,
+                    closeMagnitude, closeDuration);
             parseAdvancedCouplerRows(
                     controllerName, couplerNodes.getAsJsonArray(), variables, registry);
         }
+    }
+
+    private static double groupForceValue(JsonObject group, String key, double defaultValue,
+                                          Map<String, Double> variables) {
+        if (group == null) return defaultValue;
+        if (group.has(key)) return getDoubleSafe(group, key, defaultValue, variables);
+        String additive = "$+" + key;
+        return group.has(additive) ? getDoubleSafe(group, additive, defaultValue, variables) : defaultValue;
     }
 
     static void parseLatchHandles(JBeamAssembler.PartEntry entry, SoftBodyVehicle vehicle,

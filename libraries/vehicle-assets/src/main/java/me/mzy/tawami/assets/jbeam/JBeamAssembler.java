@@ -101,6 +101,7 @@ public class JBeamAssembler {
                     activeParts.stream().map(entry -> entry.json).toList());
             BeamExpressionContext expressionContext = BeamExpressionContext.of(
                     globalVariables, expressionRoot(assembledData));
+            VehicleLightingParser.parse(assembledData, vehicle);
 
             System.out.println("Starting multi-Pass Assembly");
             System.out.println("Collected " + activeParts.size() + " valid part modules.");
@@ -198,6 +199,11 @@ public class JBeamAssembler {
                         direct.lockRadius, direct.breakGroup, direct.controllerName)) {
                     attachedCount++;
                 }
+            }
+            for (CouplerRegistry.GroupForce force : couplerRegistry.groupForces) {
+                vehicle.couplers.configureLatchGroupForces(force.controllerName,
+                        force.openMagnitude, force.openDuration,
+                        force.closeMagnitude, force.closeDuration);
             }
             for (CouplerRegistry.CouplerDef source : couplerRegistry.definitions) {
                 if (source.couplerTag != null && !source.couplerTag.isEmpty()) {

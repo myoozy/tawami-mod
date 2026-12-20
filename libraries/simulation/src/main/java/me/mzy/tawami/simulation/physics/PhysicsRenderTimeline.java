@@ -24,6 +24,8 @@ public final class PhysicsRenderTimeline {
     private double originX;
     private double originY;
     private double originZ;
+    /** Wheel topology owned by the same client thread; used for rotational interpolation. */
+    private WheelContainer wheels;
 
     /**
      * Starts a new timeline and publishes its zero-time snapshot on the client
@@ -41,6 +43,28 @@ public final class PhysicsRenderTimeline {
             float[] posZ,
             int count
     ) {
+        return beginStep(stepStartedNanos, stepDurationNanos, snapshotCount,
+                originX, originY, originZ, posX, posY, posZ, count, null);
+    }
+
+    /**
+     * Starts a new timeline that also rotates spinning wheel nodes around the
+     * interpolated axle instead of linearly following the chord between
+     * snapshots. The wheel topology must be stable for the whole physics step.
+     */
+    public Writer beginStep(
+            long stepStartedNanos,
+            long stepDurationNanos,
+            int snapshotCount,
+            double originX,
+            double originY,
+            double originZ,
+            float[] posX,
+            float[] posY,
+            float[] posZ,
+            int count,
+            WheelContainer wheels
+    ) {
         if (snapshotCount < 1) {
             throw new IllegalArgumentException("snapshotCount must include the zero-time snapshot");
         }
@@ -56,6 +80,7 @@ public final class PhysicsRenderTimeline {
         this.originX = originX;
         this.originY = originY;
         this.originZ = originZ;
+        this.wheels = wheels;
         long stepGeneration = ++generation;
 
         copyPositions(positions[0], posX, posY, posZ, count);
@@ -139,6 +164,8 @@ public final class PhysicsRenderTimeline {
                 ? (float) ((double) (targetNanos - lowerTime) / (double) (upperTime - lowerTime))
                 : 0.0f;
         interpolateSnapshots(positions[lower], positions[upper], alpha, outX, outY, outZ, count);
+        WheelVisualInterpolation.applyFlat(
+                wheels, count, positions[lower], positions[upper], alpha, outX, outY, outZ);
         return true;
     }
 
@@ -279,6 +306,7 @@ public final class PhysicsRenderTimeline {
         publishedCount.set(0);
         generation++;
         nodeCount = 0;
+        wheels = null;
     }
 
     int publishedCount() {

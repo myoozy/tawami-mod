@@ -104,6 +104,71 @@ public final class BaselinePowertrainParser {
         return List.copyOf(devices);
     }
 
+    /** Parses the BeamNG {@code energyStorage} table used by electric batteries. */
+    public static List<Device> parseEnergyStorage(Map<String, Object> part, Map<String, Double> variables,
+                                                 BeamExpressionContext context) {
+        Object section = part.get("energyStorage");
+        if (section == null) return List.of();
+        if (!(section instanceof List<?> table) || table.isEmpty() || !(table.getFirst() instanceof List<?> header)) {
+            return List.of(error("energyStorage requires a header and array rows"));
+        }
+        List<String> columns = new ArrayList<>();
+        for (Object value : header) {
+            if (!(value instanceof String key) || columns.contains(key))
+                return List.of(error("energyStorage header must contain unique string columns"));
+            columns.add(key);
+        }
+        if (!columns.containsAll(List.of("type", "name")))
+            return List.of(error("energyStorage header requires type and name"));
+        List<Device> devices = new ArrayList<>();
+        Map<String, Object> scope = new LinkedHashMap<>();
+        for (int index = 1; index < table.size(); index++) {
+            Object item = table.get(index);
+            if (item instanceof Map<?, ?> map) { copy(map, scope); continue; }
+            if (!(item instanceof List<?> row)) { devices.add(error("invalid energyStorage row " + index)); continue; }
+            Map<String, Object> values = new LinkedHashMap<>();
+            int count = Math.min(row.size(), columns.size());
+            for (int column = 0; column < count; column++) values.put(columns.get(column), row.get(column));
+            Map<String, Object> tableValues = new LinkedHashMap<>(scope);
+            tableValues.putAll(values);
+            for (int column = columns.size(); column < row.size(); column++) {
+                if (row.get(column) instanceof Map<?, ?> map) copy(map, tableValues);
+                else tableValues.put("!parseError", "extra row values must be local objects");
+            }
+            String effectiveName = string(tableValues.get("name"));
+            Object config = part.get(effectiveName);
+            Map<String, Object> merged = new LinkedHashMap<>();
+            if (config instanceof Map<?, ?> map) copy(map, merged);
+            else if (config != null) merged.put("!parseError", "named energy storage configuration must be an object");
+            List<String> notices = new ArrayList<>();
+            Resolver resolver = new Resolver(variables, context, notices);
+            for (Map.Entry<String, Object> entry : tableValues.entrySet()) {
+                String key = entry.getKey();
+                if (!List.of("type","name").contains(key)
+                        && !key.startsWith("!") && merged.containsKey(key)
+                        && !sameValue(resolver.resolve(merged.get(key), key), resolver.resolve(entry.getValue(), key)))
+                    notices.add("Device '" + effectiveName + "': named configuration conflicts with table value for '"
+                            + key + "'; using named tuning (Tawami table defaults < named tuning policy)");
+            }
+            Map<String,Object> defaults = new LinkedHashMap<>(tableValues);
+            for (String key : List.of("type","name")) {
+                if (merged.containsKey(key) && !sameValue(merged.get(key), defaults.get(key)))
+                    merged.put("!identityConflict", "named tuning must not change storage identity: " + key);
+                merged.remove(key);
+            }
+            @SuppressWarnings("unchecked")
+            Map<String,Object> resolvedDefaults = (Map<String,Object>) resolver.resolve(defaults, "defaults");
+            @SuppressWarnings("unchecked")
+            Map<String,Object> resolvedTuning = (Map<String,Object>) resolver.resolve(merged, "tuning");
+            Map<String,Object> combined = PowertrainInputAssembler.overlay(resolvedDefaults,resolvedTuning);
+            Map<String,Object> resolved = new LinkedHashMap<>(combined);
+            String type = string(resolved.remove("type"));
+            resolved.remove("name");
+            resolved.replaceAll((key, value) -> resolver.resolve(value, key));
+            devices.add(new Device(type, effectiveName, "", -1, resolved, notices));
+        }
+        return List.copyOf(devices);
+    }
     /** Same resolver as device fields, for an assembled referenced component dictionary. */
     @SuppressWarnings("unchecked")
     public static Map<String,Object> resolveDictionary(Map<String,Object> dictionary, Map<String,Double> variables,

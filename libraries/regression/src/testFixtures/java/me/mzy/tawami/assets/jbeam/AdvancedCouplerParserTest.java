@@ -51,6 +51,40 @@ class AdvancedCouplerParserTest {
     }
 
     @Test
+    void parsesAdvancedCouplerOpenAndCloseForces() {
+        JsonObject part = part("""
+                {
+                  "controller": [
+                    ["fileName"],
+                    ["advancedCouplerControl", {"name":"hoodCatchCoupler"}]
+                  ],
+                  "hoodCatchCoupler": {
+                    "openForceMagnitude": 50,
+                    "openForceDuration": 0.5,
+                    "closeForceMagnitude": 100,
+                    "closeForceDuration": 1.5,
+                    "couplerNodes": [
+                      ["cid1", "cid2", "autoCouplingStrength", "autoCouplingRadius",
+                       "autoCouplingLockRadius", "autoCouplingSpeed", "couplingStartRadius", "breakGroup"],
+                      ["h4", "h8", 30000, 0.05, 0.005, 0.2, 0.1, "hood_latch"]
+                    ]
+                  }
+                }
+                """);
+
+        CouplerRegistry registry = new CouplerRegistry();
+        JBeamParser.parseAdvancedCouplers(part, Map.of(), registry);
+
+        assertEquals(1, registry.groupForces.size());
+        CouplerRegistry.GroupForce force = registry.groupForces.getFirst();
+        assertEquals("hoodCatchCoupler", force.controllerName);
+        assertEquals(50.0f, force.openMagnitude, 1e-6f);
+        assertEquals(0.5f, force.openDuration, 1e-6f);
+        assertEquals(100.0f, force.closeMagnitude, 1e-6f);
+        assertEquals(1.5f, force.closeDuration, 1e-6f);
+    }
+
+    @Test
     void assemblerCreatesBreakGroupAwareSpawnConstraintAndResolvesHandles() {
         JsonObject root = part("""
                 {

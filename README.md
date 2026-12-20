@@ -63,7 +63,7 @@ Tawami is configured by a single JSON file in the game directory — in a
 development client that is `run/config/tawami.json`. It is created
 automatically on first launch if absent; on later launches any missing default
 section is merged back in without discarding keys that are not recognised. The
-file has four sections:
+file has these sections:
 
 ```json
 {
@@ -84,9 +84,33 @@ file has four sections:
       "riseTime": 0.15,
       "fallTime": 0.25
     }
+  },
+  "gamepad": {
+    "enabled": true,
+    "steeringDeadzone": 0.15,
+    "triggerDeadzone": 0.05
+  },
+  "collision": {
+    "softness": 1.0,
+    "relaxation": 1.0,
+    "plasticRelaxation": 1.0
   }
 }
 ```
+
+### `collision` — crash softness
+
+`collision.softness` sets the default collision softness for newly spawned
+vehicles. `1.0` keeps the authored BeamNG beam response; values up to `2.0`
+lower the plastic yield threshold of non-wheel body beams so impacts crumple
+more easily, while values down to `0.5` stiffen the body against plastic
+deformation. Elastic spring/damping rates are not changed, so normal suspension
+ride and handling are unaffected.
+`collision.relaxation` is the contact penetration relaxation (0.05–1.0, default
+`1.0`) and `collision.plasticRelaxation` is the plastic deformation relaxation
+per substep (0.05–1.0, default `1.0`). The same controls are available in the
+in-game Tawami menu (default key `F7` or `/tawami menu`): Collision Softness on
+the Vehicle page and the two relaxation sliders on the Debug page.
 
 ### `diagnostics` — impact event tracing
 
@@ -143,8 +167,13 @@ with a warning in the log rather than breaking the section.
 | `exitVehicle` | key | Left Shift |
 | `starter` | key | V |
 | `shiftUp` / `shiftDown` | key | X / Z |
+| `shiftModeToggle` / `autoClutchToggle` | key | M / N |
 | `rangeBoxToggle` | key | B |
 | `resetVehicle` | key | G |
+| `headlightToggle` | key | U |
+| `leftIndicator` / `rightIndicator` | key | `,` / `.` |
+| `hazardToggle` | key | `;` |
+| `fogToggle` | key | `'` |
 | `steering` | axis | ← / → |
 | `throttle` | axis | ↑ |
 | `brake` | axis | ↓ |
@@ -172,16 +201,32 @@ Defaults are deliberately never written out, so a fresh config carries an empty
 `input` section; an entry overriding one field inherits the rest. If the section
 is malformed it is reset on its own, leaving the asset settings usable.
 
+### `gamepad` — controller support
+
+Gamepads use the GLFW standard mapping (Xbox layout) by default; a PS4/DualShock
+controller that GLFW only reports as a joystick uses the raw DirectInput fallback
+with automatic L2/R2 trigger baseline calibration. Keyboard/mouse and gamepad
+remain active together. `enabled`, `steeringDeadzone`, `triggerDeadzone`, the
+trigger/stick axis names, and every action button can be changed in this section;
+names are case-insensitive and accept both Xbox and PlayStation labels
+(`a`/`cross`, `b`/`circle`, `x`/`square`, `y`/`triangle`, `lb`/`l1`, `rb`/`r1`,
+`lt`/`l2`, `rt`/`r2`, `back`/`share`/`select`, `start`/`options`, `ls`/`l3`,
+`rs`/`r3`).
+
 ---
 
 ## Usage
 
 ### Spawn a vehicle
 
-`/spawnvehicle <name> <pcFile>`
+`/spawnvehicle <name> <pcFile> [color]`
 
 - `<name>`: vehicle identifier from the compatible vehicle data
 - `<pcFile>`: vehicle configuration / preset file
+- `[color]` (optional): paint color name (for example `red`, `silver`,
+  `sky_blue`) or hex value (`#ff8000`, `0xff8000`). Two-layer BeamNG paint
+  materials (`colorPaletteMap` + paint mask) are tinted with this color; leaving
+  it out keeps the original material paint.
 
 ---
 
@@ -199,12 +244,17 @@ the following defaults:
 | Starter (ignition) | V |
 | Shift up / down | X / Z |
 | Range box toggle | B |
+| Shift mode / auto clutch | M / N |
+| Headlights | U |
+| Left / right indicator | `,` / `.` |
+| Hazard lights | `;` |
+| Fog lights | `'` |
 | Reset vehicle to player | G |
 | Exit vehicle | Left Shift |
 
 Every one of these is rebindable from the `input` section of
 `config/tawami.json`, which also controls how the continuous pedals ramp —
-see **Configuration** above.
+see **Configuration** above. Gamepads mirror these actions (see `gamepad`).
 
 ### Door and hood handles
 
@@ -265,6 +315,8 @@ Working so far:
    material), and beam plastic deformation
 6. A powertrain assembled from the vehicle's own authored devices:
    - naturally aspirated combustion engine (torque curve, idle control)
+   - electric motor (torque curve, RPM, inertia, direct-drive differential and
+     half-shafts, battery SOC, discharge and lift-off/brake regeneration)
    - turbocharger (prototype) and supercharger
    - manual and dual-clutch gearboxes, friction clutch, torque converter
    - range box, split shafts and nested split couplings
@@ -276,16 +328,26 @@ Working so far:
 9. Get in / get out of a vehicle, with the player riding the entity; the
    server entity position is kept in sync for multiplayer visibility
 10. Configurable driving controls: several keys per action, signed analog axes
-    and linear ramp times (see Configuration)
-11. GPU-accelerated skinned mesh rendering:
+    and linear ramp times (see Configuration); Xbox / PS4 gamepad support with a
+    raw PlayStation fallback, deadzones and per-action rebinding
+11. GPU-accelerated skinned mesh rendering (with CPU skinning fallback, RGBA8
+    texture upload and an emissive entity shader on GL < 3.2):
     - COLLADA (`.dae`) meshes loaded via Assimp, split by material
     - textures and material effects loaded from vehicle data
-    - partial lighting support; some culling and overlay quirks remain
+    - glowMap-driven vehicle lighting (headlights, low/high beam, indicators,
+      hazards, brake, reverse, ignition, fog, DRL, backlight) drawn through the
+      materials' own emissive maps, with a light-state HUD
 12. Physics runs asynchronously on a background thread, decoupled from the
     render timeline (the renderer consumes published snapshots)
 13. A snapshot-based electric bus that carries player input and control signals
     from the render thread into the physics solvers
 14. Multi-root asset discovery and conflict resolution via `config/tawami.json`
+15. Multiplayer light/position/node relay: driver clients keep physics
+    authority and publish compact position, light-state and quantized node
+    snapshots; observers interpolate and suspend their local simulation for
+    remotely driven vehicles
+16. A universal distribution jar containing both Windows x64 and Android ARM64
+    Assimp natives
 
 ---
 
@@ -310,6 +372,10 @@ Working so far:
 - Rendering bugs may occur
 - No gameplay loop
 - Performance not optimized
+- Multiplayer keeps the last state when a driver disconnects; door/hood latches
+  and boost pressure are not synced, and lights do not light up the surroundings
+- Gamepad support is untested on some PS4/DS4 hardware and drivers
+- See [CHANGELOG.md](CHANGELOG.md) for the `alpha v0.2.2` feature notes
 
 ---
 

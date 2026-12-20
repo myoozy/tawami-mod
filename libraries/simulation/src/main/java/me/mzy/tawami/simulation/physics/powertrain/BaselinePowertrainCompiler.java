@@ -32,6 +32,12 @@ public final class BaselinePowertrainCompiler {
     private static final Map<String, Set<String>> FIELDS = Map.ofEntries(
             Map.entry("combustionEngine", Set.of("inertia", "idleRPM", "maxRPM", "torque", "friction",
                     "dynamicFriction", "starterTorque", "starterMaxRPM", "starterSpinupTime", "crankingRPM", "revLimiterType", "numberOfOutputPorts")),
+            Map.entry("electricMotor", Set.of("torque", "maxRPM", "maxRegenTorque", "maxRegenPower",
+                    "maximumWantedRegenTorque", "inertia", "friction", "dynamicFriction", "electricalEfficiency",
+                    "energyStorage", "gearRatio", "revLimiterType", "numberOfOutputPorts",
+                    "tawamiDischargeEfficiency", "tawamiRegenEfficiency")),
+            Map.entry("electricBattery", Set.of("energyType", "batteryCapacity", "startingCapacity",
+                    "tawamiDischargeEfficiency", "tawamiRegenEfficiency")),
             Map.entry("compressor", Set.of("energyStorage", "pumpDisplacement")),
             Map.entry("hydraulicPump", Set.of("pumpLoopEvent", "pumpSoundVolume", "pumpLoopNode", "pumpType",
                     "pumpMaxDisplacement", "pumpWorkingPressure", "reliefOpeningPressure", "reliefPressureRange",
@@ -54,13 +60,43 @@ public final class BaselinePowertrainCompiler {
     public static Build compile(List<Device> devices, WheelContainer wheels) {
         devices = devices.stream().map(d -> EngineAuxiliaryPolicy.naturallyAspirated(d).device()).toList();
         List<String> diagnostics = new ArrayList<>();
+        List<String> batteryNotices = new ArrayList<>();
+        List<Device> batteries = new ArrayList<>();
+        List<Device> powertrainDevices = new ArrayList<>();
+        for (Device candidate : devices) {
+            if ("electricBattery".equals(candidate.type())) {
+                List<String> batteryErrors = validate(candidate);
+                for (String notice : candidate.inputNotices())
+                    batteryNotices.add("Battery '" + candidate.name() + "': " + notice);
+                if (batteryErrors.isEmpty()) {
+                    batteries.add(candidate);
+                    if (candidate.parameters().containsKey("energyType")
+                            && !"electricEnergy".equals(candidate.parameters().get("energyType")))
+                        batteryNotices.add("Battery '" + candidate.name() + "': energyType="
+                                + candidate.parameters().get("energyType")
+                                + " retained; treated as electricEnergy (Tawami policy)");
+                } else {
+                    batteryNotices.add("Battery '" + candidate.name() + "' disabled: "
+                            + String.join("; ", batteryErrors));
+                }
+            } else {
+                powertrainDevices.add(candidate);
+            }
+        }
+        devices = powertrainDevices;
         Map<String, Device> names = new LinkedHashMap<>();
         // Ambiguous identifiers prevent any trustworthy connectivity reconstruction.
         for (Device device : devices) {
             if (device.name() == null || device.name().isBlank() || names.putIfAbsent(device.name(), device) != null)
                 diagnostics.add("Powertrain disabled: missing or duplicate device name '" + device.name() + "'. Give every device a unique name.");
         }
-        if (!diagnostics.isEmpty()) return new Build(List.of(), diagnostics);
+        if (batteries.stream().map(Device::name).distinct().count() != batteries.size())
+            diagnostics.add("Powertrain disabled: duplicate electricBattery device name. Give every battery a unique name.");
+        if (!diagnostics.isEmpty()) {
+            diagnostics.addAll(batteryNotices);
+            return new Build(List.of(), diagnostics, batteries);
+        }
+        diagnostics.addAll(batteryNotices);
         Map<Device, List<Device>> children = new HashMap<>();
         Map<Device, List<Device>> neighbors = new HashMap<>();
         Map<Device, List<String>> errors = new HashMap<>();
@@ -78,7 +114,8 @@ public final class BaselinePowertrainCompiler {
                     neighbors.get(parent).add(device);
                     neighbors.get(device).add(parent);
                 }
-            } else if (!"combustionEngine".equals(device.type())) errors.get(device).add("only combustionEngine may be an input root");
+            } else if (!"combustionEngine".equals(device.type()) && !"electricMotor".equals(device.type()))
+                errors.get(device).add("only combustionEngine or electricMotor may be an input root");
             if (device.inputIndex() < 0) errors.get(device).add("inputIndex must be a nonnegative integer");
         }
         Set<Device> isolatedAuxiliaries = new HashSet<>();
@@ -115,8 +152,12 @@ public final class BaselinePowertrainCompiler {
             for (Device device : component)
                 for (String error : errors.get(device)) failures.add(device.name() + ": " + error);
             List<Device> engines = component.stream().filter(d -> "combustionEngine".equals(d.type())).toList();
-            if (engines.size() != 1) failures.add("connected drive requires exactly one combustionEngine");
-            Device engine = engines.size() == 1 ? engines.getFirst() : null;
+            List<Device> electricMotors = component.stream().filter(d -> "electricMotor".equals(d.type())).toList();
+            boolean electricDrive = engines.isEmpty() && electricMotors.size() == 1;
+            if (engines.size() + electricMotors.size() != 1)
+                failures.add("connected drive requires exactly one combustionEngine or electricMotor");
+            Device engine = engines.size() == 1 ? engines.getFirst()
+                    : (electricMotors.size() == 1 ? electricMotors.getFirst() : null);
             List<WheelLink> links = new ArrayList<>();
             List<ReactionLink> reactions = new ArrayList<>();
             List<LsdLink> lsds = new ArrayList<>();
@@ -126,7 +167,33 @@ public final class BaselinePowertrainCompiler {
             List<Device> ranges = new ArrayList<>();
             Device clutch = null;
             Device gearbox = null;
-            if (engine != null && failures.isEmpty()) {
+            if (engine != null && failures.isEmpty() && electricDrive) {
+                if (!rootInput(engine))
+                    failures.add("electricMotor must be a root (cycle or shared motor input)");
+                double motorRatio = number(engine, "gearRatio", 1.0);
+                if (engine.parameters().containsKey("gearRatio")
+                        && (!finite(engine.parameters().get("gearRatio")) || motorRatio == 0.0))
+                    failures.add("electricMotor gearRatio must be finite and nonzero");
+                List<Device> motorOutputs = children.get(engine);
+                if (motorOutputs.isEmpty()) {
+                    failures.add("electricMotor requires at least one direct output (differential, shaft, torsionReactor or wheel)");
+                } else {
+                    for (Device output : motorOutputs)
+                        walk(output, motorRatio, 1.0, children, wheels, new HashSet<>(), links, reactions,
+                                lsds, splits, centers, branchCarriers, failures);
+                }
+                double peak = torquePeak(engine.parameters().get("torque"));
+                double couplingCapacity = Math.max(1000.0, peak * 10.0);
+                clutch = new Device("electricCoupling", engine.name() + "::tawamiCoupling",
+                        engine.name(), 1,
+                        Map.<String, Object>of("clutchTorque", couplingCapacity,
+                                "clutchStiffness", 50000.0, "clutchDampingRatio", 1.0),
+                        List.of());
+                gearbox = new Device("electricDirectDrive", engine.name() + "::tawamiDirectDrive",
+                        clutch.name(), 1,
+                        Map.<String, Object>of("gearRatios", List.of(-1.0, 0.0, 1.0)),
+                        List.of());
+            } else if (engine != null && failures.isEmpty()) {
                 if (!rootInput(engine)) failures.add("engine must be a root (cycle or shared engine input)");
                 List<Device> engineOutputs = children.get(engine);
                 if (engineOutputs.size() == 1 && "dctGearbox".equals(engineOutputs.getFirst().type())
@@ -367,10 +434,14 @@ public final class BaselinePowertrainCompiler {
             collectUnmodeled(drive.engine(), children, unmodeled);
             if (!unmodeled.isEmpty()) diagnostics.add("Drive '" + drive.engine().name()
                     + "' simplified; unmodeled configuration retained: " + String.join("; ", unmodeled));
+            if ("electricMotor".equals(drive.engine().type())) {
+                diagnostics.add(drive.engine().name()
+                        + ": Tawami electric motor model: torque curve * throttle with rotor inertia, friction and direct-drive R/N/D coupling (starts in D; shift down cycles N then R, shift up cycles back to D); battery energy with lift-off/brake regen; electricalEfficiency retained as metadata");
+            }
             if (Set.of("frictionClutch","dctGearbox").contains(drive.clutch().type()) && !drive.clutch().parameters().containsKey("clutchTorque")) diagnostics.add("Drive '"
                     + drive.engine().name() + "': clutch capacity inferred from the authored peak engine torque (Tawami policy)");
         }
-        return new Build(result, diagnostics);
+        return new Build(result, diagnostics, batteries);
     }
 
     private static void collectInputNotices(Device device, Map<Device, List<Device>> children, List<String> result) {
@@ -661,6 +732,33 @@ public final class BaselinePowertrainCompiler {
                         || number(device,"numberOfOutputPorts",0)<1 || number(device,"numberOfOutputPorts",0)!=Math.rint(number(device,"numberOfOutputPorts",0))))
                     errors.add("numberOfOutputPorts must be a finite positive integer");
             }
+            case "electricMotor" -> {
+                positive(device, "inertia", true, errors);
+                positive(device, "maxRPM", true, errors);
+                if (!validTorque(device.parameters().get("torque")))
+                    errors.add("torque requires a finite nonnegative scalar or increasing [RPM,torque] curve");
+                for (String field : List.of("friction", "dynamicFriction", "maxRegenTorque", "maxRegenPower", "maximumWantedRegenTorque"))
+                    nonnegative(device, field, false, errors);
+                if (device.parameters().containsKey("gearRatio")
+                        && (!finite(device.parameters().get("gearRatio")) || number(device, "gearRatio", 0) == 0))
+                    errors.add("gearRatio must be finite and nonzero");
+                for (String field : List.of("tawamiDischargeEfficiency", "tawamiRegenEfficiency")) {
+                    if (device.parameters().containsKey(field)
+                            && (!finite(device.parameters().get(field)) || number(device, field, 0) <= 0
+                                || number(device, field, 2) > 1))
+                        errors.add(field + " must be finite in (0,1]");
+                }
+            }
+            case "electricBattery" -> {
+                positive(device, "batteryCapacity", true, errors);
+                nonnegative(device, "startingCapacity", false, errors);
+                for (String field : List.of("tawamiDischargeEfficiency", "tawamiRegenEfficiency")) {
+                    if (device.parameters().containsKey(field)
+                            && (!finite(device.parameters().get(field)) || number(device, field, 0) <= 0
+                                || number(device, field, 2) > 1))
+                        errors.add(field + " must be finite in (0,1]");
+                }
+            }
             case "compressor" -> {
                 Object storage=device.parameters().get("energyStorage");
                 if(!(storage instanceof String name) || name.isBlank()) errors.add("compressor requires a nonempty energyStorage name");
@@ -787,7 +885,20 @@ public final class BaselinePowertrainCompiler {
     }
     private static boolean rootInput(Device d) {
         return d.inputName() == null || d.inputName().isBlank()
-                || ("combustionEngine".equals(d.type()) && "dummy".equals(d.inputName()) && d.inputIndex() == 0);
+                || ("combustionEngine".equals(d.type()) || "electricMotor".equals(d.type()))
+                && "dummy".equals(d.inputName()) && d.inputIndex() == 0;
+    }
+    private static double torquePeak(Object value) {
+        if (finite(value)) return Math.max(0, ((Number) value).doubleValue());
+        if (!(value instanceof List<?> points)) return 0;
+        int first = !points.isEmpty() && points.getFirst() instanceof List<?> row
+                && !row.isEmpty() && row.getFirst() instanceof String ? 1 : 0;
+        double peak = 0;
+        for (int index = first; index < points.size(); index++) {
+            if (points.get(index) instanceof List<?> point && point.size() >= 2 && finite(point.get(1)))
+                peak = Math.max(peak, ((Number) point.get(1)).doubleValue());
+        }
+        return peak;
     }
     private static boolean finite(Object value) { return value instanceof Number n && Double.isFinite(n.doubleValue()) && Float.isFinite(n.floatValue()); }
     private static double number(Device d, String key, double fallback) { Object value = d.parameters().get(key); return finite(value) ? ((Number) value).doubleValue() : fallback; }

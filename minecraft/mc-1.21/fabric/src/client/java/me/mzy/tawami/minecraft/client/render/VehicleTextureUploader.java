@@ -8,6 +8,7 @@ import me.mzy.tawami.assets.material.MaterialLibrary;
 import me.mzy.tawami.assets.material.MaterialRenderPlan;
 import me.mzy.tawami.assets.material.TextureResource;
 import me.mzy.tawami.assets.texture.DecodedImage;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL21;
@@ -392,9 +393,19 @@ public final class VehicleTextureUploader {
         }
     }
 
+    private static boolean supportsSrgbTextureFormat() {
+        try {
+            return GL.getCapabilities().OpenGL32;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
     private int upload(DecodedImage image) {
         int textureId = GL11.glGenTextures();
-        int internalFormat = image.isSrgb() ? GL30.GL_SRGB8_ALPHA8 : GL11.GL_RGBA8;
+        int internalFormat = image.isSrgb() && supportsSrgbTextureFormat()
+                ? GL30.GL_SRGB8_ALPHA8
+                : GL11.GL_RGBA8;
         try {
             bindTextureAndRestore(textureId, () -> {
                 // The upload buffer is sized from the image's own pixel array so

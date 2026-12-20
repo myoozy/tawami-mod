@@ -58,12 +58,20 @@ public final class MaterialRenderPlan {
     private final float alphaRef;
     private final String blendOp;
     private final FlatPaint flatPaint;
+    /** True for an additive emissive/glow map plan produced by {@link MaterialRenderPlanner#emissivePlan}. */
+    private final boolean emissive;
 
     /** Two-layer diffuse approximation, using white instance paint until vehicle palettes are supported. */
     public record FlatPaint(String maskPath, RgbaColor paintColor, RgbaColor textureFactor, boolean paintOnTop) {}
 
     public FlatPaint flatPaint() {
         return flatPaint;
+    }
+
+    /** Returns a copy of this plan with a replaced flat-paint descriptor. */
+    public MaterialRenderPlan withFlatPaint(FlatPaint paint) {
+        return new MaterialRenderPlan(mode, hasTexture, diffusePath, opacityPath,
+                colorFactor, alphaRef, blendOp, paint, emissive);
     }
 
     public static MaterialRenderPlan painted(String diffusePath, FlatPaint paint) {
@@ -73,11 +81,17 @@ public final class MaterialRenderPlan {
 
     private MaterialRenderPlan(RenderMode mode, boolean hasTexture, String diffusePath, String opacityPath,
                                RgbaColor colorFactor, float alphaRef, String blendOp) {
-        this(mode, hasTexture, diffusePath, opacityPath, colorFactor, alphaRef, blendOp, null);
+        this(mode, hasTexture, diffusePath, opacityPath, colorFactor, alphaRef, blendOp, null, false);
     }
 
     private MaterialRenderPlan(RenderMode mode, boolean hasTexture, String diffusePath, String opacityPath,
                                RgbaColor colorFactor, float alphaRef, String blendOp, FlatPaint flatPaint) {
+        this(mode, hasTexture, diffusePath, opacityPath, colorFactor, alphaRef, blendOp, flatPaint, false);
+    }
+
+    private MaterialRenderPlan(RenderMode mode, boolean hasTexture, String diffusePath, String opacityPath,
+                               RgbaColor colorFactor, float alphaRef, String blendOp, FlatPaint flatPaint,
+                               boolean emissive) {
         this.mode = mode != null ? mode : RenderMode.OPAQUE;
         this.hasTexture = hasTexture;
         this.diffusePath = diffusePath;
@@ -86,6 +100,25 @@ public final class MaterialRenderPlan {
         this.alphaRef = alphaRef;
         this.blendOp = blendOp;
         this.flatPaint = flatPaint;
+        this.emissive = emissive;
+    }
+
+    /**
+     * Additive emissive plan: the glow map is sampled in the translucent pass with
+     * additive blending and tinted by {@code factor}. Degrades to colour-only black
+     * when no emissive path is available.
+     */
+    public static MaterialRenderPlan emissive(String emissivePath, RgbaColor factor) {
+        if (emissivePath == null || emissivePath.isEmpty()) {
+            return colorOnly(factor);
+        }
+        return new MaterialRenderPlan(RenderMode.TRANSLUCENT, true, emissivePath, null, factor, 0f,
+                "Additive", null, true);
+    }
+
+    /** True when this plan represents an additive emissive/glow map pass. */
+    public boolean isEmissive() {
+        return emissive;
     }
 
     /** Opaque colour-only plan: no texture, diffuse multiplied by {@code factor}. */

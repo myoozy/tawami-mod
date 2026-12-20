@@ -50,10 +50,13 @@ public final class PowertrainInputAssembler {
         for (int partIndex = 0; partIndex < parts.size(); partIndex++) {
             Map<String,Object> sourcePart = parts.get(partIndex);
             Map<String,Object> part = normalizeMap(sourcePart);
-            if (!part.containsKey("powertrain")) continue;
+            if (!part.containsKey("powertrain") && !part.containsKey("energyStorage")) continue;
             var input = new LinkedHashMap<>(shared);
-            input.put("powertrain",part.get("powertrain"));
-            List<BaselinePowertrainConfig.Device> parsed = BaselinePowertrainParser.parsePart(input,variables,context);
+            if (part.containsKey("powertrain")) input.put("powertrain",part.get("powertrain"));
+            if (part.containsKey("energyStorage")) input.put("energyStorage",part.get("energyStorage"));
+            List<BaselinePowertrainConfig.Device> parsed = new ArrayList<>();
+            if (part.containsKey("powertrain")) parsed.addAll(BaselinePowertrainParser.parsePart(input,variables,context));
+            if (part.containsKey("energyStorage")) parsed.addAll(BaselinePowertrainParser.parseEnergyStorage(input,variables,context));
             if (sourceNames == null) {
                 result.addAll(parsed);
                 continue;

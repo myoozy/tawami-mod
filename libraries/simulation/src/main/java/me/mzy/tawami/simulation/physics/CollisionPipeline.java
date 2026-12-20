@@ -36,6 +36,17 @@ public final class CollisionPipeline {
     private final SoftContactResults contactResults;
     private final boolean honorAttachedCouplers;
     private SoftContactDiagnostics contactDiagnostics;
+    private volatile float contactRelaxation = 1.0f;
+
+    public float contactRelaxation() {
+        return contactRelaxation;
+    }
+
+    public void setContactRelaxation(float relaxation) {
+        if (Float.isFinite(relaxation)) {
+            contactRelaxation = Math.max(0.05f, Math.min(1.0f, relaxation));
+        }
+    }
     private boolean observeInterVehicleResponses;
     private int observedInterVehicleResponses;
     private boolean observedParallelDetection;
@@ -570,7 +581,8 @@ public final class CollisionPipeline {
     private int resolveContactResponse(int contactId, float dt, SoftContactResults output,
                                        float effNx, float effNy, float effNz, float pushDir,
                                        float penetration, float wA, float wB, float wC, boolean swept) {
-        final float PBD_RELAXATION = 1.0f, MAX_POS_PUSH = 0.17f, RESTITUTION = 0.0f;
+        final float MAX_POS_PUSH = 0.17f, RESTITUTION = 0.0f;
+        final float PBD_RELAXATION = contactRelaxation;
         final float invDt = 1.0f / dt;
         SoftBodyVehicle nVeh = collisionManager.contactNodeVeh[contactId];
         SoftBodyVehicle tVeh = collisionManager.contactTriVeh[contactId];

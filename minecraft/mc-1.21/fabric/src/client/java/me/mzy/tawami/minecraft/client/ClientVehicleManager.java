@@ -16,6 +16,7 @@ import me.mzy.tawami.assets.jbeam.JBeamLoader;
 import me.mzy.tawami.simulation.physics.NodeContainer;
 import me.mzy.tawami.simulation.physics.SoftBodyVehicle;
 import me.mzy.tawami.simulation.physics.PropRuntime;
+import me.mzy.tawami.simulation.physics.WheelVisualInterpolation;
 import me.mzy.tawami.minecraft.client.render.ComputeSkinningPipeline;
 import me.mzy.tawami.minecraft.client.render.FlexbodyGpuStore;
 import me.mzy.tawami.minecraft.entity.PhysicsVehicleEntity;
@@ -67,6 +68,7 @@ public final class ClientVehicleManager {
         final SoftBodyVehicle softBody;
         PhysicsVehicleEntity entity;
         boolean active;
+        boolean simulating;
         long estimatedRetainedBytes;
         long lastUseOrder;
 
@@ -147,6 +149,7 @@ public final class ClientVehicleManager {
             TRACKED_VEHICLES.put(entityId, managed);
             updateEntityBounds(managed.softBody);
             setActive(managed, hasRequiredChunks(client.world, managed.softBody));
+            setSimulating(managed, managed.active && !isRemotelyDriven(managed.entity, client.player));
         }
 
         // Leaving vanilla's tracking view must not destroy the expensive client
@@ -159,6 +162,7 @@ public final class ClientVehicleManager {
             }
             TRACKED_VEHICLES.remove(entry.getKey(), managed);
             setActive(managed, false);
+            setSimulating(managed, false);
             if (managed.entity != null && managed.entity.getId() == entry.getKey()) {
                 managed.entity = null;
 
@@ -175,6 +179,7 @@ public final class ClientVehicleManager {
 
         SoftBodyVehicle softBody = new SoftBodyVehicle(rootPart);
         softBody.setWorldOrigin(vehicleEntity.getX(), vehicleEntity.getY(), vehicleEntity.getZ());
+        softBody.setCollisionSoftness((float) TawamiConfigManager.get().collision.softness);
         Map<String, com.google.gson.JsonObject> localRegistry = new HashMap<>();
         List<File> assetRoots = TawamiConfigManager.assetRoots();
 
@@ -248,6 +253,11 @@ public final class ClientVehicleManager {
 
             float playerYaw = client.player != null ? client.player.getYaw() : 0.0f;
             me.mzy.tawami.minecraft.client.minecraft.MinecraftVehicleTransforms.rotateNodes(softBody.nodes, playerYaw, 0, 0);
+            int initialNodeCount = softBody.nodes.count;
+            softBody.nodes.writeRenderBuffer();
+            System.arraycopy(softBody.nodes.renderSnapCurrX, 0, softBody.nodes.renderSnapPrevX, 0, initialNodeCount);
+            System.arraycopy(softBody.nodes.renderSnapCurrY, 0, softBody.nodes.renderSnapPrevY, 0, initialNodeCount);
+            System.arraycopy(softBody.nodes.renderSnapCurrZ, 0, softBody.nodes.renderSnapPrevZ, 0, initialNodeCount);
             LOAD_FAILURES.recordSuccess(vehicleEntity.getId());
             ManagedVehicle managed = new ManagedVehicle(vehicleEntity, softBody);
             BY_SIMULATION.put(softBody, managed);
@@ -287,11 +297,26 @@ public final class ClientVehicleManager {
             return;
         }
         managed.active = active;
-        if (active) {
+        if (!active) {
+            managed.estimatedRetainedBytes = VehicleMemoryEstimator.estimateRetainedBytes(managed.softBody);
+        }
+    }
+
+    private static boolean isRemotelyDriven(PhysicsVehicleEntity entity, Entity localPlayer) {
+        return entity != null && entity.hasPassengers()
+                && (localPlayer == null || !entity.hasPassenger(localPlayer));
+    }
+
+    private static void setSimulating(ManagedVehicle managed, boolean simulate) {
+        simulate &= managed.entity != null && managed.active;
+        if (managed.simulating == simulate) {
+            return;
+        }
+        managed.simulating = simulate;
+        if (simulate) {
             TawamiClient.PHYSICS_WORLD.addVehicle(managed.softBody);
         } else {
             TawamiClient.PHYSICS_WORLD.suspendVehicle(managed.softBody);
-            managed.estimatedRetainedBytes = VehicleMemoryEstimator.estimateRetainedBytes(managed.softBody);
         }
     }
 
@@ -559,6 +584,7 @@ public final class ClientVehicleManager {
             TRACKED_VEHICLES.remove(managed.entity.getId(), managed);
         }
         managed.active = false;
+        managed.simulating = false;
         SoftBodyVehicle vehicle = managed.softBody;
         DaeMeshLoader.releaseVehicleModels(vehicle.flexbodies.vehicleNamespace);
         MaterialLibrary.releaseMaterials(vehicle.flexbodies.vehicleNamespace);
@@ -570,6 +596,24 @@ public final class ClientVehicleManager {
     public static SoftBodyVehicle getVehicle(int entityId) {
         ManagedVehicle managed = TRACKED_VEHICLES.get(entityId);
         return managed != null && managed.active ? managed.softBody : null;
+    }
+
+    /** Closest active tracked vehicle to {@code reference}, or null when none is in range. */
+    public static SoftBodyVehicle nearestVehicle(Entity reference, double maxDistance) {
+        if (reference == null || !(maxDistance > 0.0)) return null;
+        double bestSquared = maxDistance * maxDistance;
+        SoftBodyVehicle nearest = null;
+        for (ManagedVehicle managed : TRACKED_VEHICLES.values()) {
+            PhysicsVehicleEntity entity = managed.entity;
+            if (!managed.active || entity == null || entity.isRemoved()
+                    || entity.getWorld() != reference.getWorld()) continue;
+            double distanceSquared = entity.squaredDistanceTo(reference);
+            if (distanceSquared <= bestSquared) {
+                bestSquared = distanceSquared;
+                nearest = managed.softBody;
+            }
+        }
+        return nearest;
     }
 
     public record LatchTarget(SoftBodyVehicle vehicle, SoftBodyVehicle.LatchHandle handle,
@@ -685,6 +729,20 @@ public final class ClientVehicleManager {
                                 tickDelta
                         );
                     }
+                    WheelVisualInterpolation.applySeparate(
+                            vehicle.wheels,
+                            nodes.count,
+                            nodes.renderSnapPrevX,
+                            nodes.renderSnapPrevY,
+                            nodes.renderSnapPrevZ,
+                            nodes.renderSnapCurrX,
+                            nodes.renderSnapCurrY,
+                            nodes.renderSnapCurrZ,
+                            tickDelta,
+                            sharedInterpX,
+                            sharedInterpY,
+                            sharedInterpZ
+                    );
                     offsetNodesFromCurrentToRenderedOrigin(
                             entityFor(vehicle).getPos(),
                             renderedEntityOrigin,

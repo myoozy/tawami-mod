@@ -8,16 +8,19 @@ group = rootProject.maven_group
 base { archivesName = 'tawami-fabric-mc1.21' }
 
 // Platform-specific native packaging via -PtawamiPlatform=<win|android|linux-x64|macos|macos-x64|macos-arm64|all>
+// 'universal' is the default distribution: one JAR carrying both Windows x64 and
+// Android ARM64 Assimp natives, so players only install a single tawami jar.
 def assimpPlatformNatives = [
 	'win'        : ['natives-windows'],
 	'android'    : ['natives-linux-arm64'],
+	'universal'  : ['natives-windows', 'natives-linux-arm64'],
 	'linux-x64'  : ['natives-linux'],
 	'macos'      : ['natives-macos', 'natives-macos-arm64'],
 	'macos-x64'  : ['natives-macos'],
 	'macos-arm64': ['natives-macos-arm64'],
 	'all'        : ['natives-windows', 'natives-linux', 'natives-linux-arm64', 'natives-macos', 'natives-macos-arm64'],
 ]
-def tawamiPlatform = (project.findProperty('tawamiPlatform') ?: 'win').toString().toLowerCase()
+def tawamiPlatform = (project.findProperty('tawamiPlatform') ?: 'universal').toString().toLowerCase()
 if (!assimpPlatformNatives.containsKey(tawamiPlatform)) {
 	throw new GradleException("Unknown -PtawamiPlatform='${tawamiPlatform}'. Supported: ${assimpPlatformNatives.keySet().join(', ')}")
 }

@@ -60,6 +60,7 @@ public class PhysicsWorld {
     public final SoftBodyCollisionManager collisionManager = new SoftBodyCollisionManager();
     private final PhysicsEventTrace eventTrace = new PhysicsEventTrace();
     private volatile boolean detailedTimingsRequested;
+    private volatile float plasticRelaxation = 1.0f;
     private final InternalForceProfile traceInternalTotals = new InternalForceProfile();
     private Path eventTraceDirectory;
     private volatile boolean eventTraceWriteInFlight;
@@ -123,6 +124,26 @@ public class PhysicsWorld {
     /** True when detailed timings are requested or an event trace is recording. */
     public boolean detailedTimingsEnabled() {
         return detailedTimingsRequested || eventTrace.enabled() || PhysicsStepEvent.recording();
+    }
+
+    /** Plastic deformation relaxation per substep; 1.0 is the authored default. */
+    public float plasticRelaxation() {
+        return plasticRelaxation;
+    }
+
+    public void setPlasticRelaxation(float relaxation) {
+        if (Float.isFinite(relaxation)) {
+            plasticRelaxation = Math.max(0.05f, Math.min(1.0f, relaxation));
+        }
+    }
+
+    /** Contact penetration relaxation; lower values cushion contacts (softer collisions). */
+    public float contactRelaxation() {
+        return collisionPipeline.contactRelaxation();
+    }
+
+    public void setContactRelaxation(float relaxation) {
+        collisionPipeline.setContactRelaxation(relaxation);
     }
 
     public boolean eventTraceWriting() {
@@ -266,7 +287,8 @@ public class PhysicsWorld {
                     nodes.posX,
                     nodes.posY,
                     nodes.posZ,
-                    nodes.count
+                    nodes.count,
+                    vehicle.wheels
             ));
         }
 
@@ -286,7 +308,7 @@ public class PhysicsWorld {
         int subSteps = preparedStep.subSteps();
         boolean detailedTimings = detailedTimingsEnabled();
         float subDt = (float) (dt / subSteps);
-        float plasticRelaxation = 1.0f;
+        float plasticRelaxation = this.plasticRelaxation;
         int broadphaseRate = 10;
         double internalForceMs = 0.0, globalSAPMs = 0.0, dyeCollisionMs = 0.0, softCollisionMs = 0.0, mcCollisionMs = 0.0;
         double candidateGenerationMs = 0.0, colorMs = 0.0;
