@@ -10,6 +10,44 @@ import org.junit.jupiter.api.Test;
 class PhysicsRenderTimelineTest {
 
     @Test
+    void rotatingWheelKeepsRadiusAt120Kmh() {
+        PhysicsRenderTimeline timeline = new PhysicsRenderTimeline();
+        float speed = 120f / 3.6f;
+        float radius = 0.33f;
+        double angle = speed * 0.01 / radius;
+        float sin = (float) Math.sin(angle);
+        float cos = (float) Math.cos(angle);
+        float[] zero = {0};
+        var writer = timeline.beginStep(0, 10_000_000, 2, 0, 0, 0,
+                new float[]{radius}, zero, zero, zero, new float[]{speed}, zero, 1);
+        writer.publish(1, 10_000_000, new float[]{radius * cos}, new float[]{radius * sin}, zero,
+                new float[]{-speed * sin}, new float[]{speed * cos}, zero);
+
+        float[] node = new float[3];
+        assertTrue(timeline.sampleNodeAtTickDelta(0.5f, 0, node));
+        assertEquals(radius, Math.hypot(node[0], node[1]), 0.001);
+    }
+
+    @Test
+    void shortFinalSegmentUsesPublishedVelocitiesAndActualDuration() {
+        PhysicsRenderTimeline timeline = new PhysicsRenderTimeline();
+        float[] zero = {0};
+        float[] velocity = {10};
+        var writer = timeline.beginStep(0, 14_000_000, 3, 0, 0, 0,
+                zero, zero, zero, zero, zero, zero, 1);
+        writer.publish(1, 10_000_000, zero, zero, zero, zero, zero, velocity);
+        velocity[0] = 0;
+        writer.publish(2, 14_000_000, zero, zero, zero, zero, zero, velocity);
+
+        float[] x = new float[1], y = new float[1], z = new float[1];
+        assertTrue(timeline.sample(12_000_000, x, y, z, 1));
+        assertEquals(0.005f, z[0], 1e-7f);
+        float[] node = new float[3];
+        assertTrue(timeline.sampleNode(12_000_000, 0, node));
+        assertArrayEquals(new float[]{x[0], y[0], z[0]}, node);
+    }
+
+    @Test
     void samplesPublishedSnapshotsAgainstWallClockTime() {
         PhysicsRenderTimeline timeline = new PhysicsRenderTimeline();
         float[] x = {0.0f, 10.0f};

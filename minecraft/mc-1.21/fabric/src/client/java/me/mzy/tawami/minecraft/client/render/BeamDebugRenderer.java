@@ -40,7 +40,7 @@ public final class BeamDebugRenderer {
         return enabled;
     }
 
-    /** Called on the client thread after joining physics; positions remain on the 200 Hz timeline. */
+    /** Called on the client thread after joining physics; positions remain on the 100 Hz timeline. */
     public static void publish(List<SoftBodyVehicle> vehicles) {
         colors.clear();
         if (!enabled) return;

@@ -7,7 +7,7 @@ HUD. Pressure values retain the model's PSI proxy meaning;
 they are not an additional manifold-pressure simulation.
 
 `/tawami debug beams on` enables beam wireframes; `off` disables them. Debug
-geometry uses published 200 Hz physics positions rather than live worker arrays.
+geometry uses published 100 Hz physics positions rather than live worker arrays.
 Normal beams are green, permanently deformed beams yellow, and broken beams red
 (kept visible to locate failures). Damage colors are captured at the joined tick
 barrier; precompression and actuator motion alone do not count as deformation.

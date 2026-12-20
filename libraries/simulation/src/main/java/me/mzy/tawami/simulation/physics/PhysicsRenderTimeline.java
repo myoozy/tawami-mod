@@ -3,19 +3,20 @@ package me.mzy.tawami.simulation.physics;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Reusable single-producer/single-consumer timeline of node positions for one
+ * Reusable single-producer/single-consumer timeline of node positions and velocities for one
  * vehicle. The physics worker publishes snapshots in increasing time order;
  * the client render thread samples them against wall-clock time.
  *
- * <p>Snapshot arrays are retained and reused between steps so a 200 Hz publish
- * rate does not create short-lived arrays or GC pressure.</p>
+ * <p>Snapshot arrays are retained and reused between steps to avoid per-snapshot allocations.</p>
  */
 public final class PhysicsRenderTimeline {
     private static final int AXIS_COUNT = 3;
+    private static final int VALUES_PER_NODE = 2 * AXIS_COUNT;
 
     private final AtomicInteger publishedCount = new AtomicInteger();
 
     private float[][] positions = new float[0][];
+    private boolean[] hasVelocity = new boolean[0];
     private long[] offsetsNanos = new long[0];
     private volatile long generation;
     private long startedNanos;
@@ -41,6 +42,23 @@ public final class PhysicsRenderTimeline {
             float[] posZ,
             int count
     ) {
+        return beginStep(stepStartedNanos, stepDurationNanos, snapshotCount, originX, originY, originZ,
+                posX, posY, posZ, null, null, null, count);
+    }
+
+    public Writer beginStep(
+            long stepStartedNanos,
+            long stepDurationNanos,
+            int snapshotCount,
+            double originX,
+            double originY,
+            double originZ,
+            float[] posX,
+            float[] posY,
+            float[] posZ,
+            float[] velX, float[] velY, float[] velZ,
+            int count
+    ) {
         if (snapshotCount < 1) {
             throw new IllegalArgumentException("snapshotCount must include the zero-time snapshot");
         }
@@ -58,7 +76,7 @@ public final class PhysicsRenderTimeline {
         this.originZ = originZ;
         long stepGeneration = ++generation;
 
-        copyPositions(positions[0], posX, posY, posZ, count);
+        copySnapshot(0, posX, posY, posZ, velX, velY, velZ, count);
         offsetsNanos[0] = 0L;
         publishedCount.set(1);
         return new Writer(this, stepGeneration, snapshotCount, count);
@@ -132,13 +150,12 @@ public final class PhysicsRenderTimeline {
             return true;
         }
 
-        int lower = upper - 1;
-        long lowerTime = offsetsNanos[lower];
-        long upperTime = offsetsNanos[upper];
-        float alpha = upperTime > lowerTime
-                ? (float) ((double) (targetNanos - lowerTime) / (double) (upperTime - lowerTime))
-                : 0.0f;
-        interpolateSnapshots(positions[lower], positions[upper], alpha, outX, outY, outZ, count);
+        Segment segment = segmentAt(upper, targetNanos);
+        for (int node = 0; node < count; node++) {
+            outX[node] = segment.value(node);
+            outY[node] = segment.value(count + node);
+            outZ[node] = segment.value(count * 2 + node);
+        }
         return true;
     }
 
@@ -220,15 +237,10 @@ public final class PhysicsRenderTimeline {
         } else if (upper >= available) {
             copyNode(positions[available - 1], node, out);
         } else {
-            int lower = upper - 1;
-            long lowerTime = offsetsNanos[lower];
-            long upperTime = offsetsNanos[upper];
-            float alpha = upperTime > lowerTime
-                    ? (float) ((double) (targetNanos - lowerTime) / (double) (upperTime - lowerTime))
-                    : 0.0f;
-            out[0] = lerp(positions[lower][node], positions[upper][node], alpha);
-            out[1] = lerp(positions[lower][nodeCount + node], positions[upper][nodeCount + node], alpha);
-            out[2] = lerp(positions[lower][nodeCount * 2 + node], positions[upper][nodeCount * 2 + node], alpha);
+            Segment segment = segmentAt(upper, targetNanos);
+            out[0] = segment.value(node);
+            out[1] = segment.value(nodeCount + node);
+            out[2] = segment.value(nodeCount * 2 + node);
         }
         return true;
     }
@@ -292,6 +304,7 @@ public final class PhysicsRenderTimeline {
             float[] posX,
             float[] posY,
             float[] posZ,
+            float[] velX, float[] velY, float[] velZ,
             int count,
             int snapshotLimit
     ) {
@@ -310,7 +323,7 @@ public final class PhysicsRenderTimeline {
                     "render snapshots must be published in order: expected " + expectedIndex + ", got " + snapshotIndex);
         }
 
-        copyPositions(positions[snapshotIndex], posX, posY, posZ, count);
+        copySnapshot(snapshotIndex, posX, posY, posZ, velX, velY, velZ, count);
         offsetsNanos[snapshotIndex] = Math.max(0L, Math.min(offsetNanos, durationNanos));
         // Atomic set is the release publication for the array copies above.
         publishedCount.set(snapshotIndex + 1);
@@ -323,9 +336,10 @@ public final class PhysicsRenderTimeline {
             System.arraycopy(positions, 0, expandedPositions, 0, positions.length);
             positions = expandedPositions;
             offsetsNanos = new long[snapshotCount];
+            hasVelocity = new boolean[snapshotCount];
         }
 
-        int requiredValues = Math.multiplyExact(count, AXIS_COUNT);
+        int requiredValues = Math.multiplyExact(count, VALUES_PER_NODE);
         for (int snapshot = 0; snapshot < snapshotCount; snapshot++) {
             if (positions[snapshot] == null || positions[snapshot].length < requiredValues) {
                 positions[snapshot] = new float[requiredValues];
@@ -333,16 +347,24 @@ public final class PhysicsRenderTimeline {
         }
     }
 
-    private static void copyPositions(
-            float[] destination,
+    private void copySnapshot(
+            int index,
             float[] posX,
             float[] posY,
             float[] posZ,
+            float[] velX, float[] velY, float[] velZ,
             int count
     ) {
+        float[] destination = positions[index];
         System.arraycopy(posX, 0, destination, 0, count);
         System.arraycopy(posY, 0, destination, count, count);
         System.arraycopy(posZ, 0, destination, count * 2, count);
+        hasVelocity[index] = velX != null;
+        if (hasVelocity[index]) {
+            System.arraycopy(velX, 0, destination, count * 3, count);
+            System.arraycopy(velY, 0, destination, count * 4, count);
+            System.arraycopy(velZ, 0, destination, count * 5, count);
+        }
     }
 
     private static void copySnapshotToOutputs(
@@ -357,19 +379,28 @@ public final class PhysicsRenderTimeline {
         System.arraycopy(snapshot, count * 2, outZ, 0, count);
     }
 
-    private static void interpolateSnapshots(
-            float[] lower,
-            float[] upper,
-            float alpha,
-            float[] outX,
-            float[] outY,
-            float[] outZ,
-            int count
-    ) {
-        for (int node = 0; node < count; node++) {
-            outX[node] = lerp(lower[node], upper[node], alpha);
-            outY[node] = lerp(lower[count + node], upper[count + node], alpha);
-            outZ[node] = lerp(lower[count * 2 + node], upper[count * 2 + node], alpha);
+    private Segment segmentAt(int upper, long targetNanos) {
+        int lower = upper - 1;
+        long span = offsetsNanos[upper] - offsetsNanos[lower];
+        float t = span > 0 ? (float) ((double) (targetNanos - offsetsNanos[lower]) / span) : 0f;
+        float[] a = positions[lower];
+        float[] b = positions[upper];
+        if (!hasVelocity[lower] || !hasVelocity[upper]) {
+            return new Segment(a, b, t, 0, 0, 0);
+        }
+        // Hermite tangents use the actual segment duration, including a shorter final interval.
+        float u = 1f - t;
+        float scale = span * 1e-9f * t * u;
+        return new Segment(a, b, t * t * (3f - 2f * t), scale * u, -scale * t, AXIS_COUNT * nodeCount);
+    }
+
+    private record Segment(float[] a, float[] b, float weight, float tangentA, float tangentB, int velocityOffset) {
+        float value(int i) {
+            if (weight == 1f && tangentB == 0f) return b[i];
+            float position = a[i] + (b[i] - a[i]) * weight;
+            if (velocityOffset == 0) return position;
+            int v = velocityOffset + i;
+            return position + tangentA * a[v] + tangentB * b[v];
         }
     }
 
@@ -387,10 +418,6 @@ public final class PhysicsRenderTimeline {
             outY[node] += offsetY;
             outZ[node] += offsetZ;
         }
-    }
-
-    private static float lerp(float start, float end, float alpha) {
-        return start + (end - start) * alpha;
     }
 
     private long tickDeltaOffsetNanos(float tickDelta) {
@@ -419,6 +446,17 @@ public final class PhysicsRenderTimeline {
                 float[] posY,
                 float[] posZ
         ) {
+            return publish(snapshotIndex, offsetNanos, posX, posY, posZ, null, null, null);
+        }
+
+        public boolean publish(
+                int snapshotIndex,
+                long offsetNanos,
+                float[] posX,
+                float[] posY,
+                float[] posZ,
+                float[] velX, float[] velY, float[] velZ
+        ) {
             return owner.publish(
                     generation,
                     snapshotIndex,
@@ -426,6 +464,7 @@ public final class PhysicsRenderTimeline {
                     posX,
                     posY,
                     posZ,
+                    velX, velY, velZ,
                     nodeCount,
                     snapshotLimit
             );

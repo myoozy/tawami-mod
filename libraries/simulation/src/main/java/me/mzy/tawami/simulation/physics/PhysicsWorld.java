@@ -50,7 +50,7 @@ public class PhysicsWorld {
     public static final int MAX_AABB_SIZE = 10;
     public static final float invPhysicsDT = 2000.0f;
     /** Publish one render snapshot per this many 2000 Hz physics substeps. */
-    public static final int RENDER_SNAPSHOT_SUBSTEP_INTERVAL = 10;
+    public static final int RENDER_SNAPSHOT_SUBSTEP_INTERVAL = 20;
     /** Refresh cross-thread electric inputs at 200 Hz of simulated time. */
     public static final int ELECTRIC_SNAPSHOT_SUBSTEP_INTERVAL = 10;
 
@@ -266,6 +266,7 @@ public class PhysicsWorld {
                     nodes.posX,
                     nodes.posY,
                     nodes.posZ,
+                    nodes.velX, nodes.velY, nodes.velZ,
                     nodes.count
             ));
         }
@@ -757,7 +758,8 @@ public class PhysicsWorld {
                     simulatedOffsetNanos,
                     nodes.posX,
                     nodes.posY,
-                    nodes.posZ
+                    nodes.posZ,
+                    nodes.velX, nodes.velY, nodes.velZ
             );
         }
     }
