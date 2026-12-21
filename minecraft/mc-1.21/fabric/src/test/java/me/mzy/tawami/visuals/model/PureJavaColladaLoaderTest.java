@@ -251,4 +251,67 @@ class PureJavaColladaLoaderTest {
             assertEquals(1.0f, geom.normals[v * 3 + 2], 1e-4f);
         }
     }
+
+    @Test
+    void deduplicatesVerticesByAttributeValuesAndPreservesDecimalDimensions() throws Exception {
+        assertEquals("tire_02a_315_22.5", DaeMeshLoader.cleanIdentifier("tire_02a_315_22.5"));
+        assertEquals("wheel_19x9.25", DaeMeshLoader.cleanIdentifier("wheel_19x9.25"));
+        assertEquals("bx_hood", DaeMeshLoader.cleanIdentifier("bx_hood.001"));
+
+        String dae = """
+                <?xml version="1.0" encoding="utf-8"?>
+                <COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+                  <library_geometries>
+                    <geometry id="split-mesh">
+                      <mesh>
+                        <source id="split-pos">
+                          <float_array id="split-pos-arr" count="12">
+                            0 0 0  1 0 0  1 1 0  0 1 0
+                          </float_array>
+                          <technique_common>
+                            <accessor source="#split-pos-arr" count="4" stride="3"/>
+                          </technique_common>
+                        </source>
+                        <source id="split-norm">
+                          <float_array id="split-norm-arr" count="18">
+                            0 0 1  0 0 1  0 0 1  0 0 1  0 0 1  0 0 1
+                          </float_array>
+                          <technique_common>
+                            <accessor source="#split-norm-arr" count="6" stride="3"/>
+                          </technique_common>
+                        </source>
+                        <vertices id="split-verts">
+                          <input semantic="POSITION" source="#split-pos"/>
+                        </vertices>
+                        <triangles count="2" material="mat">
+                          <input semantic="VERTEX" source="#split-verts" offset="0"/>
+                          <input semantic="NORMAL" source="#split-norm" offset="1"/>
+                          <p>0 0  1 1  2 2  0 3  2 4  3 5</p>
+                        </triangles>
+                      </mesh>
+                    </geometry>
+                  </library_geometries>
+                  <library_visual_scenes>
+                    <visual_scene id="Scene">
+                      <node id="tire_02a_315_22_5" name="tire_02a_315_22.5">
+                        <instance_geometry url="#split-mesh"/>
+                      </node>
+                    </visual_scene>
+                  </library_visual_scenes>
+                  <scene>
+                    <instance_visual_scene url="#Scene"/>
+                  </scene>
+                </COLLADA>
+                """;
+
+        Map<String, DaeMeshLoader.RawGeometry> parsed = PureJavaColladaLoader.parse(
+                new ByteArrayInputStream(dae.getBytes(StandardCharsets.UTF_8)), "dedup_ns");
+        DaeMeshLoader.RawGeometry geom = parsed.get("dedup_ns:tire_02a_315_22.5");
+        assertNotNull(geom, "Decimal tire dimension name must be preserved");
+        assertFalse(parsed.containsKey("dedup_ns:tire_02a_315_22"),
+                "Decimal dimension suffix must not be stripped as a Blender duplicate suffix");
+        assertEquals(6, geom.indexCount);
+        assertEquals(4, geom.vertexCount,
+                "Corners with different normal indices but identical float attributes must be deduplicated");
+    }
 }

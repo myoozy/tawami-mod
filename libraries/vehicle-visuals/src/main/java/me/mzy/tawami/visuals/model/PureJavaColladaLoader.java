@@ -781,21 +781,10 @@ final class PureJavaColladaLoader {
             return -1;
         }
 
-        VertexKey key = new VertexKey(posIdx, normIdx, uvIdx);
-        Integer existing = vertexMap.get(key);
-        if (existing != null) {
-            return existing;
-        }
-
-        int vertexIndex = outPositions.size() / 3;
-        vertexMap.put(key, vertexIndex);
-
         tempPos.set(posSource.values[posBase], posSource.values[posBase + 1], posSource.values[posBase + 2]);
         globalTransform.transformPosition(tempPos);
-        outPositions.add(tempPos.x);
-        outPositions.add(tempPos.y);
-        outPositions.add(tempPos.z);
 
+        float nx = 0.0f, ny = 0.0f, nz = 0.0f;
         if (normSource != null && normSource.values != null && normIdx >= 0
                 && normIdx * normSource.stride + 2 < normSource.values.length) {
             int nb = normIdx * normSource.stride;
@@ -806,26 +795,51 @@ final class PureJavaColladaLoader {
             } else {
                 tempNorm.set(0.0f, 0.0f, 1.0f);
             }
-            outNormals.add(tempNorm.x);
-            outNormals.add(tempNorm.y);
-            outNormals.add(tempNorm.z);
-        } else {
-            outNormals.add(0.0f);
-            outNormals.add(0.0f);
-            outNormals.add(0.0f);
+            nx = tempNorm.x;
+            ny = tempNorm.y;
+            nz = tempNorm.z;
         }
 
+        float u = 0.0f, v = 0.0f;
         if (uvSource != null && uvSource.values != null && uvIdx >= 0
                 && uvIdx * uvSource.stride + 1 < uvSource.values.length) {
             int ub = uvIdx * uvSource.stride;
-            outUvs.add(uvSource.values[ub]);
-            outUvs.add(1.0f - uvSource.values[ub + 1]);
-        } else {
-            outUvs.add(0.0f);
-            outUvs.add(0.0f);
+            u = uvSource.values[ub];
+            v = 1.0f - uvSource.values[ub + 1];
         }
 
+        // Deduplicate by final vertex attribute values (matching aiProcess_JoinIdenticalVertices),
+        // because exporters such as Blender often assign unique normal indices per face corner
+        // even when the position, normal, and UV values are identical.
+        VertexKey key = new VertexKey(
+                canonicalFloatBits(tempPos.x), canonicalFloatBits(tempPos.y), canonicalFloatBits(tempPos.z),
+                canonicalFloatBits(nx), canonicalFloatBits(ny), canonicalFloatBits(nz),
+                canonicalFloatBits(u), canonicalFloatBits(v)
+        );
+        Integer existing = vertexMap.get(key);
+        if (existing != null) {
+            return existing;
+        }
+
+        int vertexIndex = outPositions.size() / 3;
+        vertexMap.put(key, vertexIndex);
+
+        outPositions.add(tempPos.x);
+        outPositions.add(tempPos.y);
+        outPositions.add(tempPos.z);
+
+        outNormals.add(nx);
+        outNormals.add(ny);
+        outNormals.add(nz);
+
+        outUvs.add(u);
+        outUvs.add(v);
+
         return vertexIndex;
+    }
+
+    private static int canonicalFloatBits(float value) {
+        return value == 0.0f ? 0 : Float.floatToRawIntBits(value);
     }
 
     private static void generateSmoothNormals(
@@ -1078,7 +1092,7 @@ final class PureJavaColladaLoader {
         final Map<String, String> materialBindings = new HashMap<>();
     }
 
-    private record VertexKey(int posIdx, int normIdx, int uvIdx) {
+    private record VertexKey(int px, int py, int pz, int nx, int ny, int nz, int u, int v) {
     }
 
     private static final class FloatList {

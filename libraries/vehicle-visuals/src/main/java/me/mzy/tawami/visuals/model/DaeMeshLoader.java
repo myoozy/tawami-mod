@@ -112,7 +112,10 @@ public class DaeMeshLoader {
     public static String cleanIdentifier(String name) {
         if (name == null || name.isEmpty()) return "";
         int dotIdx = name.lastIndexOf('.');
-        if (dotIdx > 0 && name.length() - dotIdx <= 5) {
+        int suffixLen = name.length() - dotIdx - 1;
+        // Strip Blender duplicate suffixes (e.g. ".001", ".0002") without truncating
+        // decimal dimensions such as "tire_02a_315_22.5" or "wheel_19x9.25".
+        if (dotIdx > 0 && suffixLen >= 3 && suffixLen <= 4) {
             boolean isNumeric = true;
             for (int i = dotIdx + 1; i < name.length(); i++) {
                 if (!Character.isDigit(name.charAt(i))) { isNumeric = false; break; }
