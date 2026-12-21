@@ -9,6 +9,19 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class VehicleTextureUploaderTest {
     @Test
+    void emptyDiffuseFallsBackOnlyForOpaqueDraws() {
+        byte[] rgba = new byte[8];
+        boolean empty = VehicleTextureUploader.isTransparentBlack(rgba);
+        assertTrue(VehicleTextureUploader.useMaterialColor(true, empty));
+        assertFalse(VehicleTextureUploader.useMaterialColor(false, empty));
+        rgba[7] = (byte) 255;
+        assertFalse(VehicleTextureUploader.isTransparentBlack(rgba));
+        rgba[7] = 0;
+        rgba[4] = 1;
+        assertFalse(VehicleTextureUploader.isTransparentBlack(rgba));
+    }
+
+    @Test
     void respectsPositionAndLimitForOddWidthRows() {
         ByteBuffer data = ByteBuffer.allocateDirect(32);
         long base = checkedAddress(3, 2, data);

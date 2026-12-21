@@ -383,7 +383,8 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
                 composedAvailable,
                 () -> VehicleTextureUploader.INSTANCE.getOrUploadComposed(capturedDiffuse, capturedOpacity,
                         namespace, isPremultipliedBlend(plan.blendOp())),
-                () -> VehicleTextureUploader.INSTANCE.getOrUpload(capturedDiffuse, namespace),
+                () -> VehicleTextureUploader.INSTANCE.getOrUpload(capturedDiffuse, namespace,
+                        plan.mode() == MaterialRenderPlan.RenderMode.OPAQUE),
                 VehicleTextureUploader.INSTANCE::getWhiteTexture);
     }
 

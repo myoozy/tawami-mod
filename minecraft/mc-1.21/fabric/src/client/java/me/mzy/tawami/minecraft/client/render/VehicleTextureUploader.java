@@ -65,7 +65,14 @@ public final class VehicleTextureUploader {
         final int textureId;
         final String namespace; // ownership namespace, or null for shared/common
 
+        final boolean transparentBlack;
+
         Entry(int textureId, String namespace) {
+            this(textureId, namespace, false);
+        }
+
+        Entry(int textureId, String namespace, boolean transparentBlack) {
+            this.transparentBlack = transparentBlack;
             this.textureId = textureId;
             this.namespace = namespace;
         }
@@ -154,13 +161,31 @@ public final class VehicleTextureUploader {
      * @return a valid GL texture id, never -1
      */
     public int getOrUpload(TextureResource resource, String namespace) {
+        return getOrUpload(resource, namespace, false);
+    }
+
+    // Some BC1 placeholders decode entirely to transparent black. The entity
+    // cutout shader would discard even an opaque surface. Bind white to retain
+    // the material tint, keeping the original texture for other render passes.
+    static boolean useMaterialColor(boolean opaque, boolean transparentBlack) {
+        return opaque && transparentBlack;
+    }
+
+    static boolean isTransparentBlack(byte[] rgba) {
+        for (byte channel : rgba) {
+            if (channel != 0) return false;
+        }
+        return true;
+    }
+
+    int getOrUpload(TextureResource resource, String namespace, boolean opaque) {
         RenderSystem.assertOnRenderThread();
         if (resource == null) {
             return getWhiteTexture();
         }
         Entry entry = textures.get(resource);
         if (entry != null) {
-            return entry.textureId;
+            return useMaterialColor(opaque, entry.transparentBlack) ? getWhiteTexture() : entry.textureId;
         }
         if (failedTextures.contains(resource)) {
             return getWhiteTexture();
@@ -174,18 +199,21 @@ public final class VehicleTextureUploader {
 
             long uploadStart = LoadTiming.start();
             int textureId;
+            boolean transparentBlack;
             try {
-                textureId = upload(image);
+                byte[] data = image.copyPixelData();
+                transparentBlack = isTransparentBlack(data);
+                textureId = upload(image, data);
             } finally {
                 MaterialLibrary.releaseDecodedTexture(resource);
             }
             LoadTiming.logSlowFile("  [texture] upload " + resource.describe(), uploadStart);
             String ownership = MaterialLibrary.resolveTextureOwnership(resource, namespace);
-            textures.put(resource, new Entry(textureId, ownership));
+            textures.put(resource, new Entry(textureId, ownership, transparentBlack));
             if (ownership != null) {
                 byNamespace.computeIfAbsent(ownership, k -> new HashSet<>()).add(resource);
             }
-            return textureId;
+            return useMaterialColor(opaque, transparentBlack) ? getWhiteTexture() : textureId;
         } catch (Exception e) {
             rememberTextureFailure(resource, namespace);
             warnOnce(resource, e);
@@ -258,7 +286,7 @@ public final class VehicleTextureUploader {
             long uploadStart = LoadTiming.start();
             int textureId;
             try {
-                textureId = upload(image);
+                textureId = upload(image, image.copyPixelData());
             } finally {
                 // composeDiffuseAndOpacity releases its internal acquires and
                 // returns a caller-owned, uncached image; after upload there is
@@ -392,7 +420,7 @@ public final class VehicleTextureUploader {
         }
     }
 
-    private int upload(DecodedImage image) {
+    private int upload(DecodedImage image, byte[] data) {
         int textureId = GL11.glGenTextures();
         int internalFormat = image.isSrgb() ? GL30.GL_SRGB8_ALPHA8 : GL11.GL_RGBA8;
         try {
@@ -400,7 +428,7 @@ public final class VehicleTextureUploader {
                 // The upload buffer is sized from the image's own pixel array so
                 // no width*height*4 arithmetic (with its unchecked overflow
                 // risk) decides the allocation.
-                byte[] data = image.copyPixelData();
+
                 ByteBuffer pixels = MemoryUtil.memAlloc(data.length);
                 try {
                     pixels.put(data);
