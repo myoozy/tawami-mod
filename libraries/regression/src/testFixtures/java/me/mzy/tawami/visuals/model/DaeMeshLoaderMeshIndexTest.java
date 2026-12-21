@@ -1,7 +1,13 @@
 package me.mzy.tawami.visuals.model;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import me.mzy.tawami.assets.vehicle.AssetScanner;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.List;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
 
@@ -19,6 +25,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * patterns are included only to exercise identifier normalization. No mesh data is embedded.
  */
 class DaeMeshLoaderMeshIndexTest {
+
+    @Test
+    void repeatedMissesSkipCandidatesAndNewLookupsReuseIndex(@TempDir Path root) throws Exception {
+        Path folder = Files.createDirectories(root.resolve("vehicles/common"));
+        Files.writeString(folder.resolve("fixture.dae"), "<node name=\"fixture_wheel\"/>");
+        var state = new DaeMeshLoader.NamespaceState();
+        state.candidates = List.copyOf(AssetScanner.INSTANCE.scan(List.of(root.toFile()), "common").entries());
+        assertEquals(1, state.candidates.size());
+        var missing = new HashSet<>(Set.of("missing_a", "missing_b"));
+        DaeMeshLoader.attributeAll("common", missing, state);
+        assertEquals(Set.of("missing_a", "missing_b"), missing);
+        String key = state.candidates.get(0).entryName();
+        var index = state.namesByEntry.get(key);
+        assertTrue(index.contains("fixture_wheel"));
+
+        DaeMeshLoader.attributeAll("common", new HashSet<>(Set.of("missing_c")), state);
+        org.junit.jupiter.api.Assertions.assertSame(index, state.namesByEntry.get(key));
+        state.namesByEntry.clear();
+        for (String name : List.of("missing_a", "missing_c")) {
+            DaeMeshLoader.attributeAll("common", new HashSet<>(Set.of(name)), state);
+        }
+        assertTrue(state.namesByEntry.isEmpty());
+    }
 
     private static Set<String> namesOf(String daeText) {
         return DaeMeshLoader.extractMeshNames(daeText.getBytes(StandardCharsets.US_ASCII));

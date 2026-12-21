@@ -79,13 +79,13 @@ public class DaeMeshLoader {
     // resolves lazily on a miss, so nothing outside that set can silently vanish.
 
     /** Cached candidate list and scan state for one namespace. */
-    private static final class NamespaceState {
+    static final class NamespaceState {
         List<ResolvedEntry> candidates;
+        final Set<String> missing = new HashSet<>();
         /** entryName of every candidate already handed to Assimp. */
         final Set<String> imported = new HashSet<>();
         /**
-         * Node names seen in a candidate's text; kept across releases (files do not
-         * change). Written from the parallel harvest, so it must be concurrent.
+         * Node names indexed once per load. Parallel workers populate distinct entries.
          */
         final Map<String, Set<String>> namesByEntry = new ConcurrentHashMap<>();
     }
@@ -134,7 +134,15 @@ public class DaeMeshLoader {
      * because importing the whole shared library to find out costs ~40 s per miss.
      */
     public static void requireMeshes(List<File> assetRoots, String namespace, Collection<String> meshNames) {
+        if (!activeRoots.equals(assetRoots)) {
+            NAMESPACE_STATE.clear();
+        }
         activeRoots = List.copyOf(assetRoots);
+        // Retry failed reads on the next load, never once per render lookup.
+        NamespaceState common = NAMESPACE_STATE.computeIfAbsent(COMMON, key -> new NamespaceState());
+        common.candidates = candidateMeshes(COMMON);
+        common.missing.clear();
+        common.namesByEntry.clear();
         VEHICLE_REF_COUNT.merge(namespace, 1, Integer::sum);
 
         long started = LoadTiming.start();
@@ -155,7 +163,7 @@ public class DaeMeshLoader {
                 pending.add(meshName);
             }
         }
-        attributeAll(COMMON, pending);
+        attributeAll(COMMON, pending, common);
 
         unattributed.clear();
         unattributed.addAll(pending);
@@ -219,14 +227,15 @@ public class DaeMeshLoader {
      * candidate gets read either way, and the text scan is what costs — reading all
      * 178 of them is 0.5 s against 1.2 s of scanning.
      */
-    private static void attributeAll(String namespace, Set<String> pending) {
-        NamespaceState state = stateFor(namespace);
+    static void attributeAll(String namespace, Set<String> pending, NamespaceState state) {
+        if (state.missing.containsAll(pending)) return;
         for (int from = 0; from < state.candidates.size() && !pending.isEmpty(); from += HARVEST_SLICE) {
             int to = Math.min(from + HARVEST_SLICE, state.candidates.size());
             List<ResolvedEntry> slice = state.candidates.subList(from, to);
 
             slice.parallelStream()
-                    .filter(entry -> !state.imported.contains(entry.entryName()))
+                    .filter(entry -> !state.imported.contains(entry.entryName())
+                            && !state.namesByEntry.containsKey(entry.entryName()))
                     .forEach(entry -> harvest(state, entry));
 
             for (ResolvedEntry entry : slice) {
@@ -246,6 +255,7 @@ public class DaeMeshLoader {
                 pending.removeIf(name -> cachedMesh(namespace, name) != null);
             }
         }
+        state.missing.addAll(pending);
     }
 
     /**
@@ -263,7 +273,7 @@ public class DaeMeshLoader {
         }
         Set<String> pending = new LinkedHashSet<>();
         pending.add(meshName);
-        attributeAll(COMMON, pending);
+        attributeAll(COMMON, pending, stateFor(COMMON));
         if (!pending.isEmpty()) {
             unattributed.add(meshName);
         }
@@ -435,11 +445,11 @@ public class DaeMeshLoader {
             MESH_CACHE.entrySet().removeIf(entry -> entry.getKey().startsWith(prefix));
 
             // The geometries are gone, so a later spawn of this namespace has to
-            // import its providers again. The name index stays valid — files do not
-            // change — so only the import bookkeeping is dropped.
+            // import its providers again.
             NamespaceState state = NAMESPACE_STATE.get(targetVehicleName);
             if (state != null) {
                 state.imported.clear();
+                state.missing.clear();
             }
         } else {
             VEHICLE_REF_COUNT.put(targetVehicleName, count);
