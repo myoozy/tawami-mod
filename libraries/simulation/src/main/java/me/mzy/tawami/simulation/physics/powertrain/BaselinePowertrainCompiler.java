@@ -30,6 +30,7 @@ public final class BaselinePowertrainCompiler {
     private BaselinePowertrainCompiler() {}
 
     private static final Map<String, Set<String>> FIELDS = Map.ofEntries(
+            Map.entry("electricMotor", Set.of("inertia", "maxRPM", "torque", "friction", "dynamicFriction")),
             Map.entry("combustionEngine", Set.of("inertia", "idleRPM", "maxRPM", "torque", "friction",
                     "dynamicFriction", "starterTorque", "starterMaxRPM", "starterSpinupTime", "crankingRPM", "revLimiterType", "numberOfOutputPorts")),
             Map.entry("compressor", Set.of("energyStorage", "pumpDisplacement")),
@@ -78,7 +79,7 @@ public final class BaselinePowertrainCompiler {
                     neighbors.get(parent).add(device);
                     neighbors.get(device).add(parent);
                 }
-            } else if (!"combustionEngine".equals(device.type())) errors.get(device).add("only combustionEngine may be an input root");
+            } else if (!isPrimeMover(device)) errors.get(device).add("only combustionEngine or electricMotor may be an input root");
             if (device.inputIndex() < 0) errors.get(device).add("inputIndex must be a nonnegative integer");
         }
         Set<Device> isolatedAuxiliaries = new HashSet<>();
@@ -114,8 +115,8 @@ public final class BaselinePowertrainCompiler {
             List<String> failures = new ArrayList<>();
             for (Device device : component)
                 for (String error : errors.get(device)) failures.add(device.name() + ": " + error);
-            List<Device> engines = component.stream().filter(d -> "combustionEngine".equals(d.type())).toList();
-            if (engines.size() != 1) failures.add("connected drive requires exactly one combustionEngine");
+            List<Device> engines = component.stream().filter(BaselinePowertrainCompiler::isPrimeMover).toList();
+            if (engines.size() != 1) failures.add("connected drive requires exactly one combustionEngine or electricMotor");
             Device engine = engines.size() == 1 ? engines.getFirst() : null;
             List<WheelLink> links = new ArrayList<>();
             List<ReactionLink> reactions = new ArrayList<>();
@@ -129,7 +130,13 @@ public final class BaselinePowertrainCompiler {
             if (engine != null && failures.isEmpty()) {
                 if (!rootInput(engine)) failures.add("engine must be a root (cycle or shared engine input)");
                 List<Device> engineOutputs = children.get(engine);
-                if (engineOutputs.size() == 1 && "dctGearbox".equals(engineOutputs.getFirst().type())
+                boolean electric = "electricMotor".equals(engine.type());
+                if (electric) {
+                    // Internal R/N/D selector and finite coupling, outside the authored graph.
+                    clutch = new Device("motorCoupling", engine.name(), engine.name(), 1, Map.of());
+                    gearbox = new Device("motorSelector", engine.name(), engine.name(), 1,
+                            Map.of("gearRatios", List.of(-1, 0, 1)));
+                } else if (engineOutputs.size() == 1 && "dctGearbox".equals(engineOutputs.getFirst().type())
                         && engineOutputs.getFirst().inputIndex() == 1) {
                     gearbox = engineOutputs.getFirst(); clutch = gearbox;
                 } else {
@@ -144,7 +151,7 @@ public final class BaselinePowertrainCompiler {
                     else failures.add("input coupling requires one supported gearbox on port 1");
                 }
                 if (gearbox != null) {
-                    List<Device> outputs = children.get(gearbox);
+                    List<Device> outputs = electric ? engineOutputs : children.get(gearbox);
                     if (outputs.size() != 1) failures.add("manualGearbox requires exactly one output on port 1");
                     else if (outputs.getFirst().inputIndex() != 1) failures.add("manualGearbox output must use port 1");
                     else {
@@ -648,6 +655,14 @@ public final class BaselinePowertrainCompiler {
                         || number(device,"gearRatio",0) != 1)) errors.add("splitshaft has no own reduction; put gearRatio on an ideal shaft");
                 if (device.parameters().containsKey("tawamiClutchRatioSignal")) errors.add("splitshaft signal controller is not integrated; use defaultClutchRatio or explicit runtime command");
             }
+            case "electricMotor" -> {
+                positive(device, "inertia", true, errors);
+                positive(device, "maxRPM", true, errors);
+                if (!validTorque(device.parameters().get("torque")))
+                    errors.add("motor torque requires a finite nonnegative scalar or increasing [RPM,torque] curve");
+                nonnegative(device, "friction", false, errors);
+                nonnegative(device, "dynamicFriction", false, errors);
+            }
             case "combustionEngine" -> {
                 positive(device, "inertia", true, errors);
                 positive(device, "idleRPM", true, errors);
@@ -785,9 +800,13 @@ public final class BaselinePowertrainCompiler {
         if (d.parameters().containsKey("connectedWheel") && d.parameters().containsKey("wheelName")
                 && !java.util.Objects.equals(d.parameters().get("connectedWheel"), d.parameters().get("wheelName"))) errors.add("wheelName and connectedWheel must identify the same endpoint");
     }
+    private static boolean isPrimeMover(Device device) {
+        return "combustionEngine".equals(device.type()) || "electricMotor".equals(device.type());
+    }
+
     private static boolean rootInput(Device d) {
         return d.inputName() == null || d.inputName().isBlank()
-                || ("combustionEngine".equals(d.type()) && "dummy".equals(d.inputName()) && d.inputIndex() == 0);
+                || (isPrimeMover(d) && "dummy".equals(d.inputName()) && d.inputIndex() == 0);
     }
     private static boolean finite(Object value) { return value instanceof Number n && Double.isFinite(n.doubleValue()) && Float.isFinite(n.floatValue()); }
     private static double number(Device d, String key, double fallback) { Object value = d.parameters().get(key); return finite(value) ? ((Number) value).doubleValue() : fallback; }

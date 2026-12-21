@@ -81,6 +81,7 @@ public final class NaturallyAspiratedEngineSolver {
     /** Immutable configuration. Scalar/curve sampling is allocation-free; only copy methods export arrays.
      * dynamicFriction is viscous torque per rad/s. Constructor copies arrays once during setup. */
     public static final class Parameters {
+        private final boolean electric;
         private final double inertia, idleRPM, maxRPM, friction, dynamicFriction;
         private final double starterTorque, starterMaxRPM, crankingRPM, peakTorque;
         private final double[] rpm, torque;
@@ -93,18 +94,31 @@ public final class NaturallyAspiratedEngineSolver {
         public Parameters(double inertia, double idleRPM, double maxRPM,
                           double friction, double dynamicFriction, double starterTorque,
                           double starterMaxRPM, double crankingRPM, double[] rpm, double[] torque, LimiterMode limiterMode) {
+            this(inertia, idleRPM, maxRPM, friction, dynamicFriction, starterTorque, starterMaxRPM,
+                    crankingRPM, rpm, torque, limiterMode, false);
+        }
+
+        static Parameters motor(double inertia, double maxRPM, double friction, double damping,
+                                double[] rpm, double[] torque) {
+            return new Parameters(inertia, 0, maxRPM, friction, damping, 0, 0, 0, rpm, torque, LimiterMode.HARD, true);
+        }
+
+        private Parameters(double inertia, double idleRPM, double maxRPM, double friction, double dynamicFriction,
+                           double starterTorque, double starterMaxRPM, double crankingRPM, double[] rpm,
+                           double[] torque, LimiterMode limiterMode, boolean electric) {
+            this.electric = electric;
             this.limiterMode=Objects.requireNonNull(limiterMode,"limiterMode");
             this.inertia = inertia; this.idleRPM = idleRPM; this.maxRPM = maxRPM;
             this.friction = friction; this.dynamicFriction = dynamicFriction;
             this.starterTorque = starterTorque; this.starterMaxRPM = starterMaxRPM; this.crankingRPM = crankingRPM;
             positive(inertia, "inertia");
-            positive(idleRPM, "idleRPM");
+            if (!electric) positive(idleRPM, "idleRPM");
             positive(maxRPM, "maxRPM");
             nonnegative(friction, "friction");
             nonnegative(dynamicFriction, "dynamicFriction");
             nonnegative(starterTorque, "starterTorque");
             nonnegative(starterMaxRPM, "starterMaxRPM");
-            positive(crankingRPM, "crankingRPM");
+            if (!electric) positive(crankingRPM, "crankingRPM");
             if (crankingRPM > idleRPM || idleRPM >= maxRPM) {
                 throw new IllegalArgumentException("Require crankingRPM <= idleRPM < maxRPM");
             }
@@ -222,15 +236,15 @@ public final class NaturallyAspiratedEngineSolver {
         double rpm = omega / RPM_TO_RAD_PER_SECOND;
         // Ignition is implicitly on. Either the starter or driveline backdrive can
         // bring the crank to firing speed; a previous stall must not latch fuel off.
-        boolean running = rpm >= parameters.crankingRPM;
+        boolean running = parameters.electric || rpm >= parameters.crankingRPM;
         double retained = running?parameters.limiterRetainedFraction(rpm,mode):1;
         boolean limiter = retained < 1;
-        double available = curveTorque(parameters, rpm);
+        double available = curveTorque(parameters, parameters.electric ? Math.abs(rpm) : rpm);
         double actualThrottle = 0.0;
         double combustionTorque = 0.0;
         if (running) {
             double idleThrottle = 0.0;
-            if (rpm < parameters.idleRPM) {
+            if (!parameters.electric && rpm < parameters.idleRPM) {
                 // Directly balance this model's losses/opposing load, then reserve
                 // 5% opening to lift the crank above idle. Yield completely at target.
                 double balanceTorque = parameters.friction + parameters.dynamicFriction * omega
@@ -304,7 +318,7 @@ public final class NaturallyAspiratedEngineSolver {
         double nextOmega = Math.copySign(remainingSpeed / (1.0 + dt * parameters.dynamicFriction / parameters.inertia), drivenOmega);
         finite(nextOmega, "integrated angularVelocity");
         state.angularVelocity = nextOmega;
-        state.running = nextOmega / RPM_TO_RAD_PER_SECOND >= parameters.crankingRPM;
+        state.running = parameters.electric || nextOmega / RPM_TO_RAD_PER_SECOND >= parameters.crankingRPM;
     }
 
     private static double curveTorque(Parameters parameters, double rpm) {

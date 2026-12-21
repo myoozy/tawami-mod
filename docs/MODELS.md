@@ -42,6 +42,37 @@ the admitted induction gain envelope. This is not a native default or safety
 certification. Explicit zero lockup stays zero; hydraulic coefficients are not
 multiplied by this dry-capacity policy.
 
+### Electric motor
+
+Tawami defines a single-speed electric drive from rotor torque balance
+`J*domega/dt = throttle*T(abs(RPM)) - load - losses`. This is an independent
+project design using the existing shaft solver and synthetic tests. No external
+implementation, vehicle data or black-box calibration was used for this model.
+Example with illustrative values and two wheel names to replace as needed:
+
+```json
+{
+  "powertrain": [
+    ["type","name","inputName","inputIndex"],
+    ["electricMotor","motor","dummy",0],
+    ["differential","diff","motor",1],
+    ["shaft","left","diff",1,{"connectedWheel":"W0"}],
+    ["shaft","right","diff",2,{"connectedWheel":"W1"}]
+  ],
+  "motor": {"inertia":0.12,"maxRPM":14000,"torque":[[0,300],[5000,300],[14000,107]]},
+  "diff": {"gearRatio":9,"differentialType":"open"}
+}
+```
+
+Supply positive inertia (kg m²), positive maxRPM and torque (Nm, constant or
+linearly interpolated table). Optional friction and dynamicFriction use the
+shared passive losses. The rotor starts at rest, always ready. Positive drive
+cuts at maxRPM. The existing combustionTorque telemetry carries motor torque.
+Shift up from neutral for forward or down for reverse. Neutral disables drive.
+The internal -1/0/+1 selector uses the existing finite coupling at full engagement
+with the standard capacity reserve, so it can slip under overload. Put reduction
+downstream. No clutch pedal, starter, regeneration, battery or SOC model is required.
+
 ### Driver shift control
 
 AT and DCT start in sport automatic selection, and friction-clutch manual and

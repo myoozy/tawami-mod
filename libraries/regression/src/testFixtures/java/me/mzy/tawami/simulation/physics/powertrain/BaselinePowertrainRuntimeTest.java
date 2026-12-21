@@ -16,6 +16,11 @@ class BaselinePowertrainRuntimeTest {
         return rig(null);
     }
     private static SoftBodyVehicle rig(Double starterTorque) {
+        SoftBodyVehicle v = wheelRig();
+        return combustionRig(v, starterTorque);
+    }
+
+    private static SoftBodyVehicle wheelRig() {
         SoftBodyVehicle v = new SoftBodyVehicle(null);
         v.nodes.count = 12;
         v.wheels.count = 2;
@@ -34,6 +39,47 @@ class BaselinePowertrainRuntimeTest {
             v.wheels.hubInnerNodes[ring] = base + 2; v.wheels.hubOuterNodes[ring] = base + 3;
             v.wheels.hubInnerNodes[ring + 1] = base + 4; v.wheels.hubOuterNodes[ring + 1] = base + 5;
         }
+        return v;
+    }
+
+    @Test void electricDriveStartsFromRestAndReversesWithoutStarterOrClutchPedal() {
+        for (int direction : new int[]{1, -1}) {
+            SoftBodyVehicle v = wheelRig();
+            var system = v.powertrain;
+            Map<String,Object> part = Map.of("powertrain", List.of(
+                    List.of("type","name","inputName","inputIndex"),
+                    List.of("electricMotor","motor","dummy",0),
+                    List.of("differential","diff","motor",1),
+                    List.of("shaft","left","diff",1,Map.of("connectedWheel","W0")),
+                    List.of("shaft","right","diff",2,Map.of("connectedWheel","W1"))),
+                    "motor",Map.of("inertia",1,"maxRPM",6000,"torque",List.of(List.of(0,100),List.of(6000,40))),
+                    "diff",Map.of("gearRatio",3,"differentialType","open"));
+            system.addSpecs(BaselinePowertrainParser.parsePart(part,Map.of()));
+            system.finalizeSetup();
+            assertEquals(1,system.driveCount(),system.diagnostic());
+            system.setControls(1,1,true);
+            system.solve(DT);
+            assertEquals(0,system.debugEngineRPM());
+            if (direction > 0) system.requestShiftUp();
+            else system.requestShiftDown();
+            system.setControls(1,1,false);
+            system.solve(DT);
+            assertEquals(100 * DT,system.engineState(0).angularVelocity,1e-7);
+            system.solve(DT);
+            assertTrue(direction * wheelMoment(v,0) > 0);
+            assertEquals(wheelMoment(v,0),wheelMoment(v,1),1e-5);
+            system.engineState(0).angularVelocity = 100 * Math.PI;
+            system.solve(DT);
+            assertEquals(70,system.engineState(0).combustionTorque,1e-6);
+            system.engineState(0).angularVelocity = 201 * Math.PI;
+            system.solve(DT);
+            assertEquals(0,system.engineState(0).combustionTorque);
+            system.reset();
+            assertEquals(0,system.engineState(0).angularVelocity);
+        }
+    }
+
+    private static SoftBodyVehicle combustionRig(SoftBodyVehicle v, Double starterTorque) {
         Map<String,Object> engineParameters = new java.util.LinkedHashMap<>(Map.of("inertia",1,"idleRPM",800,"maxRPM",6000,"torque",100));
         if (starterTorque != null) engineParameters.put("starterTorque",starterTorque);
         Map<String,Object> part = Map.of("powertrain", List.of(

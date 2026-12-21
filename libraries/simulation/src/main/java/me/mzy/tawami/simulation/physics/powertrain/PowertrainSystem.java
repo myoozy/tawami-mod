@@ -362,7 +362,8 @@ public final class PowertrainSystem implements PowertrainControlPort {
             float clutchPedal = unit.externalControls ? unit.commandPedal : policy ? unit.shiftController.pedal : pedal;
             unit.updateCvt(dt,unit.effectiveThrottle,vehicle);
             unit.prepareRatio();
-            unit.effectivePedal = unit.centrifugal == null ? clutchPedal : Math.max(clutchPedal,
+            if (unit.electric && unit.gearbox.ratio() == 0) unit.effectiveThrottle = 0;
+            unit.effectivePedal = unit.electric ? 0 : unit.centrifugal == null ? clutchPedal : Math.max(clutchPedal,
                     unit.centrifugal.releasePedal(unit.engine.angularVelocity*30/Math.PI));
             unit.selectDryCapacity(turboTorqueEnabled);
             if (unit.driveline != null) { solveCoupledDriveline(unit,dt); continue; }
@@ -941,6 +942,7 @@ public final class PowertrainSystem implements PowertrainControlPort {
         float commandThrottle, commandPedal, effectiveThrottle;
         boolean commandStarter, effectiveStarter;
         double torqueFactor = 1;
+        final boolean electric;
         final NaturallyAspiratedEngineSolver.State engine = new NaturallyAspiratedEngineSolver.State();
         final NaturallyAspiratedEngineSolver.Parameters parameters;
         ProjectTurboPreparedDriver.SupplyMode effectiveSupplyMode=ProjectTurboPreparedDriver.SupplyMode.REQUEST;
@@ -1119,7 +1121,10 @@ public final class PowertrainSystem implements PowertrainControlPort {
             // accelerate a stopped crank over the explicitly chosen spin-up duration.
             double inferredStarterTorque = friction + viscous * starterTargetSpeed
                     + inertia * starterTargetSpeed / number(p,"starterSpinupTime",1);
-            parameters = new NaturallyAspiratedEngineSolver.Parameters(inertia, idle,max,
+            electric = "electricMotor".equals(drive.engine().type());
+            parameters = electric ? NaturallyAspiratedEngineSolver.Parameters.motor(inertia, max, friction, viscous,
+                    curve(p.get("torque"), max, 0), curve(p.get("torque"), max, 1))
+                    : new NaturallyAspiratedEngineSolver.Parameters(inertia, idle,max,
                     friction,viscous,number(p,"starterTorque",inferredStarterTorque),
                     starterMaxRPM,number(p,"crankingRPM",idle * 0.25),
                     curve(p.get("torque"),max,0),curve(p.get("torque"),max,1),NaturallyAspiratedEngineSolver.limiterMode(p.get("revLimiterType")));
