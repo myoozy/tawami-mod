@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
-import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -198,8 +197,6 @@ class Etk800FlexbodyAuditTest {
                 Files.copy(input, output);
             }
         }
-        Method method = DaeMeshLoader.class.getDeclaredMethod("loadMeshUsingAssimp", String.class, String.class);
-        method.setAccessible(true);
-        method.invoke(null, output.toString(), namespace);
+        DaeMeshLoader.loadMeshUsingPureJava(output, namespace);
     }
 }
