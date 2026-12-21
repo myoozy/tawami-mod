@@ -12,6 +12,17 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PureJavaColladaLoaderTest {
+    @Test
+    void resolvesDecimalDimensionsFromColladaId(@TempDir Path tempDir) throws Exception {
+        String dae = SAMPLE_DAE.replace("bx_hood.001", "ring_12x4.5_26")
+                .replace("bx_hood", "ring_12x4_5_26");
+        Path file = Files.writeString(tempDir.resolve("ring.dae"), dae);
+        DaeMeshLoader.loadMeshUsingAssimp(file.toString(), "decimal_ns");
+        var geometry = DaeMeshLoader.MESH_CACHE.get("decimal_ns:ring_12x4_5_26");
+        assertNotNull(geometry);
+        assertSame(geometry, DaeMeshLoader.resolveMesh("decimal_ns", "ring_12x4.5_26"));
+    }
+
 
     private static final String SAMPLE_DAE = """
             <?xml version="1.0" encoding="utf-8"?>

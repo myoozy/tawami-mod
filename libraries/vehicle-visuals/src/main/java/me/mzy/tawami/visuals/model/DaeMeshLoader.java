@@ -243,7 +243,7 @@ public class DaeMeshLoader {
                 importEntry(entry, namespace, state);
                 // An import only counts if the geometry really landed: a file Assimp
                 // rejects must not retire a name it "declared".
-                pending.removeIf(name -> MESH_CACHE.containsKey(namespace + ":" + name));
+                pending.removeIf(name -> cachedMesh(namespace, name) != null);
             }
         }
     }
@@ -270,8 +270,16 @@ public class DaeMeshLoader {
     }
 
     private static boolean isCached(String namespace, String meshName) {
-        return MESH_CACHE.containsKey(namespace + ":" + meshName)
-                || MESH_CACHE.containsKey(COMMON + ":" + meshName);
+        return cachedMesh(namespace, meshName) != null || cachedMesh(COMMON, meshName) != null;
+    }
+
+    // Assimp uses COLLADA node IDs. Exporters can encode decimal dimensions
+    // with underscores in the ID while retaining dots in the authored name.
+    private static RawGeometry cachedMesh(String namespace, String meshName) {
+        RawGeometry exact = MESH_CACHE.get(namespace + ":" + meshName);
+        if (exact != null || meshName == null || meshName.indexOf('.') < 0) return exact;
+        String id = meshName.replaceAll("(?<=\\d)\\.(?=\\d)", "_");
+        return MESH_CACHE.get(namespace + ":" + id);
     }
 
     /**
@@ -444,19 +452,19 @@ public class DaeMeshLoader {
      * {@link #requireMeshes} cannot silently lose a mesh that does exist.
      */
     public static RawGeometry resolveMesh(String namespace, String meshName) {
-        RawGeometry geometry = MESH_CACHE.get(namespace + ":" + meshName);
+        RawGeometry geometry = cachedMesh(namespace, meshName);
         if (geometry != null) {
             return geometry;
         }
-        geometry = MESH_CACHE.get(COMMON + ":" + meshName);
+        geometry = cachedMesh(COMMON, meshName);
         if (geometry != null || activeRoots.isEmpty()) {
             return geometry;
         }
         // Not primed, or genuinely absent. Search the shared library's providers so a
         // lookup that did not go through requireMeshes still finds its mesh.
         ensureMesh(namespace, meshName);
-        geometry = MESH_CACHE.get(namespace + ":" + meshName);
-        return geometry != null ? geometry : MESH_CACHE.get(COMMON + ":" + meshName);
+        geometry = cachedMesh(namespace, meshName);
+        return geometry != null ? geometry : cachedMesh(COMMON, meshName);
     }
 
     static void loadMeshUsingAssimp(String filePath, String namespace) {
