@@ -106,8 +106,6 @@ public class DaeMeshLoader {
     private static final String[] NAME_ATTRIBUTES = {"name=\"", "id=\""};
     /** Roots of the most recent require call, for late resolveMesh misses. */
     private static List<File> activeRoots = List.of();
-    /** Flipped once if LWJGL's native Assimp library fails to load (e.g. Android missing libstdc++.so.6). */
-    private static volatile boolean assimpUnavailable = false;
 
     public static String cleanIdentifier(String name) {
         if (name == null || name.isEmpty()) return "";
@@ -380,23 +378,7 @@ public class DaeMeshLoader {
         state.imported.add(entry.entryName());
         long fileStart = LoadTiming.start();
         try {
-            if (!assimpUnavailable) {
-                Path path = entry.materializeForAssimp();
-                try {
-                    loadMeshUsingAssimp(path.toString(), namespace);
-                } catch (LinkageError e) {
-                    if (!assimpUnavailable) {
-                        assimpUnavailable = true;
-                        System.err.println("  [dae] Native Assimp unavailable (" + e.getMessage()
-                                + "), falling back to pure-Java COLLADA loader");
-                    }
-                    loadMeshUsingPureJava(path, namespace);
-                } finally {
-                    entry.deleteTemp();
-                }
-            } else {
-                loadMeshUsingPureJava(entry, namespace);
-            }
+            loadMeshUsingPureJava(entry, namespace);
         } catch (Exception e) {
             System.err.println("Failed to load DAE asset: " + entry.sourceAddress() + " (" + e.getMessage() + ")");
         }
