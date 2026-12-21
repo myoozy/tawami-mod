@@ -7,7 +7,7 @@ HUD. Pressure values retain the model's PSI proxy meaning;
 they are not an additional manifold-pressure simulation.
 
 `/tawami debug beams on` enables beam wireframes; `off` disables them. Debug
-geometry uses published 100 Hz physics positions rather than live worker arrays.
+geometry uses published 200 Hz physics positions rather than live worker arrays.
 Normal beams are green, permanently deformed beams yellow, and broken beams red
 (kept visible to locate failures). Damage colors are captured at the joined tick
 barrier; precompression and actuator motion alone do not count as deformation.
@@ -40,7 +40,9 @@ and physics budget messages have separate five-second rate limits.
 
 `physicsDetailedTimings` enables stage clocks outside captures. Trace recording
 automatically enables stage clocks for its duration, including collision refit
-and local SAP breakdowns. Press the recording key again to save the capture in
+and local SAP breakdowns. The tick CSV column `renderSnapshot_ms` and JFR field
+`renderSnapshotMillis` sum worker time spent copying and publishing snapshots
+across all vehicles per tick. The initial snapshot is part of preparation. Press the recording key again to save the capture in
 `tawami-traces/`. Detailed timings belong in diagnostics/captures, not the HUD.
 
 For intermittent overruns, start the development client with

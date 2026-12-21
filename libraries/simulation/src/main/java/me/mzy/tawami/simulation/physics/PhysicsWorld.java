@@ -50,7 +50,7 @@ public class PhysicsWorld {
     public static final int MAX_AABB_SIZE = 10;
     public static final float invPhysicsDT = 2000.0f;
     /** Publish one render snapshot per this many 2000 Hz physics substeps. */
-    public static final int RENDER_SNAPSHOT_SUBSTEP_INTERVAL = 20;
+    public static final int RENDER_SNAPSHOT_SUBSTEP_INTERVAL = 10;
     /** Refresh cross-thread electric inputs at 200 Hz of simulated time. */
     public static final int ELECTRIC_SNAPSHOT_SUBSTEP_INTERVAL = 10;
 
@@ -59,6 +59,9 @@ public class PhysicsWorld {
 
     public final SoftBodyCollisionManager collisionManager = new SoftBodyCollisionManager();
     private final PhysicsEventTrace eventTrace = new PhysicsEventTrace();
+    static final int RENDER_SNAPSHOT_MS = 60;
+    static final int TIMING_COUNT = RENDER_SNAPSHOT_MS + 1;
+
     private volatile boolean detailedTimingsRequested;
     private final InternalForceProfile traceInternalTotals = new InternalForceProfile();
     private Path eventTraceDirectory;
@@ -286,6 +289,7 @@ public class PhysicsWorld {
         double dt = preparedStep.dt();
         int subSteps = preparedStep.subSteps();
         boolean detailedTimings = detailedTimingsEnabled();
+        long renderSnapshotNs = 0L;
         float subDt = (float) (dt / subSteps);
         float plasticRelaxation = 1.0f;
         int broadphaseRate = 10;
@@ -530,12 +534,14 @@ public class PhysicsWorld {
             if (isRenderSnapshotBoundary(completedSubSteps, subSteps)) {
                 long simulatedOffsetNanos = Math.round(
                         (double) completedSubSteps / (double) subSteps * dt * 1_000_000_000.0);
+                long snapshotStart = detailedTimings ? System.nanoTime() : 0L;
                 publishRenderSnapshots(
                         activeVehicles,
                         preparedStep.renderWriters(),
                         nextRenderSnapshotIndex++,
                         simulatedOffsetNanos
                 );
+                if (detailedTimings) renderSnapshotNs += System.nanoTime() - snapshotStart;
             }
         }
 
@@ -548,7 +554,7 @@ public class PhysicsWorld {
         long t4 = detailedTimings ? System.nanoTime() : 0L;
         double postUpdateMs = detailedTimings ? (t4 - t3) / 1_000_000.0 : 0.0;
 
-        double[] timings = new double[60];
+        double[] timings = new double[TIMING_COUNT];
         if (detailedTimings) timings[2] = internalForceMs;
         if (detailedTimings) {
             timings[3] = globalSAPMs;
@@ -556,6 +562,7 @@ public class PhysicsWorld {
             timings[5] = softCollisionMs;
             timings[6] = mcCollisionMs;
             timings[7] = postUpdateMs;
+            timings[RENDER_SNAPSHOT_MS] = renderSnapshotNs / 1_000_000.0;
             timings[9] = candidateGenerationMs;
             timings[12] = colorMs;
         }

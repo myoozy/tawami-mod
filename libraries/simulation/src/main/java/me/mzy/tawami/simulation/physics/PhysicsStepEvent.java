@@ -23,6 +23,7 @@ final class PhysicsStepEvent extends Event {
     @Label("Broadphase (ms)") double broadphaseMillis;
     @Label("Soft Contacts (ms)") double softContactsMillis;
     @Label("Terrain Contacts (ms)") double terrainContactsMillis;
+    @Label("Render Snapshot (ms)") double renderSnapshotMillis;
     @Label("Barrier Wait (ms)") double waitMillis;
     @Label("Publication (ms)") double publicationMillis;
     int vehicles;
@@ -42,6 +43,7 @@ final class PhysicsStepEvent extends Event {
         broadphaseMillis = timings[3] + timings[4];
         softContactsMillis = timings[5];
         terrainContactsMillis = timings[6];
+        renderSnapshotMillis = timings[PhysicsWorld.RENDER_SNAPSHOT_MS];
         waitMillis = completion.waitMs();
         publicationMillis = completion.publicationMs();
         vehicles = vehicleCount;

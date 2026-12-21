@@ -56,7 +56,8 @@ class PhysicsEventTraceTest {
         trace.beginStep();
         record(trace, 0, 0);
         record(trace, 1, 0);
-        double[] timings = new double[60];
+        double[] timings = new double[PhysicsWorld.TIMING_COUNT];
+        timings[PhysicsWorld.RENDER_SNAPSHOT_MS] = 0.125;
         timings[0] = 42;
         trace.completeStep(timings, 3.5, 2);
         trace.beginStep();
@@ -69,6 +70,8 @@ class PhysicsEventTraceTest {
         String ticks = capture.formatTicksCsv();
         assertTrue(samples.contains("schema=3 capture_id="));
         assertTrue(samples.contains("retained_samples=4 total_samples=5"));
+        assertTrue(ticks.contains(",timing_59,renderSnapshot_ms"));
+        assertTrue(ticks.lines().anyMatch(line -> line.endsWith(",0.125")));
         assertTrue(ticks.contains("retained_ticks=2 total_ticks=2"));
         assertTrue(ticks.contains("1,") && ticks.contains(",2,3.5,-1,-1,42.0"));
         assertTrue(ticks.contains("2,") && ticks.contains(",1,1.0,-1,-1,42.0"));

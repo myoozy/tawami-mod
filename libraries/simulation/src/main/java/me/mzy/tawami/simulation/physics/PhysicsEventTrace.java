@@ -70,7 +70,7 @@ final class PhysicsEventTrace {
         tickCandidatePeak = new int[capacity];
         tickParallelSubsteps = new int[capacity];
         tickWaitMs = new double[capacity];
-        tickTimings = new double[capacity][60];
+        tickTimings = new double[capacity][PhysicsWorld.TIMING_COUNT];
         sequence = new long[capacity];
         substep = new int[capacity];
         totalNs = new long[capacity];
@@ -185,7 +185,7 @@ final class PhysicsEventTrace {
         tickWaitMs[index] = waitMs;
         tickCandidatePeak[index] = automatic ? currentCandidatePeak : -1;
         tickParallelSubsteps[index] = automatic ? currentParallelSubsteps : -1;
-        System.arraycopy(timings, 0, tickTimings[index], 0, Math.min(60, timings.length));
+        System.arraycopy(timings, 0, tickTimings[index], 0, Math.min(PhysicsWorld.TIMING_COUNT, timings.length));
         tickWriteIndex = (index + 1) % capacity;
         if (tickSize < capacity) tickSize++;
         tickCount++;
@@ -318,7 +318,8 @@ final class PhysicsEventTrace {
                     .append(" trigger_nanos=").append(trace.triggerNanos)
                     .append(" trigger_inter_responses=").append(trace.triggerResponses).append('\n');
             output.append("step_id,end_nanos,vehicles,wait_ms,candidate_peak,parallel_substeps");
-            for (int i = 0; i < 60; i++) output.append(",timing_").append(i);
+            for (int i = 0; i < PhysicsWorld.RENDER_SNAPSHOT_MS; i++) output.append(",timing_").append(i);
+            output.append(",renderSnapshot_ms");
             output.append('\n');
             int first = (trace.tickWriteIndex - trace.tickSize + trace.capacity) % trace.capacity;
             for (int i = 0; i < trace.tickSize; i++) {
