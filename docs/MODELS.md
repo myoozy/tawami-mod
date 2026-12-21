@@ -71,7 +71,20 @@ cuts at maxRPM. The existing combustionTorque telemetry carries motor torque.
 Shift up from neutral for forward or down for reverse. Neutral disables drive.
 The internal -1/0/+1 selector uses the existing finite coupling at full engagement
 with the standard capacity reserve, so it can slip under overload. Put reduction
-downstream. No clutch pedal, starter, regeneration, battery or SOC model is required.
+downstream. No clutch pedal or starter is needed.
+
+The public [electric shift controller documentation](https://documentation.beamng.com/modding/vehicle/vehicle_system/controller/main/vehiclecontroller/shiftlogic-electricmotor/)
+supplies the vehicleController field names and defaults for lift-off
+(`defaultRegen`, 0.2) and braking (`brakeRegenCoef`, 0.3). Both clamp to [0,1].
+Set both to zero to retain only passive losses on lift-off.
+
+Tawami independently combines these inputs as
+`min(1, defaultRegen * max(0, 1 - 10 * throttle) + brakeRegenCoef * brake)`.
+In gear, this fraction of the current torque envelope opposes rotor motion,
+fading linearly below 5% of maxRPM and capped at the impulse needed to stop.
+External drive commands omit the global brake input. The regular wheel brakes
+remain additive. Only mechanical deceleration is modeled, with no energy
+storage or SOC accounting.
 
 ### Driver shift control
 

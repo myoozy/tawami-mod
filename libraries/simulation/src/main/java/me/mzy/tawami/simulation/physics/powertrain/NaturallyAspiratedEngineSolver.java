@@ -286,6 +286,20 @@ public final class NaturallyAspiratedEngineSolver {
         advanceWithCombustionGain(prepared,1.0);
     }
 
+    static void advanceMotor(PreparedStep step, double regen) {
+        if (!step.ready || !step.parameters.electric) throw new IllegalStateException("Expected prepared motor");
+        if (regen > 0) {
+            double fade = Math.min(1, Math.abs(step.rpm) / (.05 * step.parameters.maxRPM));
+            double requested = regen * fade * step.available * step.torqueFactor;
+            // Limit the braking impulse to the remaining momentum along the initial direction.
+            double direction = Math.signum(step.omega);
+            double stopping = Math.abs(step.omega) * step.parameters.inertia / step.dt
+                    + direction * (step.combustionTorque - step.loadTorque);
+            step.combustionTorque -= direction * Math.min(requested, Math.max(0, stopping));
+        }
+        advance(step);
+    }
+
     /** Isolated project baseline seam; legacy runtime callers retain unit gain.
      * Scales only post-control combustion, preserving the prepared base power.
      * The caller owns gain sampling and exhaust-supply policy. */

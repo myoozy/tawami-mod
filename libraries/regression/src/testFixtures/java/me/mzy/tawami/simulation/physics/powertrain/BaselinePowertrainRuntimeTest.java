@@ -42,21 +42,63 @@ class BaselinePowertrainRuntimeTest {
         return v;
     }
 
+    private static SoftBodyVehicle motorRig(Map<String,Object> controller) {
+        SoftBodyVehicle v = wheelRig();
+        var system = v.powertrain;
+        Map<String,Object> part = Map.of("powertrain", List.of(
+                List.of("type","name","inputName","inputIndex"),
+                List.of("electricMotor","motor","dummy",0),
+                List.of("differential","diff","motor",1),
+                List.of("shaft","left","diff",1,Map.of("connectedWheel","W0")),
+                List.of("shaft","right","diff",2,Map.of("connectedWheel","W1"))),
+                "motor",Map.of("inertia",1,"maxRPM",6000,"torque",List.of(List.of(0,100),List.of(6000,40))),
+                "diff",Map.of("gearRatio",3,"differentialType","open"));
+        system.addSpecs(BaselinePowertrainParser.parsePart(part,Map.of()));
+        system.setVehicleController(controller);
+        system.finalizeSetup();
+        assertEquals(1,system.driveCount(),system.diagnostic());
+        return v;
+    }
+
+    @Test void regenOpposesRotationAndBrakeAddsToLiftOff() {
+        for (int sign : new int[]{1, -1}) {
+            var v = motorRig(Map.of());
+            var system = v.powertrain;
+            var rotor = system.engineState(0);
+            rotor.angularVelocity = sign * 100 * Math.PI;
+            system.solve(DT);
+            assertEquals(0, rotor.combustionTorque);
+            system.requestShiftUp();
+            system.solve(DT);
+            assertEquals(-sign * 14, rotor.combustionTorque, 1e-5);
+            v.electrics.set(ElectricSignals.BRAKE_INPUT, 1);
+            rotor.angularVelocity = sign * 100 * Math.PI;
+            system.solve(DT, v.electrics.snapshot());
+            assertEquals(-sign * 35, rotor.combustionTorque, 1e-5);
+        }
+    }
+
+    @Test void regenCanBeDisabledAndDoesNotReverseSlowRotor() {
+        var v = motorRig(Map.of("defaultRegen", 0, "brakeRegenCoef", 0));
+        v.powertrain.requestShiftUp();
+        v.electrics.set(ElectricSignals.BRAKE_INPUT, 1);
+        v.powertrain.engineState(0).angularVelocity = 100;
+        v.powertrain.solve(DT, v.electrics.snapshot());
+        assertEquals(0, v.powertrain.engineState(0).combustionTorque);
+
+        var p = NaturallyAspiratedEngineSolver.Parameters.motor(.001, 6000, 0, 0,
+                new double[]{0,6000}, new double[]{100,100});
+        var state = new NaturallyAspiratedEngineSolver.State();
+        state.angularVelocity = .01;
+        NaturallyAspiratedEngineSolver.advanceMotor(
+                NaturallyAspiratedEngineSolver.prepare(state,p,DT,0,false,0), 1);
+        assertEquals(0, state.angularVelocity, 1e-12);
+    }
+
     @Test void electricDriveStartsFromRestAndReversesWithoutStarterOrClutchPedal() {
         for (int direction : new int[]{1, -1}) {
-            SoftBodyVehicle v = wheelRig();
+            SoftBodyVehicle v = motorRig(Map.of());
             var system = v.powertrain;
-            Map<String,Object> part = Map.of("powertrain", List.of(
-                    List.of("type","name","inputName","inputIndex"),
-                    List.of("electricMotor","motor","dummy",0),
-                    List.of("differential","diff","motor",1),
-                    List.of("shaft","left","diff",1,Map.of("connectedWheel","W0")),
-                    List.of("shaft","right","diff",2,Map.of("connectedWheel","W1"))),
-                    "motor",Map.of("inertia",1,"maxRPM",6000,"torque",List.of(List.of(0,100),List.of(6000,40))),
-                    "diff",Map.of("gearRatio",3,"differentialType","open"));
-            system.addSpecs(BaselinePowertrainParser.parsePart(part,Map.of()));
-            system.finalizeSetup();
-            assertEquals(1,system.driveCount(),system.diagnostic());
             system.setControls(1,1,true);
             system.solve(DT);
             assertEquals(0,system.debugEngineRPM());

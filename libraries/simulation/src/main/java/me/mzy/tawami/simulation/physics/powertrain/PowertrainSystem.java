@@ -336,7 +336,7 @@ public final class PowertrainSystem implements PowertrainControlPort {
                     inputs.get(revMatchId) >= 0, inputs.get(liftId) > 0, upSteps, downSteps,
                     throttle, pedal, axis(inputs.get(brakeId)));
         }
-        solveDevices(dt, driving);
+        solveDevices(dt, driving, axis(inputs.get(brakeId)));
     }
     /** Package-local numerical reference only; no client command or electric input controls this. */
     void setTurboReferenceMode(ProjectTurboPreparedDriver.SupplyMode supply,boolean torqueEnabled) {
@@ -346,10 +346,10 @@ public final class PowertrainSystem implements PowertrainControlPort {
     private static long event(double value) { return Double.isFinite(value) && value > 0 ? (long) value : 0; }
     public void solve(float dt) {
         if (!Float.isFinite(dt) || dt <= 0) return;
-        solveDevices(dt, false);
+        solveDevices(dt, false, 0);
     }
 
-    private void solveDevices(float dt, boolean driving) {
+    private void solveDevices(float dt, boolean driving, float brake) {
         for (Unit unit : units) {
             unit.effectiveSupplyMode=turboSupplyMode;
             boolean policy = driving && unit.shiftControllerActive;
@@ -362,7 +362,13 @@ public final class PowertrainSystem implements PowertrainControlPort {
             float clutchPedal = unit.externalControls ? unit.commandPedal : policy ? unit.shiftController.pedal : pedal;
             unit.updateCvt(dt,unit.effectiveThrottle,vehicle);
             unit.prepareRatio();
-            if (unit.electric && unit.gearbox.ratio() == 0) unit.effectiveThrottle = 0;
+            if (unit.electric) {
+                boolean neutral = unit.gearbox.ratio() == 0;
+                if (neutral) unit.effectiveThrottle = 0;
+                double lift = Math.max(0, 1 - 10 * unit.effectiveThrottle);
+                double braking = unit.externalControls ? 0 : brake * unit.brakeRegen;
+                unit.regen = neutral ? 0 : Math.min(1, lift * unit.coastRegen + braking);
+            }
             unit.effectivePedal = unit.electric ? 0 : unit.centrifugal == null ? clutchPedal : Math.max(clutchPedal,
                     unit.centrifugal.releasePedal(unit.engine.angularVelocity*30/Math.PI));
             unit.selectDryCapacity(turboTorqueEnabled);
@@ -760,8 +766,10 @@ public final class PowertrainSystem implements PowertrainControlPort {
             }
         }
         if (unit.turboObserver==null) {
-            NaturallyAspiratedEngineSolver.advance(NaturallyAspiratedEngineSolver.prepare(unit.engine,unit.parameters,dt,unit.effectiveThrottle,
-                    unit.effectiveStarter,load,unit.torqueFactor));
+            var step = NaturallyAspiratedEngineSolver.prepare(unit.engine, unit.parameters, dt, unit.effectiveThrottle,
+                    unit.effectiveStarter, load, unit.torqueFactor);
+            if (unit.electric) NaturallyAspiratedEngineSolver.advanceMotor(step, unit.regen);
+            else NaturallyAspiratedEngineSolver.advance(step);
         } else {
             unit.turboObserver.step(dt,unit.effectiveThrottle,unit.effectiveStarter,load,unit.torqueFactor,
                     unit.gearbox.index(),unit.dct!=null && unit.dct.externalControl(),unit.parameters.limiterMode(),unit.effectiveSupplyMode,turboTorqueEnabled);
@@ -943,6 +951,8 @@ public final class PowertrainSystem implements PowertrainControlPort {
         boolean commandStarter, effectiveStarter;
         double torqueFactor = 1;
         final boolean electric;
+        final double coastRegen, brakeRegen;
+        double regen;
         final NaturallyAspiratedEngineSolver.State engine = new NaturallyAspiratedEngineSolver.State();
         final NaturallyAspiratedEngineSolver.Parameters parameters;
         ProjectTurboPreparedDriver.SupplyMode effectiveSupplyMode=ProjectTurboPreparedDriver.SupplyMode.REQUEST;
@@ -1122,6 +1132,8 @@ public final class PowertrainSystem implements PowertrainControlPort {
             double inferredStarterTorque = friction + viscous * starterTargetSpeed
                     + inertia * starterTargetSpeed / number(p,"starterSpinupTime",1);
             electric = "electricMotor".equals(drive.engine().type());
+            coastRegen = electric ? axis(number(controller, "defaultRegen", .2)) : 0;
+            brakeRegen = electric ? axis(number(controller, "brakeRegenCoef", .3)) : 0;
             parameters = electric ? NaturallyAspiratedEngineSolver.Parameters.motor(inertia, max, friction, viscous,
                     curve(p.get("torque"), max, 0), curve(p.get("torque"), max, 1))
                     : new NaturallyAspiratedEngineSolver.Parameters(inertia, idle,max,
