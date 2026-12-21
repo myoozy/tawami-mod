@@ -42,7 +42,11 @@ and physics budget messages have separate five-second rate limits.
 automatically enables stage clocks for its duration, including collision refit
 and local SAP breakdowns. The tick CSV column `renderSnapshot_ms` and JFR field
 `renderSnapshotMillis` sum worker time spent copying and publishing snapshots
-across all vehicles per tick. The initial snapshot is part of preparation. Press the recording key again to save the capture in
+across all vehicles per tick. These durations overlap across workers and fall
+within the terrain stage (timing_6). Do not add them to the stage total.
+The initial snapshot is part of preparation.
+
+Press the recording key again to save the capture in
 `tawami-traces/`. Detailed timings belong in diagnostics/captures, not the HUD.
 
 For intermittent overruns, start the development client with

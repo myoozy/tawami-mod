@@ -289,7 +289,7 @@ public class PhysicsWorld {
         double dt = preparedStep.dt();
         int subSteps = preparedStep.subSteps();
         boolean detailedTimings = detailedTimingsEnabled();
-        long renderSnapshotNs = 0L;
+        long[] snapshotNsByVehicle = detailedTimings ? new long[activeVehicles.size()] : null;
         float subDt = (float) (dt / subSteps);
         float plasticRelaxation = 1.0f;
         int broadphaseRate = 10;
@@ -500,9 +500,24 @@ public class PhysicsWorld {
             if (detailedTimings) softCollisionMs += substepSoftNs / 1_000_000.0;
 
             long ti4 = detailedTimings ? System.nanoTime() : 0L;
-            activeVehicles.parallelStream().forEach(vehicle -> {
-                collisionPipeline.solveEnvironmentCollisions(vehicle, subDt);
-            });
+            int completedSubSteps = s + 1;
+            if (isRenderSnapshotBoundary(completedSubSteps, subSteps)) {
+                int snapshotIndex = nextRenderSnapshotIndex++;
+                long offsetNs = Math.round((double) completedSubSteps / subSteps * dt * 1_000_000_000.0);
+                // Each task owns both the vehicle and its writer until the substep barrier.
+                IntStream.range(0, activeVehicles.size()).parallel().forEach(index -> {
+                    SoftBodyVehicle vehicle = activeVehicles.get(index);
+                    collisionPipeline.solveEnvironmentCollisions(vehicle, subDt);
+                    long start = detailedTimings ? System.nanoTime() : 0L;
+                    NodeContainer nodes = vehicle.nodes;
+                    preparedStep.renderWriters().get(index).publish(snapshotIndex, offsetNs,
+                            nodes.posX, nodes.posY, nodes.posZ, nodes.velX, nodes.velY, nodes.velZ);
+                    if (detailedTimings) snapshotNsByVehicle[index] += System.nanoTime() - start;
+                });
+            } else {
+                activeVehicles.parallelStream().forEach(vehicle ->
+                        collisionPipeline.solveEnvironmentCollisions(vehicle, subDt));
+            }
 
             long ti5 = detailedTimings ? System.nanoTime() : 0L;
             long substepEnvironmentNs = detailedTimings ? ti5 - ti4 : 0L;
@@ -529,20 +544,6 @@ public class PhysicsWorld {
                         Math.max(0, breakGroupsAfter - breakGroupsBefore),
                         Math.max(0, brokenTrianglesAfter - brokenTrianglesBefore), traceInternalTotals);
             }
-
-            int completedSubSteps = s + 1;
-            if (isRenderSnapshotBoundary(completedSubSteps, subSteps)) {
-                long simulatedOffsetNanos = Math.round(
-                        (double) completedSubSteps / (double) subSteps * dt * 1_000_000_000.0);
-                long snapshotStart = detailedTimings ? System.nanoTime() : 0L;
-                publishRenderSnapshots(
-                        activeVehicles,
-                        preparedStep.renderWriters(),
-                        nextRenderSnapshotIndex++,
-                        simulatedOffsetNanos
-                );
-                if (detailedTimings) renderSnapshotNs += System.nanoTime() - snapshotStart;
-            }
         }
 
         long t3 = detailedTimings ? System.nanoTime() : 0L;
@@ -562,6 +563,9 @@ public class PhysicsWorld {
             timings[5] = softCollisionMs;
             timings[6] = mcCollisionMs;
             timings[7] = postUpdateMs;
+            // Worker durations overlap each other and are included in environment wall time.
+            long renderSnapshotNs = 0L;
+            for (long ns : snapshotNsByVehicle) renderSnapshotNs += ns;
             timings[RENDER_SNAPSHOT_MS] = renderSnapshotNs / 1_000_000.0;
             timings[9] = candidateGenerationMs;
             timings[12] = colorMs;
@@ -751,24 +755,4 @@ public class PhysicsWorld {
         return completedSubSteps == totalSubSteps
                 || completedSubSteps % RENDER_SNAPSHOT_SUBSTEP_INTERVAL == 0;
     }
-
-    private static void publishRenderSnapshots(
-            List<SoftBodyVehicle> activeVehicles,
-            List<PhysicsRenderTimeline.Writer> renderWriters,
-            int snapshotIndex,
-            long simulatedOffsetNanos
-    ) {
-        for (int vehicleIndex = 0; vehicleIndex < activeVehicles.size(); vehicleIndex++) {
-            NodeContainer nodes = activeVehicles.get(vehicleIndex).nodes;
-            renderWriters.get(vehicleIndex).publish(
-                    snapshotIndex,
-                    simulatedOffsetNanos,
-                    nodes.posX,
-                    nodes.posY,
-                    nodes.posZ,
-                    nodes.velX, nodes.velY, nodes.velZ
-            );
-        }
-    }
-
 }

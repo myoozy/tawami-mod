@@ -18,6 +18,37 @@ class PhysicsStepHostTest {
     private static final long TERRAIN_POSITION = VoxelSnapshot.asLong(12, 4, -3);
 
     @Test
+    @Timeout(10)
+    void publishesEachVehiclesOwnSnapshotsIncludingShortFinalInterval() {
+        PhysicsWorld world = new PhysicsWorld();
+        SoftBodyVehicle[] cars = new SoftBodyVehicle[4];
+        for (int i = 0; i < cars.length; i++) {
+            SoftBodyVehicle car = new SoftBodyVehicle("car" + i);
+            car.addNode(TestBeamBuilder.massNode("a", i * 5f, 0f, 0f, 5f));
+            car.nodes.velX[0] = i + 1f;
+            cars[i] = car;
+            world.addVehicle(car);
+        }
+        try (AsyncPhysicsScheduler scheduler = new AsyncPhysicsScheduler(world, 2)) {
+            for (boolean detailed : new boolean[]{false, true}) {
+                world.setDetailedTimingsEnabled(detailed);
+                scheduler.startStep(0.012);
+                var completion = scheduler.finishPreviousStep();
+                assertNull(completion.failure());
+                assertEquals(detailed, completion.timings()[PhysicsWorld.RENDER_SNAPSHOT_MS] > 0);
+                for (SoftBodyVehicle car : cars) {
+                    assertEquals(4, car.renderTimeline.publishedCount());
+                    float[] sample = new float[3];
+                    assertTrue(car.renderTimeline.sampleNodeAtTickDelta(1f, 0, sample));
+                    // Snapshots precede the end-of-tick recentering of local nodes.
+                    assertEquals(car.nodes.posX[0] + car.localOriginShift[0], sample[0], 1e-5f);
+                    assertEquals(car.nodes.posY[0] + car.localOriginShift[1], sample[1], 1e-5f);
+                }
+            }
+        }
+    }
+
+    @Test
     void reportsPreparationAndPublicationWithDetailedTimingsDisabled() {
         PhysicsWorld world = new PhysicsWorld();
         assertFalse(world.detailedTimingsEnabled());
