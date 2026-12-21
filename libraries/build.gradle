@@ -49,7 +49,6 @@ project(':vehicle-visuals') {
     dependencies {
         api project(':vehicle-assets')
         api 'org.lwjgl:lwjgl:3.3.3'
-        api 'org.lwjgl:lwjgl-assimp:3.3.3'
         api 'org.lwjgl:lwjgl-opengl:3.3.3'
     }
 }
@@ -63,7 +62,7 @@ project(':regression') {
         testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
         testImplementation 'org.lwjgl:lwjgl-glfw:3.3.3'
         testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-        ['lwjgl', 'lwjgl-assimp', 'lwjgl-opengl', 'lwjgl-glfw'].each { name ->
+        ['lwjgl', 'lwjgl-opengl', 'lwjgl-glfw'].each { name ->
             def os = System.getProperty('os.name').toLowerCase()
             def nativeClassifier = os.contains('win') ? 'natives-windows' : os.contains('mac') ? 'natives-macos' : 'natives-linux'
             testRuntimeOnly "org.lwjgl:${name}:3.3.3:${nativeClassifier}"

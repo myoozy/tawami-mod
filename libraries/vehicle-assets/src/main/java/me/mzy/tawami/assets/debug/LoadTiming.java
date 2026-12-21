@@ -4,7 +4,7 @@ import java.util.Locale;
 
 /**
  * Opt-in timing for the client-side asset load phases: the JBeam scan/parse, the
- * Assimp DAE import, material indexing, and flexbody binding.
+ * COLLADA DAE import, material indexing, and flexbody binding.
  *
  * <p>All of that work happens on the client thread while a vehicle spawns, so
  * these lines exist to answer "which phase is actually costing the seconds"

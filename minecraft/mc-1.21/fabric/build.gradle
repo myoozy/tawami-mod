@@ -7,22 +7,6 @@ version = rootProject.mod_version
 group = rootProject.maven_group
 base { archivesName = 'tawami-fabric-mc1.21' }
 
-// Platform-specific native packaging via -PtawamiPlatform=<win|android|linux-x64|macos|macos-x64|macos-arm64|all>
-def assimpPlatformNatives = [
-	'win'        : ['natives-windows'],
-	'android'    : ['natives-linux-arm64'],
-	'linux-x64'  : ['natives-linux'],
-	'macos'      : ['natives-macos', 'natives-macos-arm64'],
-	'macos-x64'  : ['natives-macos'],
-	'macos-arm64': ['natives-macos-arm64'],
-	'all'        : ['natives-windows', 'natives-linux', 'natives-linux-arm64', 'natives-macos', 'natives-macos-arm64'],
-]
-def tawamiPlatform = (project.findProperty('tawamiPlatform') ?: 'win').toString().toLowerCase()
-if (!assimpPlatformNatives.containsKey(tawamiPlatform)) {
-	throw new GradleException("Unknown -PtawamiPlatform='${tawamiPlatform}'. Supported: ${assimpPlatformNatives.keySet().join(', ')}")
-}
-def selectedAssimpNatives = assimpPlatformNatives[tawamiPlatform]
-
 repositories {
 	// Loom adds the essential maven repositories to download Minecraft and
 	// libraries from automatically; Maven Central is declared for the JUnit 5
@@ -98,17 +82,6 @@ dependencies {
 	// Fabric API. This is technically optional, but you probably want it anyway.
 	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 
-	// 引入 LWJGL 3 的 Assimp 绑定，并按 -PtawamiPlatform 打包对应平台的本地库
-	implementation "org.lwjgl:lwjgl-assimp:3.3.3"
-	include "org.lwjgl:lwjgl-assimp:3.3.3"
-	selectedAssimpNatives.each { classifier ->
-		include "org.lwjgl:lwjgl-assimp:3.3.3:${classifier}"
-	}
-	runtimeOnly "org.lwjgl:lwjgl-assimp:3.3.3:natives-windows"
-	runtimeOnly "org.lwjgl:lwjgl-assimp:3.3.3:natives-linux"
-	runtimeOnly "org.lwjgl:lwjgl-assimp:3.3.3:natives-macos"
-	runtimeOnly "org.lwjgl:lwjgl-assimp:3.3.3:natives-macos-arm64"
-
 	// Loader integration tests; portable regressions live in libraries/regression.
 	testImplementation "org.junit.jupiter:junit-jupiter:5.10.2"
 	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
@@ -170,41 +143,6 @@ jar {
 		rename { "THIRD_PARTY_NOTICES_${project.name}.md" }
 	}
 	from(rootProject.file("SOURCE_PROVENANCE.md"))
-}
-
-tasks.named("remapJar") {
-	archiveClassifier = tawamiPlatform
-}
-
-tasks.register('packagePlatforms') {
-	group = 'distribution'
-	description = 'Builds separate remapped Fabric JARs for selected platforms (-PtawamiPlatforms=win,android,linux-x64,macos).'
-	doLast {
-		def raw = (project.findProperty('tawamiPlatforms') ?: 'win,android,linux-x64,macos').toString()
-		def platforms = raw.split(',').collect { it.trim().toLowerCase() }.findAll { !it.isEmpty() }
-		if (platforms.isEmpty()) {
-			throw new GradleException('No platforms specified in -PtawamiPlatforms.')
-		}
-		platforms.each { platform ->
-			if (!assimpPlatformNatives.containsKey(platform)) {
-				throw new GradleException("Unknown platform '${platform}' in -PtawamiPlatforms. Supported: ${assimpPlatformNatives.keySet().join(', ')}")
-			}
-		}
-		def isWindows = System.getProperty('os.name').toLowerCase().contains('win')
-		def wrapper = new File(rootDir, isWindows ? 'gradlew.bat' : 'gradlew')
-		platforms.each { platform ->
-			logger.lifecycle("Packaging Tawami for platform: ${platform}")
-			def command = [wrapper.absolutePath.toString(), ':minecraft:mc-1.21:fabric:remapJar', "-PtawamiPlatform=${platform}".toString(), '--no-daemon']
-			def process = new ProcessBuilder(command)
-				.directory(rootDir)
-				.inheritIO()
-				.start()
-			def exitCode = process.waitFor()
-			if (exitCode != 0) {
-				throw new GradleException("Packaging failed for platform '${platform}' (exit code ${exitCode}).")
-			}
-		}
-	}
 }
 
 tasks.named("sourcesJar", Jar) {

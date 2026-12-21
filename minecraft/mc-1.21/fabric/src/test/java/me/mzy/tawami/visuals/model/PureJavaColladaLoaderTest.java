@@ -13,14 +13,17 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PureJavaColladaLoaderTest {
     @Test
-    void resolvesDecimalDimensionsFromColladaId(@TempDir Path tempDir) throws Exception {
+    void resolvesDecimalDimensionsDirectlyFromNodeName(@TempDir Path tempDir) throws Exception {
         String dae = SAMPLE_DAE.replace("bx_hood.001", "ring_12x4.5_26")
                 .replace("bx_hood", "ring_12x4_5_26");
         Path file = Files.writeString(tempDir.resolve("ring.dae"), dae);
-        DaeMeshLoader.loadMeshUsingAssimp(file.toString(), "decimal_ns");
-        var geometry = DaeMeshLoader.MESH_CACHE.get("decimal_ns:ring_12x4_5_26");
+        DaeMeshLoader.MESH_CACHE.clear();
+        DaeMeshLoader.loadMeshUsingPureJava(file, "decimal_ns");
+        var geometry = DaeMeshLoader.MESH_CACHE.get("decimal_ns:ring_12x4.5_26");
         assertNotNull(geometry);
         assertSame(geometry, DaeMeshLoader.resolveMesh("decimal_ns", "ring_12x4.5_26"));
+        assertNull(DaeMeshLoader.MESH_CACHE.get("decimal_ns:ring_12x4_5_26"),
+                "Pure-Java loader keys by authored node name rather than sanitized COLLADA id");
     }
 
 
@@ -136,53 +139,56 @@ class PureJavaColladaLoaderTest {
             """;
 
     @Test
-    void matchesAssimpOnTransformsMaterialsPolylistAndUvFlip(@TempDir Path tempDir) throws Exception {
+    void bakesTransformsMaterialsPolylistAndUvFlip(@TempDir Path tempDir) throws Exception {
         Path daeFile = tempDir.resolve("sample.dae");
         Files.writeString(daeFile, SAMPLE_DAE, StandardCharsets.UTF_8);
-
-        DaeMeshLoader.MESH_CACHE.clear();
-        DaeMeshLoader.loadMeshUsingAssimp(daeFile.toString(), "assimp_ns");
-        DaeMeshLoader.RawGeometry expected = DaeMeshLoader.MESH_CACHE.get("assimp_ns:bx_hood");
-        assertNotNull(expected, "Assimp should load bx_hood");
 
         Map<String, DaeMeshLoader.RawGeometry> pureMap = PureJavaColladaLoader.parse(daeFile, "pure_ns");
         DaeMeshLoader.RawGeometry actual = pureMap.get("pure_ns:bx_hood");
         assertNotNull(actual, "PureJavaColladaLoader should load bx_hood");
         assertSame(actual, pureMap.get("pure_ns:bx_hood.001"), "Raw node name alias should also be registered");
 
-        assertEquals(expected.indexCount, actual.indexCount, "Total triangulated index count should match");
-        assertEquals(expected.subMeshes.size(), actual.subMeshes.size(), "SubMesh count should match");
-        for (int i = 0; i < expected.subMeshes.size(); i++) {
-            assertEquals(expected.subMeshes.get(i).materialName, actual.subMeshes.get(i).materialName);
-            assertEquals(expected.subMeshes.get(i).indexCount, actual.subMeshes.get(i).indexCount);
-        }
+        assertEquals(9, actual.indexCount, "Triangle + quad polylist should triangulate to 3 triangles (9 indices)");
+        assertEquals(2, actual.subMeshes.size(), "SubMesh count should match");
+        assertEquals("bx_main", actual.subMeshes.get(0).materialName);
+        assertEquals(3, actual.subMeshes.get(0).indexCount);
+        assertEquals("bx_glass", actual.subMeshes.get(1).materialName);
+        assertEquals(6, actual.subMeshes.get(1).indexCount);
 
-        // Compare object origin and axes
-        assertEquals(expected.originX, actual.originX, 1e-4f);
-        assertEquals(expected.originY, actual.originY, 1e-4f);
-        assertEquals(expected.originZ, actual.originZ, 1e-4f);
-        assertEquals(expected.axisXX, actual.axisXX, 1e-4f);
-        assertEquals(expected.axisXY, actual.axisXY, 1e-4f);
-        assertEquals(expected.axisXZ, actual.axisXZ, 1e-4f);
-        assertEquals(expected.axisYX, actual.axisYX, 1e-4f);
-        assertEquals(expected.axisYY, actual.axisYY, 1e-4f);
-        assertEquals(expected.axisYZ, actual.axisYZ, 1e-4f);
-        assertEquals(expected.axisZX, actual.axisZX, 1e-4f);
-        assertEquals(expected.axisZY, actual.axisZY, 1e-4f);
-        assertEquals(expected.axisZZ, actual.axisZZ, 1e-4f);
+        // Root translate(1,2,3) * node translate(10,20,30) + rotateZ(+90 deg)
+        assertEquals(11.0f, actual.originX, 1e-4f);
+        assertEquals(22.0f, actual.originY, 1e-4f);
+        assertEquals(33.0f, actual.originZ, 1e-4f);
+        assertEquals(0.0f, actual.axisXX, 1e-4f);
+        assertEquals(1.0f, actual.axisXY, 1e-4f);
+        assertEquals(0.0f, actual.axisXZ, 1e-4f);
+        assertEquals(-1.0f, actual.axisYX, 1e-4f);
+        assertEquals(0.0f, actual.axisYY, 1e-4f);
+        assertEquals(0.0f, actual.axisYZ, 1e-4f);
+        assertEquals(0.0f, actual.axisZX, 1e-4f);
+        assertEquals(0.0f, actual.axisZY, 1e-4f);
+        assertEquals(1.0f, actual.axisZZ, 1e-4f);
 
-        // Compare per-triangle vertices (positions, normals, UVs)
-        for (int idx = 0; idx < expected.indexCount; idx++) {
-            int ev = expected.indices[idx];
+        float[][] expectedPos = {
+                {11.0f, 22.0f, 33.0f}, {11.0f, 24.0f, 33.0f}, {8.0f, 24.0f, 33.0f},
+                {11.0f, 22.0f, 33.0f}, {11.0f, 24.0f, 33.0f}, {8.0f, 24.0f, 33.0f},
+                {11.0f, 22.0f, 33.0f}, {8.0f, 24.0f, 33.0f}, {8.0f, 22.0f, 33.0f}
+        };
+        float[][] expectedUv = {
+                {0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.75f},
+                {0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.75f},
+                {0.0f, 1.0f}, {1.0f, 0.75f}, {0.0f, 0.75f}
+        };
+        for (int idx = 0; idx < actual.indexCount; idx++) {
             int av = actual.indices[idx];
-            assertEquals(expected.positions[ev * 3], actual.positions[av * 3], 1e-4f, "posX@" + idx);
-            assertEquals(expected.positions[ev * 3 + 1], actual.positions[av * 3 + 1], 1e-4f, "posY@" + idx);
-            assertEquals(expected.positions[ev * 3 + 2], actual.positions[av * 3 + 2], 1e-4f, "posZ@" + idx);
-            assertEquals(expected.normals[ev * 3], actual.normals[av * 3], 1e-4f, "normX@" + idx);
-            assertEquals(expected.normals[ev * 3 + 1], actual.normals[av * 3 + 1], 1e-4f, "normY@" + idx);
-            assertEquals(expected.normals[ev * 3 + 2], actual.normals[av * 3 + 2], 1e-4f, "normZ@" + idx);
-            assertEquals(expected.uvs[ev * 2], actual.uvs[av * 2], 1e-4f, "u@" + idx);
-            assertEquals(expected.uvs[ev * 2 + 1], actual.uvs[av * 2 + 1], 1e-4f, "v@" + idx);
+            assertEquals(expectedPos[idx][0], actual.positions[av * 3], 1e-4f, "posX@" + idx);
+            assertEquals(expectedPos[idx][1], actual.positions[av * 3 + 1], 1e-4f, "posY@" + idx);
+            assertEquals(expectedPos[idx][2], actual.positions[av * 3 + 2], 1e-4f, "posZ@" + idx);
+            assertEquals(0.0f, actual.normals[av * 3], 1e-4f, "normX@" + idx);
+            assertEquals(0.0f, actual.normals[av * 3 + 1], 1e-4f, "normY@" + idx);
+            assertEquals(1.0f, actual.normals[av * 3 + 2], 1e-4f, "normZ@" + idx);
+            assertEquals(expectedUv[idx][0], actual.uvs[av * 2], 1e-4f, "u@" + idx);
+            assertEquals(expectedUv[idx][1], actual.uvs[av * 2 + 1], 1e-4f, "v@" + idx);
         }
     }
 

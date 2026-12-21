@@ -4,16 +4,11 @@ import me.mzy.tawami.assets.vehicle.AssetScanner;
 import me.mzy.tawami.assets.vehicle.ResolvedEntry;
 import me.mzy.tawami.assets.debug.LoadTiming;
 
-import org.joml.Matrix3f;
-import org.joml.Matrix4f;
 import org.joml.Vector3f;
-import org.lwjgl.assimp.*;
-import org.lwjgl.PointerBuffer;
 
 import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.InputStream;
-import java.nio.IntBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
@@ -66,9 +61,10 @@ public class DaeMeshLoader {
     //
     // A vehicle needs a small slice of the shared library. The stock common.zip
     // holds 167 .dae files totalling 615 MB, while an etk800 touches a handful (one
-    // wheel, one tire, the brakes). Handing all of them to Assimp costs ~34 s, so
-    // only the shared-library files that back a requested mesh are imported, and the
-    // provider of a mesh is found by scanning candidate DAE text for node names.
+    // wheel, one tire, the brakes). Parsing all of them eagerly is slow and
+    // wasteful, so only the shared-library files that back a requested mesh are
+    // imported, and the provider of a mesh is found by scanning candidate DAE text
+    // for node names.
     //
     // JBeam cannot say which file a mesh lives in (flexbody and prop tables carry
     // the mesh name) and the file names are not a usable index either —
@@ -82,7 +78,7 @@ public class DaeMeshLoader {
     static final class NamespaceState {
         List<ResolvedEntry> candidates;
         final Set<String> missing = new HashSet<>();
-        /** entryName of every candidate already handed to Assimp. */
+        /** entryName of every candidate already imported. */
         final Set<String> imported = new HashSet<>();
         /**
          * Node names indexed once per load. Parallel workers populate distinct entries.
@@ -176,7 +172,7 @@ public class DaeMeshLoader {
      * Names no {@code .dae} declares. Not necessarily a problem: a visible-mesh table
      * keeps rows for parts whose mesh is simply absent, and those meshes never
      * rendered. It is reported because the other explanation is that the name index
-     * reads a name differently than Assimp does, which would drop a real mesh.
+     * reads a name differently than the COLLADA loader does, which would drop a real mesh.
      */
     private static void reportUnattributed() {
         if (unattributed.isEmpty()) {
@@ -251,9 +247,9 @@ public class DaeMeshLoader {
                     continue;
                 }
                 importEntry(entry, namespace, state);
-                // An import only counts if the geometry really landed: a file Assimp
-                // rejects must not retire a name it "declared".
-                pending.removeIf(name -> cachedMesh(namespace, name) != null);
+                // An import only counts if the geometry really landed: a file that fails
+                // to parse must not retire a name it "declared".
+                pending.removeIf(name -> MESH_CACHE.containsKey(namespace + ":" + name));
             }
         }
         state.missing.addAll(pending);
@@ -281,23 +277,14 @@ public class DaeMeshLoader {
     }
 
     private static boolean isCached(String namespace, String meshName) {
-        return cachedMesh(namespace, meshName) != null || cachedMesh(COMMON, meshName) != null;
-    }
-
-    // Assimp uses COLLADA node IDs. Exporters can encode decimal dimensions
-    // with underscores in the ID while retaining dots in the authored name.
-    private static RawGeometry cachedMesh(String namespace, String meshName) {
-        RawGeometry exact = MESH_CACHE.get(namespace + ":" + meshName);
-        if (exact != null || meshName == null || meshName.indexOf('.') < 0) return exact;
-        String id = meshName.replaceAll("(?<=\\d)\\.(?=\\d)", "_");
-        return MESH_CACHE.get(namespace + ":" + id);
+        return MESH_CACHE.containsKey(namespace + ":" + meshName)
+                || MESH_CACHE.containsKey(COMMON + ":" + meshName);
     }
 
     /**
-     * Collects the node and geometry names a {@code .dae} declares, without going
-     * through Assimp. Deliberately over-inclusive: both {@code name=} and {@code id=}
-     * are taken, so a name Assimp sanitises differently costs at most one wasted
-     * import before the next candidate is tried.
+     * Collects the node and geometry names a {@code .dae} declares, without fully
+     * parsing its XML. Both {@code name=} and {@code id=} are taken so a provider is
+     * found regardless of which attribute carries the mesh name.
      */
     private static Set<String> harvestNames(ResolvedEntry entry) {
         try {
@@ -310,11 +297,10 @@ public class DaeMeshLoader {
 
     /**
      * The names a COLLADA document declares on its nodes and geometries. Extracted
-     * without Assimp because the whole point is to avoid importing a file just to
-     * learn whether it holds a name. Package-private so the extraction is testable
-     * without a real mesh or the native importer.
+     * by scanning raw bytes so a file can be indexed without fully parsing it.
+     * Package-private so the extraction is testable without a real mesh archive.
      *
-     * <p>Casing is preserved: cache keys are Assimp node names, and lookups are
+     * <p>Casing is preserved: cache keys are COLLADA node names, and lookups are
      * case-sensitive.
      */
     static Set<String> extractMeshNames(byte[] bytes) {
@@ -447,262 +433,19 @@ public class DaeMeshLoader {
      * {@link #requireMeshes} cannot silently lose a mesh that does exist.
      */
     public static RawGeometry resolveMesh(String namespace, String meshName) {
-        RawGeometry geometry = cachedMesh(namespace, meshName);
+        RawGeometry geometry = MESH_CACHE.get(namespace + ":" + meshName);
         if (geometry != null) {
             return geometry;
         }
-        geometry = cachedMesh(COMMON, meshName);
+        geometry = MESH_CACHE.get(COMMON + ":" + meshName);
         if (geometry != null || activeRoots.isEmpty()) {
             return geometry;
         }
         // Not primed, or genuinely absent. Search the shared library's providers so a
         // lookup that did not go through requireMeshes still finds its mesh.
         ensureMesh(namespace, meshName);
-        geometry = cachedMesh(namespace, meshName);
-        return geometry != null ? geometry : cachedMesh(COMMON, meshName);
-    }
-
-    static void loadMeshUsingAssimp(String filePath, String namespace) {
-        int postProcessingFlags =
-                Assimp.aiProcess_Triangulate |              // 切分为三角形
-                        Assimp.aiProcess_GenSmoothNormals |         // 生成平滑着色法线
-                        Assimp.aiProcess_JoinIdenticalVertices |    // 优化合并
-                        Assimp.aiProcess_ImproveCacheLocality;
-
-        // Disable Assimp's automatic Z-up to Y-up conversion so the imported
-        // vertices stay in BeamNG's native frame, matching the JBeam slot transforms.
-        AIPropertyStore store = Assimp.aiCreatePropertyStore();
-        if (store != null) {
-            Assimp.aiSetImportPropertyInteger(store, Assimp.AI_CONFIG_IMPORT_COLLADA_IGNORE_UP_DIRECTION, 1);
-        }
-
-        // Split the native import from our own scene walk: the two have very
-        // different fixes (Assimp post-processing flags vs the bake loop).
-        long importStart = LoadTiming.start();
-        AIScene scene;
-        if (store != null) {
-            // 携带属性强制加载
-            scene = Assimp.aiImportFileExWithProperties(filePath, postProcessingFlags, null, store);
-            Assimp.aiReleasePropertyStore(store);
-        } else {
-            // Fallback (通常不会走到这里)
-            scene = Assimp.aiImportFile(filePath, postProcessingFlags);
-        }
-        LoadTiming.log("    assimp import", importStart);
-
-        if (scene == null || scene.mRootNode() == null) return;
-
-        // 继续使用上一版的矩阵级联传递，此时的根矩阵是纯净的 Identity
-        long bakeStart = LoadTiming.start();
-        processSceneNodesRecursively(scene.mRootNode(), scene, namespace, new Matrix4f().identity());
-        LoadTiming.log("    scene bake", bakeStart);
-        Assimp.aiReleaseImport(scene);
-    }
-
-    private static void processSceneNodesRecursively(AINode node, AIScene scene, String namespace, Matrix4f parentTransform) {
-        if (node == null) return;
-
-        // 1. 提取当前 Collada 节点的局部变换矩阵 (Assimp 矩阵为行主序)
-        AIMatrix4x4 m = node.mTransformation();
-        // 映射到 JOML Matrix4f 的列主序构造函数中 (Col 0, Col 1, Col 2, Col 3)
-        Matrix4f localTransform = new Matrix4f(
-                m.a1(), m.b1(), m.c1(), m.d1(),
-                m.a2(), m.b2(), m.c2(), m.d2(),
-                m.a3(), m.b3(), m.c3(), m.d3(),
-                m.a4(), m.b4(), m.c4(), m.d4()
-        );
-
-        // 2. 累乘计算出当前节点的全局绝对变换矩阵：Global = Parent * Local
-        Matrix4f globalTransform = new Matrix4f(parentTransform).mul(localTransform);
-        Matrix3f normalTransform = new Matrix3f(globalTransform);
-        if (Math.abs(normalTransform.determinant()) > 1.0e-8f) {
-            normalTransform.invert().transpose();
-        } else {
-            // Keep malformed singular DAE transforms from injecting NaNs into
-            // every subsequent GPU skinning update.
-            normalTransform.identity();
-        }
-
-        String rawNodeName = node.mName().dataString();
-        String cleanNodeName = cleanIdentifier(rawNodeName);
-
-        int numMeshes = node.mNumMeshes();
-        IntBuffer meshIndices = node.mMeshes();
-
-        // 3. 如果当前节点挂载了实体网格，则对其进行烘焙提取
-        if (numMeshes > 0 && meshIndices != null && !cleanNodeName.isEmpty()) {
-            PointerBuffer sceneMeshesBuffer = scene.mMeshes();
-            List<AIMesh> attachedMeshSlices = new ArrayList<>(numMeshes);
-            int totalTriangleFaces = 0;
-
-            for (int i = 0; i < numMeshes; i++) {
-                int meshIdx = meshIndices.get(i);
-                AIMesh aiMesh = AIMesh.create(sceneMeshesBuffer.get(meshIdx));
-                attachedMeshSlices.add(aiMesh);
-
-                int faceCount = aiMesh.mNumFaces();
-                AIFace.Buffer facesBuffer = aiMesh.mFaces();
-                for (int f = 0; f < faceCount; f++) {
-                    if (facesBuffer.get(f).mNumIndices() == 3) {
-                        totalTriangleFaces++;
-                    }
-                }
-            }
-
-            if (totalTriangleFaces > 0) {
-                int totalRenderVertices = 0;
-                for (AIMesh mesh : attachedMeshSlices) {
-                    totalRenderVertices += mesh.mNumVertices();
-                }
-                int totalRenderIndices = totalTriangleFaces * 3;
-                float[] mergedPositions = new float[totalRenderVertices * 3];
-                float[] mergedNormals   = new float[totalRenderVertices * 3];
-                float[] mergedUvs       = new float[totalRenderVertices * 2];
-                int[] mergedIndices     = new int[totalRenderIndices];
-                List<SubMesh> subMeshes = new ArrayList<>();
-
-                int currentMergedVertPtr = 0;
-                int currentMergedIndexPtr = 0;
-                // Reuse temporary vectors instead of allocating per vertex.
-                Vector3f tempPos = new Vector3f();
-                Vector3f tempNorm = new Vector3f();
-
-                for (AIMesh aiMesh : attachedMeshSlices) {
-                    int subMeshStartIndex = currentMergedIndexPtr;
-
-                    String materialNameStr = "default";
-                    int matIdx = aiMesh.mMaterialIndex();
-                    if (scene.mMaterials() != null && matIdx < scene.mNumMaterials()) {
-                        AIMaterial aiMaterial = AIMaterial.create(scene.mMaterials().get(matIdx));
-                        AIString matName = AIString.calloc();
-                        if (Assimp.aiGetMaterialString(aiMaterial, Assimp.AI_MATKEY_NAME, 0, 0, matName) == Assimp.aiReturn_SUCCESS) {
-                            materialNameStr = matName.dataString();
-                        }
-                        matName.free();
-                    }
-
-                    AIFace.Buffer facesBuffer = aiMesh.mFaces();
-                    AIVector3D.Buffer posBuffer = aiMesh.mVertices();
-                    AIVector3D.Buffer normBuffer = aiMesh.mNormals();
-                    AIVector3D.Buffer uvBuffer = aiMesh.mTextureCoords(0);
-                    int faceCount = aiMesh.mNumFaces();
-                    boolean[] usedVertices = new boolean[aiMesh.mNumVertices()];
-                    for (int faceIndex = 0; faceIndex < faceCount; faceIndex++) {
-                        AIFace face = facesBuffer.get(faceIndex);
-                        if (face.mNumIndices() != 3) {
-                            continue;
-                        }
-                        IntBuffer faceIndices = face.mIndices();
-                        usedVertices[faceIndices.get(0)] = true;
-                        usedVertices[faceIndices.get(1)] = true;
-                        usedVertices[faceIndices.get(2)] = true;
-                    }
-
-                    int[] localToMergedVertex = new int[aiMesh.mNumVertices()];
-                    Arrays.fill(localToMergedVertex, -1);
-                    for (int vertex = 0; vertex < aiMesh.mNumVertices(); vertex++) {
-                        if (!usedVertices[vertex]) {
-                            continue;
-                        }
-                        localToMergedVertex[vertex] = currentMergedVertPtr;
-                        AIVector3D pos = posBuffer.get(vertex);
-                        tempPos.set(pos.x(), pos.y(), pos.z());
-                        globalTransform.transformPosition(tempPos);
-
-                        mergedPositions[currentMergedVertPtr * 3] = tempPos.x;
-                        mergedPositions[currentMergedVertPtr * 3 + 1] = tempPos.y;
-                        mergedPositions[currentMergedVertPtr * 3 + 2] = tempPos.z;
-
-                        if (normBuffer != null) {
-                            AIVector3D norm = normBuffer.get(vertex);
-                            tempNorm.set(norm.x(), norm.y(), norm.z());
-                            normalTransform.transform(tempNorm);
-                            if (tempNorm.lengthSquared() > 1.0e-12f) {
-                                tempNorm.normalize();
-                            } else {
-                                tempNorm.set(0.0f, 0.0f, 1.0f);
-                            }
-                            mergedNormals[currentMergedVertPtr * 3] = tempNorm.x;
-                            mergedNormals[currentMergedVertPtr * 3 + 1] = tempNorm.y;
-                            mergedNormals[currentMergedVertPtr * 3 + 2] = tempNorm.z;
-                        } else {
-                            mergedNormals[currentMergedVertPtr * 3] = 0.0f;
-                            mergedNormals[currentMergedVertPtr * 3 + 1] = 0.0f;
-                            mergedNormals[currentMergedVertPtr * 3 + 2] = 1.0f;
-                        }
-
-                        if (uvBuffer != null) {
-                            AIVector3D uv = uvBuffer.get(vertex);
-                            mergedUvs[currentMergedVertPtr * 2] = uv.x();
-                            mergedUvs[currentMergedVertPtr * 2 + 1] = 1.0f - uv.y();
-                        }
-
-                        currentMergedVertPtr++;
-                    }
-
-                    for (int faceIndex = 0; faceIndex < faceCount; faceIndex++) {
-                        AIFace face = facesBuffer.get(faceIndex);
-                        if (face.mNumIndices() != 3) {
-                            continue;
-                        }
-                        IntBuffer faceIndices = face.mIndices();
-                        mergedIndices[currentMergedIndexPtr++] = localToMergedVertex[faceIndices.get(0)];
-                        mergedIndices[currentMergedIndexPtr++] = localToMergedVertex[faceIndices.get(1)];
-                        mergedIndices[currentMergedIndexPtr++] = localToMergedVertex[faceIndices.get(2)];
-                    }
-
-                    int subMeshIndexCount = currentMergedIndexPtr - subMeshStartIndex;
-                    if (subMeshIndexCount > 0) {
-                        subMeshes.add(new SubMesh(materialNameStr, subMeshStartIndex, subMeshIndexCount));
-                    }
-                }
-
-                RawGeometry unifiedGeometry = new RawGeometry();
-                unifiedGeometry.positions   = mergedPositions;
-                unifiedGeometry.normals     = mergedNormals;
-                unifiedGeometry.uvs         = mergedUvs;
-                unifiedGeometry.indices     = mergedIndices;
-                unifiedGeometry.vertexCount = currentMergedVertPtr;
-                unifiedGeometry.indexCount  = currentMergedIndexPtr;
-                unifiedGeometry.subMeshes   = subMeshes;
-                Vector3f meshOrigin = new Vector3f();
-                globalTransform.transformPosition(meshOrigin);
-                unifiedGeometry.originX = meshOrigin.x;
-                unifiedGeometry.originY = meshOrigin.y;
-                unifiedGeometry.originZ = meshOrigin.z;
-                Vector3f meshAxisX = new Vector3f(1.0f, 0.0f, 0.0f);
-                Vector3f meshAxisY = new Vector3f(0.0f, 1.0f, 0.0f);
-                Vector3f meshAxisZ = new Vector3f(0.0f, 0.0f, 1.0f);
-                globalTransform.transformDirection(meshAxisX);
-                globalTransform.transformDirection(meshAxisY);
-                globalTransform.transformDirection(meshAxisZ);
-                orthonormalizeObjectAxes(meshAxisX, meshAxisY, meshAxisZ);
-                unifiedGeometry.axisXX = meshAxisX.x;
-                unifiedGeometry.axisXY = meshAxisX.y;
-                unifiedGeometry.axisXZ = meshAxisX.z;
-                unifiedGeometry.axisYX = meshAxisY.x;
-                unifiedGeometry.axisYY = meshAxisY.y;
-                unifiedGeometry.axisYZ = meshAxisY.z;
-                unifiedGeometry.axisZX = meshAxisZ.x;
-                unifiedGeometry.axisZY = meshAxisZ.y;
-                unifiedGeometry.axisZZ = meshAxisZ.z;
-
-                // Register under both the cleaned and the original node name so either resolves.
-                MESH_CACHE.put(namespace + ":" + cleanNodeName, unifiedGeometry);
-                if (!cleanNodeName.equals(rawNodeName)) {
-                    MESH_CACHE.put(namespace + ":" + rawNodeName, unifiedGeometry);
-                }
-            }
-        }
-
-        // 4. 携带当前计算完毕的绝对矩阵，继续向下层级递归传递
-        int numChildren = node.mNumChildren();
-        PointerBuffer childrenBuffer = node.mChildren();
-        if (numChildren > 0 && childrenBuffer != null) {
-            for (int i = 0; i < numChildren; i++) {
-                processSceneNodesRecursively(AINode.create(childrenBuffer.get(i)), scene, namespace, globalTransform);
-            }
-        }
+        geometry = MESH_CACHE.get(namespace + ":" + meshName);
+        return geometry != null ? geometry : MESH_CACHE.get(COMMON + ":" + meshName);
     }
 
     static void orthonormalizeObjectAxes(Vector3f x, Vector3f y, Vector3f authoredZ) {

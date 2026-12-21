@@ -21,19 +21,16 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Pure-Java streaming COLLADA ({@code .dae}) mesh loader used as a fallback
- * when LWJGL's native Assimp library cannot be loaded (for example on Android
- * where desktop Linux {@code natives-linux-arm64} binaries fail with missing
- * {@code libstdc++.so.6}).
+ * Pure-Java streaming COLLADA ({@code .dae}) mesh loader.
  *
- * <p>Produces {@link DaeMeshLoader.RawGeometry} instances matching
- * {@link DaeMeshLoader}'s Assimp import contract: ignores COLLADA
+ * <p>Produces {@link DaeMeshLoader.RawGeometry} instances: ignores COLLADA
  * {@code <up_axis>} (keeping BeamNG's native Z-up frame), honors
  * {@code <asset><unit meter="..."/>}, bakes hierarchical node transforms into
  * vertex positions/normals, triangulates {@code <triangles>}, {@code <polylist>},
- * and {@code <polygons>}, deduplicates identical vertices, generates smooth
- * normals when absent, flips UV V via {@code 1 - v}, and resolves material
- * names through {@code <bind_material>} and {@code <library_materials>}.</p>
+ * and {@code <polygons>}, deduplicates identical vertices by final attribute
+ * values, generates smooth normals when absent, flips UV V via {@code 1 - v},
+ * and resolves material names through {@code <bind_material>} and
+ * {@code <library_materials>}.</p>
  */
 final class PureJavaColladaLoader {
 

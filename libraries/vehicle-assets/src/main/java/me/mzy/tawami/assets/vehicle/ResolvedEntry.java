@@ -3,16 +3,13 @@ package me.mzy.tawami.assets.vehicle;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
  * One conflict-resolved asset file inside a {@link AssetSource}. Instances are
- * produced by {@link AssetScanner}; callers read bytes with {@link #open()} /
- * {@link #readBytes()}, or {@link #materializeForAssimp()} for files Assimp
- * needs as a real path (DAE meshes).
+ * produced by {@link AssetScanner}; callers read bytes with {@link #open()} or
+ * {@link #readBytes()}.
  *
  * <p>{@link #entryName()} preserves the archive's real casing for opening; the
  * lowercased {@link #logicalPath()} is the conflict/dedupe key.
@@ -23,7 +20,6 @@ public final class ResolvedEntry {
     private final String entryName;
     private final String logicalPath;
     private final long lastModified;
-    private Path materializedTemp;
 
     ResolvedEntry(AssetSource source, String entryName, String logicalPath, long lastModified) {
         this.source = source;
@@ -81,34 +77,6 @@ public final class ResolvedEntry {
     public byte[] readBytes() throws IOException {
         try (InputStream in = open()) {
             return in.readAllBytes();
-        }
-    }
-
-    /**
-     * Materializes the entry as a real file path for Assimp. Folder entries
-     * return their actual path (nothing to delete); zip entries are extracted to
-     * a temporary {@code *.dae} file that the caller must release via
-     * {@link #deleteTemp()}.
-     */
-    public Path materializeForAssimp() throws IOException {
-        if (!source.isZip()) {
-            return source.file().toPath().resolve(entryName);
-        }
-        materializedTemp = Files.createTempFile("tawami_dae_", ".dae");
-        try (InputStream in = open()) {
-            Files.copy(in, materializedTemp, StandardCopyOption.REPLACE_EXISTING);
-        }
-        return materializedTemp;
-    }
-
-    /** Deletes the temporary file created by {@link #materializeForAssimp()}, if any. */
-    public void deleteTemp() {
-        if (materializedTemp != null) {
-            try {
-                Files.deleteIfExists(materializedTemp);
-            } catch (IOException ignored) {
-            }
-            materializedTemp = null;
         }
     }
 
