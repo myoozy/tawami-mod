@@ -48,4 +48,53 @@ class LatchOpeningAssistTest {
         nodes.posY[1] = 6.65f;
         assertFalse(assist.apply(nodes, vehicle.boundedBeams, dt));
     }
+
+    @Test
+    void forceLimitsScaleWithPanelMass() {
+        var light = vehicleWithStop(10.0f, 0.0f, 20000.0f, 0.2f);
+        var heavy = vehicleWithStop(60.0f, 0.0f, 20000.0f, 0.2f);
+        var lightAssist = LatchOpeningAssist.find(light, 1);
+        var heavyAssist = LatchOpeningAssist.find(heavy, 1);
+        assertNotNull(lightAssist);
+        assertNotNull(heavyAssist);
+        assertTrue(heavyAssist.maxDriveForce() > lightAssist.maxDriveForce());
+        assertTrue(heavyAssist.maxHoldForce() > lightAssist.maxHoldForce());
+    }
+
+    @Test
+    void prefersLongestStrokeAndFallsBackToSprungStop() {
+        var vehicle = new SoftBodyVehicle(null);
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("body", 0, 0, 0, 100, 0, 0, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("flap", 1, 0, 0, 20, 0, 0, 2, false, false, List.of()));
+        // Short-stroke, very stiff gap limiter (index 0)
+        addStop(vehicle, 0, 1, 0.0f, 500_000.0f, 0.05f, 1.0f);
+        // Long-stroke, softer opening stop (index 1)
+        addStop(vehicle, 0, 1, 0.0f, 20_000.0f, 0.5f, 1.0f);
+        var assist = LatchOpeningAssist.find(vehicle, 1);
+        assertNotNull(assist);
+        assertEquals(1, assist.driveBeam(), "Should choose the stop with the longest opening stroke");
+
+        // Fallback when only a sprung bounded beam exists
+        var sprung = vehicleWithStop(20.0f, 500.0f, 20_000.0f, 0.4f);
+        var fallback = LatchOpeningAssist.find(sprung, 1);
+        assertNotNull(fallback);
+        assertEquals(0, fallback.driveBeam());
+    }
+
+    private static SoftBodyVehicle vehicleWithStop(float flapMass, float spring, float limitSpring, float longBound) {
+        var vehicle = new SoftBodyVehicle(null);
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("body", 0, 0, 0, 100, 0, 0, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("flap", 1, 0, 0, flapMass, 0, 0, 2, false, false, List.of()));
+        addStop(vehicle, 0, 1, spring, limitSpring, longBound, 1.0f);
+        return vehicle;
+    }
+
+    private static void addStop(SoftBodyVehicle vehicle, int body, int flap,
+                                float spring, float limitSpring, float longBound, float restLength) {
+        vehicle.boundedBeams.addBeam(new PhysicsSpecs.BeamSpec(
+                BeamContainer.BEAM_BOUNDED, "body", "flap", null, List.of(), 0, List.of(), 0, false,
+                spring, 0, 0, 10000, 20000, 1, 0, false, 0,
+                0.2f, longBound, -1, -1, 0.01f, limitSpring, 150, -1,
+                -1, -1, -1, -1, -1, 0, 0, 0, 0, null), body, flap, restLength);
+    }
 }

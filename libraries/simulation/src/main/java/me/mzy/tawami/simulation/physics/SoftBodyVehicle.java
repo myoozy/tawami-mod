@@ -355,7 +355,7 @@ public class SoftBodyVehicle {
 
     public record LatchHandle(int node, double radius, String latchGroup, int pushFrom, float openSpeed) {}
 
-    private record LatchToggle(LatchHandle handle, boolean useAuthoredStop, String mustReleaseFirst) {}
+    private record LatchToggle(LatchHandle handle, boolean assistPanel, String mustReleaseFirst) {}
     private record ActiveLatchOpening(String group, LatchOpeningAssist assist) {}
 
     public List<LatchHandle> latchHandles() {
@@ -379,13 +379,13 @@ public class SoftBodyVehicle {
         queueLatchToggle(handle, false);
     }
 
-    public void queueLatchToggle(LatchHandle handle, boolean useAuthoredStop) {
-        pendingLatchToggles.addLast(new LatchToggle(handle, useAuthoredStop, null));
+    public void queueLatchToggle(LatchHandle handle, boolean assistPanel) {
+        pendingLatchToggles.addLast(new LatchToggle(handle, assistPanel, null));
     }
 
     public void queueLatchToggle(LatchTrigger trigger) {
         pendingLatchToggles.addLast(new LatchToggle(
-                trigger.handle(), trigger.useAuthoredStop(), trigger.mustReleaseFirst()));
+                trigger.handle(), true, trigger.mustReleaseFirst()));
     }
 
     void applyLatchToggles() {
@@ -396,10 +396,13 @@ public class SoftBodyVehicle {
             if (toggle.mustReleaseFirst() != null && couplers.isLatchGroupEngaged(group)
                     && couplers.isLatchGroupEngaged(toggle.mustReleaseFirst())) continue;
             latchOpenings.removeIf(opening -> opening.group().equals(group));
-            if (!couplers.toggleLatchGroup(group, toggle.useAuthoredStop()) || handle.pushFrom() < 0) continue;
-            if (toggle.useAuthoredStop()) {
-                var assist = LatchOpeningAssist.find(this, handle.node());
-                if (assist != null) latchOpenings.add(new ActiveLatchOpening(group, assist));
+            if (!couplers.toggleLatchGroup(group, toggle.assistPanel()) || handle.pushFrom() < 0) continue;
+            if (toggle.assistPanel()) {
+                // Only assist full opening once every latch holding this panel has released.
+                if (!couplers.hasOtherEngagedLatchOnPart(group, nodes.partId[handle.node()], nodes)) {
+                    var assist = LatchOpeningAssist.find(this, handle.node());
+                    if (assist != null) latchOpenings.add(new ActiveLatchOpening(group, assist));
+                }
             } else if (handle.openSpeed() > 0.0f) {
                 pushLatchOpen(handle);
             }

@@ -112,18 +112,52 @@ public final class CouplerContainer {
 
     public record LatchEndpoints(int flap, int body) {}
 
-    public LatchEndpoints latchEndpointsForPart(String group, int part, NodeContainer nodes) {
+    public LatchEndpoints latchEndpoints(String group, int preferredPart, NodeContainer nodes) {
         List<Integer> indices = latchGroups.get(group);
         if (indices == null) return null;
         for (int index : indices) {
             int first = node1[index], second = node2[index];
-            boolean firstOnPart = nodes.partId[first] == part;
-            boolean secondOnPart = nodes.partId[second] == part;
-            if (firstOnPart != secondOnPart) {
-                return firstOnPart ? new LatchEndpoints(first, second) : new LatchEndpoints(second, first);
+            int partA = nodes.partId[first];
+            int partB = nodes.partId[second];
+            if (partA == partB) continue;
+            // The movable panel is the lighter side of the coupler pair (e.g. door/hood/trunk vs chassis).
+            // Using mass avoids swapping panel and body when an interior trigger sits on the cabin.
+            double massA = partMass(nodes, partA);
+            double massB = partMass(nodes, partB);
+            boolean firstIsFlap;
+            if (Math.abs(massA - massB) > PhysicsWorld.KINDA_SMALL_NUMBER) {
+                firstIsFlap = massA < massB;
+            } else {
+                firstIsFlap = partA == preferredPart;
             }
+            return firstIsFlap ? new LatchEndpoints(first, second) : new LatchEndpoints(second, first);
         }
         return null;
+    }
+
+    boolean hasOtherEngagedLatchOnPart(String excludedGroup, int part, NodeContainer nodes) {
+        for (var entry : latchGroups.entrySet()) {
+            if (entry.getKey().equals(excludedGroup)) continue;
+            List<Integer> indices = entry.getValue();
+            boolean engaged = false;
+            boolean touchesPart = false;
+            for (int index : indices) {
+                if (state[index] == ATTACHED || state[index] == LATCHING) engaged = true;
+                if (nodes.partId[node1[index]] == part || nodes.partId[node2[index]] == part) {
+                    touchesPart = true;
+                }
+            }
+            if (engaged && touchesPart) return true;
+        }
+        return false;
+    }
+
+    private static double partMass(NodeContainer nodes, int part) {
+        double total = 0.0;
+        for (int i = 0; i < nodes.count; i++) {
+            if (nodes.partId[i] == part) total += nodes.mass[i];
+        }
+        return total;
     }
 
     boolean toggleLatchGroup(String group) {

@@ -191,13 +191,11 @@ final class JBeamLatchTriggerParser {
         if (!(normal.lengthSquared() > 1e-10)) return null;
         double outward = normal.dot(origin.sub(center)) >= 0 ? 1 : -1;
         String group = action.group();
-        var endpoints = vehicle.couplers.latchEndpointsForPart(group, nodes.partId[ref], nodes);
+        var endpoints = vehicle.couplers.latchEndpoints(group, nodes.partId[ref], nodes);
         var handle = endpoints == null
                 ? new SoftBodyVehicle.LatchHandle(ref, 0, group, -1, 0)
                 : new SoftBodyVehicle.LatchHandle(endpoints.flap(), 0, group, endpoints.body(), 0);
-        // The two-stage hood uses its authored catch geometry and gas struts.
-        boolean useAuthoredStop = action.mustReleaseFirst() == null && !"hoodLatchCoupler".equals(group);
-        return new LatchTrigger(id, handle, action.mustReleaseFirst(), useAuthoredStop,
+        return new LatchTrigger(id, handle, action.mustReleaseFirst(),
                 ref, x, y, sphere, size, offset, rotation, legacyRotation, outward);
     }
 

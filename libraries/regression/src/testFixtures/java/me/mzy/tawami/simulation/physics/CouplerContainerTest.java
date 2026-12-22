@@ -174,6 +174,65 @@ class CouplerContainerTest {
         }
     }
 
+    @Test
+    void latchEndpointsSelectsLighterPartEvenWhenPreferredPartIsChassis() {
+        SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("bodyA", 0, 0, 0, 50, 0, 0, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("bodyB", 1, 0, 0, 50, 0, 0, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("panel", 0, 0.01f, 0, 15, 0, 0, 2, false, false, List.of()));
+        assertTrue(vehicle.addCoupler(new PhysicsSpecs.CouplerSpec(
+                "bodyA", "panel", 10_000.0f, 0.1f, 0.01f, 0.2f, null), "frunkLatch"));
+
+        var endpoints = vehicle.couplers.latchEndpoints("frunkLatch", 1, vehicle.nodes);
+        assertEquals(2, endpoints.flap());
+        assertEquals(0, endpoints.body());
+    }
+
+    @Test
+    void twoStageLatchStartsAssistOnlyAfterLastEngagedLatchReleases() {
+        SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("body", 0, 0, 0, 100, 0, 0, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("panel", 0, 1, 0, 20, 0, 0, 2, false, false, List.of()));
+        assertTrue(vehicle.addCoupler(new PhysicsSpecs.CouplerSpec(
+                "body", "panel", 10_000.0f, 0.1f, 0.01f, 0.2f, null), "primaryCustom"));
+        assertTrue(vehicle.addCoupler(new PhysicsSpecs.CouplerSpec(
+                "body", "panel", 10_000.0f, 0.1f, 0.01f, 0.2f, null), "secondaryCatch"));
+        vehicle.boundedBeams.addBeam(new PhysicsSpecs.BeamSpec(
+                BeamContainer.BEAM_BOUNDED, "body", "panel", null, List.of(), 0, List.of(), 0, false,
+                0, 0, 0, 10000, 20000, 1, 0, false, 0,
+                0.2f, 0.5f, -1, -1, 0.01f, 20000, 150, -1,
+                -1, -1, -1, -1, -1, 0, 0, 0, 0, null), 0, 1, 1.0f);
+
+        var primaryHandle = new SoftBodyVehicle.LatchHandle(1, 0.1, "primaryCustom", 0, 0);
+        var secondaryHandle = new SoftBodyVehicle.LatchHandle(1, 0.1, "secondaryCatch", 0, 0);
+        var primaryTrigger = new LatchTrigger("primary", primaryHandle, null, 0, 0, 1,
+                true, PhysicsSpecs.Vec3.ZERO, PhysicsSpecs.Vec3.ZERO, PhysicsSpecs.Vec3.ZERO,
+                PhysicsSpecs.Vec3.ZERO, 1.0);
+        var secondaryTrigger = new LatchTrigger("secondary", secondaryHandle, "primaryCustom", 0, 0, 1,
+                true, PhysicsSpecs.Vec3.ZERO, PhysicsSpecs.Vec3.ZERO, PhysicsSpecs.Vec3.ZERO,
+                PhysicsSpecs.Vec3.ZERO, 1.0);
+
+        PhysicsWorld world = new PhysicsWorld();
+        world.addVehicle(vehicle);
+
+        // Releasing stage 1 while stage 2 is still engaged must not start opening assist.
+        vehicle.queueLatchToggle(primaryTrigger);
+        world.prepareStep(0.0005);
+        assertEquals(CouplerContainer.RELEASED, vehicle.couplers.state[0]);
+        assertEquals(CouplerContainer.LATCHING, vehicle.couplers.state[1]);
+        vehicle.nodes.forceY[1] = 0.0f;
+        vehicle.applyLatchOpeningForces(0.0005f);
+        assertEquals(0.0f, vehicle.nodes.forceY[1], 0.0f);
+
+        // Releasing stage 2 clears the last engaged latch and starts opening assist.
+        vehicle.queueLatchToggle(secondaryTrigger);
+        world.prepareStep(0.0005);
+        assertEquals(CouplerContainer.RELEASED, vehicle.couplers.state[1]);
+        vehicle.applyLatchOpeningForces(0.0005f);
+        assertTrue(vehicle.nodes.forceY[1] > 0.0f, "Assist should push the panel once all latches release");
+        world.removeVehicle(vehicle);
+    }
+
     private static CouplerContainer coupler(NodeContainer nodes, float strength,
                                              float lockRadius, float latchSpeed) {
         CouplerContainer result = new CouplerContainer();

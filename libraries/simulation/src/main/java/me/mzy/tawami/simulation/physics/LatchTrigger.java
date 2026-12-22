@@ -7,7 +7,7 @@ import org.joml.Vector3dc;
 
 /** A JBeam latch target attached to three moving nodes. */
 public record LatchTrigger(
-        String id, SoftBodyVehicle.LatchHandle handle, String mustReleaseFirst, boolean useAuthoredStop,
+        String id, SoftBodyVehicle.LatchHandle handle, String mustReleaseFirst,
         int refNode, int xNode, int yNode,
         boolean sphere, PhysicsSpecs.Vec3 size, PhysicsSpecs.Vec3 offset, PhysicsSpecs.Vec3 rotation,
         PhysicsSpecs.Vec3 legacyRotation,
