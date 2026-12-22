@@ -233,6 +233,36 @@ class CouplerContainerTest {
         world.removeVehicle(vehicle);
     }
 
+    @Test
+    void assistStartsEvenWhenCatchCouplerHasNoExternalPushFromNode() {
+        SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("body", 0, 0, 0, 100, 0, 0, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("catchOnPanelPart", 0, 1, 0, 1, 0, 0, 2, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("panelLatch", 0, 1, 0, 20, 0, 0, 2, false, false, List.of()));
+        assertTrue(vehicle.addCoupler(new PhysicsSpecs.CouplerSpec(
+                "catchOnPanelPart", "panelLatch", 10_000.0f, 0.1f, 0.01f, 0.2f, null), "catchOnly"));
+        vehicle.boundedBeams.addBeam(new PhysicsSpecs.BeamSpec(
+                BeamContainer.BEAM_BOUNDED, "body", "panelLatch", null, List.of(), 0, List.of(), 0, false,
+                0, 0, 0, 10000, 20000, 1, 0, false, 0,
+                0.2f, 0.5f, -1, -1, 0.01f, 20000, 150, -1,
+                -1, -1, -1, -1, -1, 0, 0, 0, 0, null), 0, 2, 1.0f);
+
+        // pushFrom == -1 simulates a same-partId secondary catch coupler.
+        var handle = new SoftBodyVehicle.LatchHandle(2, 0.1, "catchOnly", -1, 0);
+        var trigger = new LatchTrigger("catch", handle, null, 0, 0, 2,
+                true, PhysicsSpecs.Vec3.ZERO, PhysicsSpecs.Vec3.ZERO, PhysicsSpecs.Vec3.ZERO,
+                PhysicsSpecs.Vec3.ZERO, 1.0);
+
+        PhysicsWorld world = new PhysicsWorld();
+        world.addVehicle(vehicle);
+        vehicle.queueLatchToggle(trigger);
+        world.prepareStep(0.0005);
+        assertEquals(CouplerContainer.RELEASED, vehicle.couplers.state[0]);
+        vehicle.applyLatchOpeningForces(0.0005f);
+        assertTrue(vehicle.nodes.forceY[2] > 0.0f, "Assist should still engage without a pushFrom node");
+        world.removeVehicle(vehicle);
+    }
+
     private static CouplerContainer coupler(NodeContainer nodes, float strength,
                                              float lockRadius, float latchSpeed) {
         CouplerContainer result = new CouplerContainer();

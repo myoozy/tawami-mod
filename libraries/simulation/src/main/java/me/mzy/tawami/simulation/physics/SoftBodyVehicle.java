@@ -396,14 +396,14 @@ public class SoftBodyVehicle {
             if (toggle.mustReleaseFirst() != null && couplers.isLatchGroupEngaged(group)
                     && couplers.isLatchGroupEngaged(toggle.mustReleaseFirst())) continue;
             latchOpenings.removeIf(opening -> opening.group().equals(group));
-            if (!couplers.toggleLatchGroup(group, toggle.assistPanel()) || handle.pushFrom() < 0) continue;
+            if (!couplers.toggleLatchGroup(group, toggle.assistPanel())) continue;
             if (toggle.assistPanel()) {
                 // Only assist full opening once every latch holding this panel has released.
                 if (!couplers.hasOtherEngagedLatchOnPart(group, nodes.partId[handle.node()], nodes)) {
-                    var assist = LatchOpeningAssist.find(this, handle.node());
+                    var assist = LatchOpeningAssist.find(this, handle.node(), handle.pushFrom());
                     if (assist != null) latchOpenings.add(new ActiveLatchOpening(group, assist));
                 }
-            } else if (handle.openSpeed() > 0.0f) {
+            } else if (handle.pushFrom() >= 0 && handle.openSpeed() > 0.0f) {
                 pushLatchOpen(handle);
             }
         }

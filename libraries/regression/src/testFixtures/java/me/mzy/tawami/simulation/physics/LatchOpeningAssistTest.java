@@ -81,6 +81,43 @@ class LatchOpeningAssistTest {
         assertEquals(0, fallback.driveBeam());
     }
 
+    @Test
+    void outwardPanelNormalLiftsPanelWhenStopBeamIsNearlyHorizontal() {
+        var vehicle = new SoftBodyVehicle(null);
+        // Synthetic chassis node below and behind the panel.
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("body", 0, 0, 0, 100, 0, 0, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("bodyStop", 0, 0.5f, 0.2f, 50, 0, 0, 1, false, false, List.of()));
+        // Synthetic flat horizontal panel in XZ plane (y = 0.5).
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("p0", -0.5f, 0.5f, 0.0f, 5, 0, 0, 2, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("p1", 0.5f, 0.5f, 0.0f, 5, 0, 0, 2, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("p2", 0.0f, 0.5f, -0.8f, 5, 0, 0, 2, false, false, List.of()));
+        vehicle.triangles.addTriangle(
+                new PhysicsSpecs.TriangleSpec("p0", "p1", "p2", List.of(), 2, true), 2, 3, 4);
+        // Nearly horizontal stop beam (zero Y component -> dead point for pure axial push).
+        vehicle.boundedBeams.addBeam(new PhysicsSpecs.BeamSpec(
+                BeamContainer.BEAM_BOUNDED, "bodyStop", "p2", null, List.of(), 0, List.of(), 0, false,
+                0, 0, 0, 10000, 20000, 1, 0, false, 0,
+                0.2f, 0.4f, -1, -1, 0.01f, 20_000, 150, -1,
+                -1, -1, -1, -1, -1, 0, 0, 0, 0, null), 1, 4, 1.0f);
+
+        var assist = LatchOpeningAssist.find(vehicle, 4, 0);
+        assertNotNull(assist);
+        assertTrue(assist.apply(vehicle.nodes, vehicle.boundedBeams, 0.0005f));
+        assertTrue(vehicle.nodes.forceY[4] > 0.0f, "Outward panel normal should lift the latch node upward");
+        assertEquals(-vehicle.nodes.forceY[4], vehicle.nodes.forceY[0], 1e-4f,
+                "Reaction force must cancel on the body anchor");
+    }
+
+    @Test
+    void ignoresTinyCatchClearanceStops() {
+        var vehicle = new SoftBodyVehicle(null);
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("body", 0, 0, 0, 100, 0, 0, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("flap", 0, 1, 0, 20, 0, 0, 2, false, false, List.of()));
+        // Tiny 0.02 m catch clearance stop only -> should not be treated as a full opening stop.
+        addStop(vehicle, 0, 1, 0.0f, 1_000_000.0f, 0.02f, 1.0f);
+        assertNull(LatchOpeningAssist.find(vehicle, 1));
+    }
+
     private static SoftBodyVehicle vehicleWithStop(float flapMass, float spring, float limitSpring, float longBound) {
         var vehicle = new SoftBodyVehicle(null);
         vehicle.addNode(new PhysicsSpecs.NodeSpec("body", 0, 0, 0, 100, 0, 0, 1, false, false, List.of()));
