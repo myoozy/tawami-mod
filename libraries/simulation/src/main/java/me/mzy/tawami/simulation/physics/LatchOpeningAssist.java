@@ -6,10 +6,10 @@ import java.util.List;
 /** Drives a released panel outward to its authored extension stop, then holds with axial friction. */
 final class LatchOpeningAssist {
     // Force limits scale with movable panel mass (F = m * a) so light doors and
-    // heavy hoods/tailgates open with consistent authority.
-    private static final double DRIVE_ACCEL = 25.0;          // m/s^2
+    // heavy hoods/tailgates open smoothly at the latch lever arm without bending panels.
+    private static final double DRIVE_ACCEL = 17.0;          // m/s^2
     private static final double HOLD_ACCEL = 7.0;            // m/s^2
-    private static final double MIN_DRIVE_FORCE = 250.0;     // N
+    private static final double MIN_DRIVE_FORCE = 220.0;     // N
     private static final double MAX_DRIVE_FORCE = 2500.0;    // N
     private static final double MIN_HOLD_FORCE = 80.0;       // N
     private static final double MAX_HOLD_FORCE = 700.0;      // N
@@ -18,8 +18,8 @@ final class LatchOpeningAssist {
     private static final double STALL_TIMEOUT_SECONDS = 1.0; // s
     private static final double PROGRESS_EPSILON_FRACTION = 0.005;
     private static final double APPROACH_RAMP_GAIN = 5.0;
-    private static final double HOLD_CAPTURE_FRACTION = 0.02;
-    private static final double HOLD_RELEASE_FRACTION = 0.07;
+    private static final double HOLD_CAPTURE_FRACTION = 0.08;
+    private static final double HOLD_RELEASE_FRACTION = 0.15;
 
     private final List<Stop> stops;
     private final Stop drive;
