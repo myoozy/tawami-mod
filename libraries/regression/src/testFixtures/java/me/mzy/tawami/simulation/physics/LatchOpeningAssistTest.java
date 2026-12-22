@@ -106,6 +106,29 @@ class LatchOpeningAssistTest {
         assertTrue(vehicle.nodes.forceY[4] > 0.0f, "Outward panel normal should lift the latch node upward");
         assertEquals(-vehicle.nodes.forceY[4], vehicle.nodes.forceY[0], 1e-4f,
                 "Reaction force must cancel on the body anchor");
+
+        // Rotating live positions by 90 deg around Z turns the outward normal from +Y to -X.
+        var n = vehicle.nodes;
+        for (int i = 0; i < n.count; i++) {
+            float x = n.baseX[i], y = n.baseY[i];
+            n.posX[i] = -y;
+            n.posY[i] = x;
+            n.forceX[i] = n.forceY[i] = n.forceZ[i] = 0.0f;
+        }
+        assertTrue(assist.apply(n, vehicle.boundedBeams, 0.0005f));
+        assertTrue(n.forceX[4] < 0.0f, "Live panel normal should rotate with the vehicle");
+        assertEquals(0.0f, n.forceY[4], 1e-4f);
+
+        // Overspeeding along the stop beam must never yank the panel backward into its latch.
+        for (int i = 0; i < n.count; i++) {
+            n.posX[i] = n.baseX[i];
+            n.posY[i] = n.baseY[i];
+            n.posZ[i] = n.baseZ[i];
+            n.forceX[i] = n.forceY[i] = n.forceZ[i] = 0.0f;
+        }
+        n.velZ[4] = -5.0f; // moving rapidly away from bodyStop (z=+0.2)
+        assertTrue(assist.apply(n, vehicle.boundedBeams, 0.0005f));
+        assertTrue(n.forceY[4] >= 0.0f, "Opening assist must not apply negative closing force");
     }
 
     @Test

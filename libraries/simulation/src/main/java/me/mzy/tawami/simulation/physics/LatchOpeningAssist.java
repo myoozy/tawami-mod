@@ -25,10 +25,10 @@ final class LatchOpeningAssist {
     private final Stop drive;
     private final int pushNode;
     private final int reactNode;
-    private final double dirX;
-    private final double dirY;
-    private final double dirZ;
-    private final boolean usePanelNormal;
+    private final int normalN0;
+    private final int normalN1;
+    private final int normalN2;
+    private final double normalSign;
     private final double maxDriveForce;
     private final double maxHoldForce;
     private double bestLength;
@@ -46,15 +46,15 @@ final class LatchOpeningAssist {
 
     private LatchOpeningAssist(List<Stop> stops, Stop drive, double panelMass,
                                int pushNode, int reactNode,
-                               double dirX, double dirY, double dirZ, boolean usePanelNormal) {
+                               int normalN0, int normalN1, int normalN2, double normalSign) {
         this.stops = stops;
         this.drive = drive;
         this.pushNode = pushNode;
         this.reactNode = reactNode;
-        this.dirX = dirX;
-        this.dirY = dirY;
-        this.dirZ = dirZ;
-        this.usePanelNormal = usePanelNormal;
+        this.normalN0 = normalN0;
+        this.normalN1 = normalN1;
+        this.normalN2 = normalN2;
+        this.normalSign = normalSign;
         this.maxDriveForce = Math.clamp(panelMass * DRIVE_ACCEL, MIN_DRIVE_FORCE, MAX_DRIVE_FORCE);
         this.maxHoldForce = Math.clamp(panelMass * HOLD_ACCEL, MIN_HOLD_FORCE, MAX_HOLD_FORCE);
         this.bestLength = drive.closed;
@@ -86,15 +86,15 @@ final class LatchOpeningAssist {
 
         int react = bodyAnchor >= 0 && bodyAnchor != flap ? bodyAnchor
                 : (nodes.partId[drive.first] == part ? drive.second : drive.first);
-        // Prefer pushing the latch node along the panel's outward surface normal
-        // so stops that start nearly parallel to the panel (dead point) still open smoothly.
-        double[] normal = computePanelOutwardNormal(nodes, vehicle.triangles, part);
-        if (normal != null) {
+        // Track the largest triangle on the panel so the outward push direction
+        // rotates live with both the vehicle and the opening panel.
+        int[] tri = findOutwardReferenceTriangle(nodes, vehicle.triangles, part);
+        if (tri != null) {
             return new LatchOpeningAssist(stops, drive, panelMass, flap, react,
-                    normal[0], normal[1], normal[2], true);
+                    tri[0], tri[1], tri[2], tri[3]);
         }
         return new LatchOpeningAssist(stops, drive, panelMass, drive.second, drive.first,
-                0.0, 0.0, 0.0, false);
+                -1, -1, -1, 0.0);
     }
 
     private static List<Stop> collectStops(NodeContainer nodes, BoundedBeamContainer beams, int part,
@@ -116,7 +116,7 @@ final class LatchOpeningAssist {
         return stops;
     }
 
-    private static double[] computePanelOutwardNormal(NodeContainer nodes, TriangleContainer triangles, int part) {
+    private static int[] findOutwardReferenceTriangle(NodeContainer nodes, TriangleContainer triangles, int part) {
         if (triangles == null || triangles.count == 0 || nodes.count == 0) return null;
         double cx = 0.0, cy = 0.0, cz = 0.0;
         int finite = 0;
@@ -129,9 +129,9 @@ final class LatchOpeningAssist {
         if (finite == 0) return null;
         cx /= finite; cy /= finite; cz /= finite;
 
-        double nx = 0.0, ny = 0.0, nz = 0.0;
-        double px = 0.0, py = 0.0, pz = 0.0;
-        int count = 0;
+        int bestN0 = -1, bestN1 = -1, bestN2 = -1;
+        double bestArea = 0.0;
+        int bestSign = 1;
         for (int i = 0; i < triangles.count; i++) {
             int n0 = triangles.node1[i], n1 = triangles.node2[i], n2 = triangles.node3[i];
             if (nodes.partId[n0] != part || nodes.partId[n1] != part || nodes.partId[n2] != part) continue;
@@ -144,26 +144,19 @@ final class LatchOpeningAssist {
             double tx = ay * bz - az * by;
             double ty = az * bx - ax * bz;
             double tz = ax * by - ay * bx;
-            double tcX = (nodes.baseX[n0] + nodes.baseX[n1] + nodes.baseX[n2]) / 3.0;
-            double tcY = (nodes.baseY[n0] + nodes.baseY[n1] + nodes.baseY[n2]) / 3.0;
-            double tcZ = (nodes.baseZ[n0] + nodes.baseZ[n1] + nodes.baseZ[n2]) / 3.0;
-            // Orient each triangle's area-weighted normal away from the vehicle center.
-            if (tx * (tcX - cx) + ty * (tcY - cy) + tz * (tcZ - cz) < 0.0) {
-                tx = -tx; ty = -ty; tz = -tz;
-            }
-            nx += tx; ny += ty; nz += tz;
-            px += tcX; py += tcY; pz += tcZ;
-            count++;
+            double area = tx * tx + ty * ty + tz * tz;
+            if (!(area > bestArea)) continue;
+            double tcX = (nodes.baseX[n0] + nodes.baseX[n1] + nodes.baseX[n2]) / 3.0 - cx;
+            double tcY = (nodes.baseY[n0] + nodes.baseY[n1] + nodes.baseY[n2]) / 3.0 - cy;
+            double tcZ = (nodes.baseZ[n0] + nodes.baseZ[n1] + nodes.baseZ[n2]) / 3.0 - cz;
+            bestArea = area;
+            bestN0 = n0;
+            bestN1 = n1;
+            bestN2 = n2;
+            bestSign = (tx * tcX + ty * tcY + tz * tcZ) >= 0.0 ? 1 : -1;
         }
-        if (count == 0) return null;
-        double len = Math.sqrt(nx * nx + ny * ny + nz * nz);
-        if (!(len > PhysicsWorld.KINDA_SMALL_NUMBER) || !Double.isFinite(len)) return null;
-        nx /= len; ny /= len; nz /= len;
-        px /= count; py /= count; pz /= count;
-        if (nx * (px - cx) + ny * (py - cy) + nz * (pz - cz) < 0.0) {
-            nx = -nx; ny = -ny; nz = -nz;
-        }
-        return new double[]{nx, ny, nz};
+        if (bestN0 < 0 || !(bestArea > 1e-10)) return null;
+        return new int[]{bestN0, bestN1, bestN2, bestSign};
     }
 
     double maxDriveForce() {
@@ -231,18 +224,28 @@ final class LatchOpeningAssist {
             }
             if (stalledTime >= STALL_TIMEOUT_SECONDS) return false;
             double targetSpeed = stroke * Math.min(1.0, remainingFraction * APPROACH_RAMP_GAIN);
-            if (usePanelNormal) {
-                double openSpeed = dirX * (nodes.velX[pushNode] - nodes.velX[reactNode])
-                        + dirY * (nodes.velY[pushNode] - nodes.velY[reactNode])
-                        + dirZ * (nodes.velZ[pushNode] - nodes.velZ[reactNode]);
-                force = maxDriveForce * Math.clamp((targetSpeed - openSpeed) / stroke, -1.0, 1.0);
-                targetFirst = reactNode;
-                targetSecond = pushNode;
-                fxDir = dirX;
-                fyDir = dirY;
-                fzDir = dirZ;
-            } else {
-                force = maxDriveForce * Math.clamp((targetSpeed - speed) / stroke, -1.0, 1.0);
+            // Measure velocity error on the stop beam itself so its stroke and speed units match
+            // regardless of lever arm ratio between the latch node and the stop beam.
+            // Only push in the opening direction (never yank a fast-moving panel backward into its latch).
+            force = maxDriveForce * Math.clamp((targetSpeed - speed) / stroke, 0.0, 1.0);
+            if (normalN0 >= 0) {
+                double ax = nodes.posX[normalN1] - nodes.posX[normalN0];
+                double ay = nodes.posY[normalN1] - nodes.posY[normalN0];
+                double az = nodes.posZ[normalN1] - nodes.posZ[normalN0];
+                double bx = nodes.posX[normalN2] - nodes.posX[normalN0];
+                double by = nodes.posY[normalN2] - nodes.posY[normalN0];
+                double bz = nodes.posZ[normalN2] - nodes.posZ[normalN0];
+                double nx = (ay * bz - az * by) * normalSign;
+                double ny = (az * bx - ax * bz) * normalSign;
+                double nz = (ax * by - ay * bx) * normalSign;
+                double nLen = Math.sqrt(nx * nx + ny * ny + nz * nz);
+                if (nLen > PhysicsWorld.KINDA_SMALL_NUMBER && Double.isFinite(nLen)) {
+                    targetFirst = reactNode;
+                    targetSecond = pushNode;
+                    fxDir = nx / nLen;
+                    fyDir = ny / nLen;
+                    fzDir = nz / nLen;
+                }
             }
         }
         float fx = (float) (fxDir * force), fy = (float) (fyDir * force), fz = (float) (fzDir * force);
