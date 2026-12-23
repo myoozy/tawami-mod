@@ -136,9 +136,64 @@ class LatchOpeningAssistTest {
         var vehicle = new SoftBodyVehicle(null);
         vehicle.addNode(new PhysicsSpecs.NodeSpec("body", 0, 0, 0, 100, 0, 0, 1, false, false, List.of()));
         vehicle.addNode(new PhysicsSpecs.NodeSpec("flap", 0, 1, 0, 20, 0, 0, 2, false, false, List.of()));
-        // Tiny 0.02 m catch clearance stop only -> should not be treated as a full opening stop.
+        // Tiny 0.02 m catch clearance stop only and no panel triangles -> no assist target.
         addStop(vehicle, 0, 1, 0.0f, 1_000_000.0f, 0.02f, 1.0f);
         assertNull(LatchOpeningAssist.find(vehicle, 1));
+    }
+
+    @Test
+    void noBoundedStopOpensFromZeroGapAndPrefersPanelDeckNormal() {
+        var vehicle = new SoftBodyVehicle(null);
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("body", 0, 0, 0, 100, 0, 0, 1, false, false, List.of()));
+        // Latch node coincident with body node (zero initial gap).
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("flap", 0, 0, 0, 5, 0, 0, 2, false, false, List.of()));
+        // Horizontal top deck (two triangles totaling larger area than the single rear lip triangle).
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("d0", -0.6f, 0.5f, 0.0f, 5, 0, 0, 2, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("d1", 0.6f, 0.5f, 0.0f, 5, 0, 0, 2, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("d2", -0.6f, 0.5f, -0.8f, 5, 0, 0, 2, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("d3", 0.6f, 0.5f, -0.8f, 5, 0, 0, 2, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("lip", 0.0f, -0.05f, -0.8f, 5, 0, 0, 2, false, false, List.of()));
+        vehicle.triangles.addTriangle(new PhysicsSpecs.TriangleSpec("d0", "d1", "d2", List.of(), 2, true), 2, 3, 4);
+        vehicle.triangles.addTriangle(new PhysicsSpecs.TriangleSpec("d1", "d3", "d2", List.of(), 2, true), 3, 5, 4);
+        // Single slightly larger vertical lip triangle pointing -Z.
+        vehicle.triangles.addTriangle(new PhysicsSpecs.TriangleSpec("d2", "d3", "lip", List.of(), 2, true), 4, 5, 6);
+
+        var assist = LatchOpeningAssist.find(vehicle, 1, 0);
+        assertNotNull(assist);
+        assertEquals(-1, assist.driveBeam());
+        assertTrue(assist.apply(vehicle.nodes, vehicle.boundedBeams, 0.0005f));
+        assertTrue(vehicle.nodes.forceY[1] > 0.0f, "Should lift upward along deck normal from zero gap");
+        assertTrue(vehicle.nodes.forceY[1] > Math.abs(vehicle.nodes.forceZ[1]),
+                "Area-weighted deck normal should dominate over a single vertical lip triangle");
+    }
+
+    @Test
+    void stallAfterMeaningfulOpeningTransitionsIntoGapHold() {
+        var vehicle = new SoftBodyVehicle(null);
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("body", 0, 0, 0, 100, 0, 0, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("flap", 0, 0, 0, 20, 0, 0, 2, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("p0", -0.5f, 0.5f, 0.0f, 5, 0, 0, 2, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("p1", 0.5f, 0.5f, 0.0f, 5, 0, 0, 2, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("p2", 0.0f, 0.5f, -0.8f, 5, 0, 0, 2, false, false, List.of()));
+        vehicle.triangles.addTriangle(new PhysicsSpecs.TriangleSpec("p0", "p1", "p2", List.of(), 2, true), 2, 3, 4);
+        // Very long bounded stop that is never reached at the physical open pose.
+        addStop(vehicle, 0, 1, 0.0f, 20_000.0f, 2.0f, 1.0f);
+
+        var assist = LatchOpeningAssist.find(vehicle, 1, 0);
+        assertNotNull(assist);
+        var n = vehicle.nodes;
+        n.posY[1] = 0.6f; // opened 0.6 m, well above MIN_STALL_HOLD_TRAVEL (0.15 m)
+        float dt = 0.05f;
+        for (int i = 0; i < 22; i++) {
+            n.forceY[0] = n.forceY[1] = 0.0f;
+            assertTrue(assist.apply(n, vehicle.boundedBeams, dt));
+        }
+        // Now drifted slightly toward closed with closing velocity: gap hold should push back open.
+        n.posY[1] = 0.55f;
+        n.velY[1] = -0.5f;
+        n.forceY[0] = n.forceY[1] = 0.0f;
+        assertTrue(assist.apply(n, vehicle.boundedBeams, 0.0005f));
+        assertTrue(n.forceY[1] > 0.0f, "Gap hold should resist closing drift after stalling open");
     }
 
     private static SoftBodyVehicle vehicleWithStop(float flapMass, float spring, float limitSpring, float longBound) {
