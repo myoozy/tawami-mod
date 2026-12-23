@@ -12,8 +12,12 @@ public final class DriveReactionResponse {
     private double[] row;
 
     public DriveReactionResponse(int wheels, int channels) {
+        this(wheels, 0, channels);
+    }
+
+    public DriveReactionResponse(int wheels, int mounts, int channels) {
         this.channels = channels;
-        ids = new int[3 * wheels];
+        ids = new int[3 * (wheels + mounts)];
         basis = new double[ids.length * channels * 3];
     }
 
@@ -24,6 +28,11 @@ public final class DriveReactionResponse {
     public void include(WheelContainer wheels, int wheel, double[] wheelRow) {
         row = wheelRow;
         wheels.driveReaction(wheel, 1, this);
+    }
+
+    public void includeMoment(NodeContainer nodes, int[] support, float x, float y, float z, double[] coefficients) {
+        row = coefficients;
+        TorqueReactionSolver.distribute(nodes, support, 0, 3, x, y, z, this);
     }
 
     // Sum contributions before forming the Gram matrix. Two wheels can share

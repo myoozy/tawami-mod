@@ -126,6 +126,28 @@ class MultiAxlePowertrainTest {
     }
 
     @Test
+    void neutralLockAccountsForShaftMountMotionWithoutRepeatedImpulse() {
+        var rows = SplitPowertrainRuntimeTest.devices(
+                Map.of("splitType", "locked", "lockTorque", 100000), true, 1, 1);
+        for (int i : new int[]{6, 10}) rows.set(i, replaceParameters(rows.get(i), lock("locked", 100000)));
+        var v = SplitPowertrainRuntimeTest.body();
+        v.powertrain.addSpecs(rows);
+        v.powertrain.finalizeSetup();
+        assertEquals(3, v.powertrain.mountedReactionCount());
+        v.powertrain.selectGear(0, 1);
+        // Excite only the first branch mount. Its input moment is returned to
+        // wheel supports, which also receive the wheel counter-torques.
+        v.nodes.velZ[57] = 1;
+        v.powertrain.solve(.01f);
+        assertEquals(0, v.powertrain.transmittedTorque(0), 1e-6);
+        assertTrue(Math.abs(SplitPowertrainRuntimeTest.torque(v, 0)) > 1e-3);
+        SplitPowertrainRuntimeTest.integrate(v);
+        SplitPowertrainRuntimeTest.clearForces(v);
+        v.powertrain.solve(.01f);
+        for (int w = 0; w < 4; w++) assertEquals(0, SplitPowertrainRuntimeTest.torque(v, w), 1e-3);
+    }
+
+    @Test
     void twoLocksAndSplitLockEqualAllFourSignedLocalSpeeds() {
         checkLockedSpeeds(false);
     }

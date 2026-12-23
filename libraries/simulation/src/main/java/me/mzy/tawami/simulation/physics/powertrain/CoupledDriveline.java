@@ -55,6 +55,7 @@ final class CoupledDriveline {
     final double[] torque;
     final float[] wheelTorque;
     private final DriveReactionResponse reactions;
+    private final TorsionMountReactionSolver[] mounts;
     private final WheelLink[] wheels;
     private final CenterLink centerLink;
     private final double[] inputMap, jacobian, response, slip, k, committedK, c, cap, angle, row, preparedAngle;
@@ -96,7 +97,8 @@ final class CoupledDriveline {
         torque=new double[count]; wheelTorque=new float[wheels.length];
         // Only networks with local wheel couplings need this correction.
         // Keep the standalone clutch's hub-referenced speed and inertia contract.
-        reactions=channels.length==0 ? null : new DriveReactionResponse(wheels.length,count);
+        this.mounts=mounts;
+        reactions=channels.length==0 ? null : new DriveReactionResponse(wheels.length,mounts.length,count);
         jacobian=new double[count*wheels.length]; response=new double[count*count];
         slip=new double[count]; k=new double[count]; c=new double[count]; cap=new double[count];
         angle=new double[count]; committedK=new double[count]; dry=new boolean[count]; row=new double[count];
@@ -134,7 +136,8 @@ final class CoupledDriveline {
 
     /** Only prepares state/torques; commit after the coordinator validates crank load. */
     void solve(SoftBodyVehicle vehicle,float dt,double omega,double inertia,double g0,double g1,
-               double e0,double e1,double mainCapacity,double splitCommand) {
+               double e0,double e1,double mainCapacity,double splitCommand,
+               double gear0,double gear1,double[] rangePrefix) {
         if(!Double.isFinite(splitCommand))throw new IllegalArgumentException("Invalid split command");
         Arrays.fill(response,0); Arrays.fill(slip,0);
         if(reactions!=null)reactions.reset();
@@ -157,7 +160,19 @@ final class CoupledDriveline {
                 for(int j=0;j<count;j++)response[i*count+j]+=row[i]*row[j]/mass;
             }
         }
-        if(reactions!=null)reactions.accumulate(vehicle.nodes,dt,slip,response);
+        if(reactions!=null) {
+            // Wheel torque is -J^T lambda. The routed shaft moments are applied
+            // with positive coefficients, so their Jacobian has the opposite sign.
+            for(int m=0;m<mounts.length;m++) {
+                Arrays.fill(row,0);
+                double scale=-reactionMain[m]*rangePrefix[mounts[m].rangeDepth()];
+                row[0]=scale*gear0;
+                if(mainChannels==2)row[1]=scale*gear1;
+                for(int j=0;j<channels.length;j++)row[channelIndex(j)]=-reactionFactors[m][j];
+                mounts[m].predict(vehicle.nodes,reactions,row);
+            }
+            reactions.accumulate(vehicle.nodes,dt,slip,response);
+        }
         for(int i=0;i<mainChannels;i++) {
             double e=i==0?e0:e1;
             double next=e*stiffness;

@@ -2,6 +2,7 @@
 package me.mzy.tawami.simulation.physics.powertrain;
 
 import me.mzy.tawami.simulation.physics.NodeContainer;
+import me.mzy.tawami.simulation.physics.DriveReactionResponse;
 import me.mzy.tawami.simulation.physics.SoftBodyVehicle;
 import me.mzy.tawami.simulation.physics.TorqueReactionSolver;
 import me.mzy.tawami.simulation.physics.powertrain.BaselinePowertrainConfig.ReactionLink;
@@ -123,6 +124,14 @@ public final class TorsionMountReactionSolver {
 
     /** Local input moment already assembled from all compiled coupling channels. */
     public void applyInputTorque(NodeContainer nodes, double inputTorque) {
+        route(nodes, inputTorque, null, null);
+    }
+
+    void predict(NodeContainer nodes, DriveReactionResponse response, double[] row) {
+        route(nodes, 1, response, row);
+    }
+
+    private void route(NodeContainer nodes, double inputTorque, DriveReactionResponse response, double[] row) {
         // Validate every support before applying either half of the reaction pair.
         if (!usable(nodes, mount) || !usableAxis(nodes, axis)) return;
         for (int[] support : returns) if (!usable(nodes, support)) return;
@@ -134,10 +143,16 @@ public final class TorsionMountReactionSolver {
         double torque = inputTorque * direction;
         if (!Float.isFinite((float) torque) || torque == 0) return;
         float tx = (float)(torque*x/length), ty = (float)(torque*y/length), tz = (float)(torque*z/length);
-        TorqueReactionSolver.apply(nodes, mount, 0, 3, -tx, -ty, -tz);
+        moment(nodes, mount, -tx, -ty, -tz, response, row);
         for (int i = 0; i < returns.length; i++)
-            TorqueReactionSolver.apply(nodes, returns[i], 0, 3,
-                    (float)(tx*fractions[i]), (float)(ty*fractions[i]), (float)(tz*fractions[i]));
+            moment(nodes, returns[i], (float)(tx*fractions[i]), (float)(ty*fractions[i]),
+                    (float)(tz*fractions[i]), response, row);
+    }
+
+    private static void moment(NodeContainer nodes, int[] support, float x, float y, float z,
+                               DriveReactionResponse response, double[] row) {
+        if (response == null) TorqueReactionSolver.apply(nodes, support, 0, 3, x, y, z);
+        else response.includeMoment(nodes, support, x, y, z, row);
     }
 
     private static boolean usableAxis(NodeContainer nodes, int[] axis) {

@@ -576,7 +576,8 @@ public final class PowertrainSystem implements PowertrainControlPort {
             e0=u.dct.engagement(0)*(1-u.effectivePedal); e1=u.dct.engagement(1)*(1-u.effectivePedal);
         }
         try {
-            network.solve(vehicle,dt,u.engine.angularVelocity,u.parameters.inertia(),g0,g1,e0,e1,u.effectiveDryCapacity,u.splitCommand);
+            network.solve(vehicle,dt,u.engine.angularVelocity,u.parameters.inertia(),g0,g1,e0,e1,u.effectiveDryCapacity,u.splitCommand,
+                    u.dct==null?u.selectedRatio():u.dct.ratio(0),u.dct==null?0:u.dct.ratio(1),u.rangePrefix);
         } catch(IllegalArgumentException | ArithmeticException failure) { couplingFailure(u); return; }
         double load=network.preparedLoad();
         if(!Float.isFinite((float)load)) { couplingFailure(u); return; }
