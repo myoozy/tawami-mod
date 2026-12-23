@@ -62,17 +62,17 @@ class LatchOpeningAssistTest {
     }
 
     @Test
-    void prefersLongestStrokeAndFallsBackToSprungStop() {
+    void prefersStiffestPrimaryStopAndFallsBackToSprungStop() {
         var vehicle = new SoftBodyVehicle(null);
         vehicle.addNode(new PhysicsSpecs.NodeSpec("body", 0, 0, 0, 100, 0, 0, 1, false, false, List.of()));
         vehicle.addNode(new PhysicsSpecs.NodeSpec("flap", 1, 0, 0, 20, 0, 0, 2, false, false, List.of()));
-        // Short-stroke, very stiff gap limiter (index 0)
-        addStop(vehicle, 0, 1, 0.0f, 500_000.0f, 0.05f, 1.0f);
-        // Long-stroke, softer opening stop (index 1)
-        addStop(vehicle, 0, 1, 0.0f, 20_000.0f, 0.5f, 1.0f);
+        // Primary stiff opening stop (index 0)
+        addStop(vehicle, 0, 1, 0.0f, 150_000.0f, 0.35f, 1.0f);
+        // Softer long-stroke overextension guard (index 1)
+        addStop(vehicle, 0, 1, 0.0f, 7_000.0f, 1.25f, 1.0f);
         var assist = LatchOpeningAssist.find(vehicle, 1);
         assertNotNull(assist);
-        assertEquals(1, assist.driveBeam(), "Should choose the stop with the longest opening stroke");
+        assertEquals(0, assist.driveBeam(), "Should choose the stiffest primary physical stop");
 
         // Fallback when only a sprung bounded beam exists
         var sprung = vehicleWithStop(20.0f, 500.0f, 20_000.0f, 0.4f);

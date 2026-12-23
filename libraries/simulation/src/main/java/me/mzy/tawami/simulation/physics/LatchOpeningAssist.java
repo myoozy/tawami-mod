@@ -43,7 +43,7 @@ final class LatchOpeningAssist {
     private double heldDistance;
     private boolean heldByGap;
 
-    private record Stop(int beam, int first, int second, double closed, double stroke) {
+    private record Stop(int beam, int first, int second, double closed, double stroke, double limitSpring) {
         double remaining(NodeContainer nodes, BoundedBeamContainer beams) {
             double dx = nodes.posX[second] - nodes.posX[first];
             double dy = nodes.posY[second] - nodes.posY[first];
@@ -80,14 +80,18 @@ final class LatchOpeningAssist {
         List<Stop> pureStops = collectStops(nodes, beams, part, true);
         List<Stop> stops = pureStops.isEmpty() ? collectStops(nodes, beams, part, false) : pureStops;
 
-        // Pick the stop with the longest opening stroke rather than the stiffest
-        // limit spring, which can be a short-travel gap limiter near the hinge.
+        // Pick the stiffest stop (the primary physical limiter) rather than the
+        // longest-stroke stop, which can be a soft secondary overextension guard
+        // that slams the panel into the real stop and rebounds it shut.
         Stop drive = null;
         if (!stops.isEmpty()) {
             drive = stops.getFirst();
             for (int i = 1; i < stops.size(); i++) {
                 Stop candidate = stops.get(i);
-                if (candidate.stroke > drive.stroke) drive = candidate;
+                if (candidate.limitSpring > drive.limitSpring
+                        || (candidate.limitSpring == drive.limitSpring && candidate.stroke > drive.stroke)) {
+                    drive = candidate;
+                }
             }
         }
         double panelMass = 0.0;
@@ -145,7 +149,7 @@ final class LatchOpeningAssist {
             double closed = Math.sqrt(dx * dx + dy * dy + dz * dz);
             double stroke = beams.longBoundary(i, beams.baseRestLength[i]) - closed;
             if (!(stroke >= MIN_STOP_STROKE) || !Double.isFinite(stroke)) continue;
-            stops.add(new Stop(i, a, b, closed, stroke));
+            stops.add(new Stop(i, a, b, closed, stroke, beams.limitSpring[i]));
         }
         return stops;
     }
