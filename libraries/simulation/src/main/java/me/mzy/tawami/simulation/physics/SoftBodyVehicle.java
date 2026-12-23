@@ -356,7 +356,7 @@ public class SoftBodyVehicle {
     public record LatchHandle(int node, double radius, String latchGroup, int pushFrom, float openSpeed) {}
 
     private record LatchToggle(LatchHandle handle, boolean assistPanel, String mustReleaseFirst) {}
-    private record ActiveLatchOpening(String group, LatchOpeningAssist assist) {}
+    private record ActiveLatchOpening(String group, int panelPart, LatchOpeningAssist assist) {}
 
     public List<LatchHandle> latchHandles() {
         return latchHandles;
@@ -395,13 +395,21 @@ public class SoftBodyVehicle {
             String group = handle.latchGroup();
             if (toggle.mustReleaseFirst() != null && couplers.isLatchGroupEngaged(group)
                     && couplers.isLatchGroupEngaged(toggle.mustReleaseFirst())) continue;
+            int panelPart = nodes.partId[handle.node()];
             latchOpenings.removeIf(opening -> opening.group().equals(group));
-            if (!couplers.toggleLatchGroup(group, toggle.assistPanel())) continue;
+            if (!couplers.toggleLatchGroup(group, toggle.assistPanel())) {
+                if (couplers.hasLatchGroup(group)) {
+                    // Closing any latch on a panel cancels lingering opening assist on that panel
+                    // (e.g. closing a two-stage hood via its primary latch).
+                    latchOpenings.removeIf(opening -> opening.panelPart() == panelPart);
+                }
+                continue;
+            }
             if (toggle.assistPanel()) {
                 // Only assist full opening once every latch holding this panel has released.
-                if (!couplers.hasOtherEngagedLatchOnPart(group, nodes.partId[handle.node()], nodes)) {
+                if (!couplers.hasOtherEngagedLatchOnPart(group, panelPart, nodes)) {
                     var assist = LatchOpeningAssist.find(this, handle.node(), handle.pushFrom());
-                    if (assist != null) latchOpenings.add(new ActiveLatchOpening(group, assist));
+                    if (assist != null) latchOpenings.add(new ActiveLatchOpening(group, panelPart, assist));
                 }
             } else if (handle.pushFrom() >= 0 && handle.openSpeed() > 0.0f) {
                 pushLatchOpen(handle);

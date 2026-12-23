@@ -28,6 +28,9 @@ public final class CouplerContainer {
     private static final float MANUAL_CLOSE_SPEED = 1.25f;
     private static final float MANUAL_CLOSE_SLOWDOWN = 5.0f;
     private static final float MANUAL_CLOSE_FORCE = 600.0f;
+    private static final float MANUAL_CLOSE_SEAT_RADIUS = 0.001f;
+    private static final float SEAT_RAMP_GAIN = 20.0f;
+    private static final float RELEASE_HYSTERESIS_FACTOR = 1.15f;
 
     public int count;
     public int[] node1 = new int[INITIAL_CAPACITY];
@@ -214,14 +217,16 @@ public final class CouplerContainer {
             float distanceSq = dx * dx + dy * dy + dz * dz;
             if (state[i] == RELEASED || state[i] == OPEN) {
                 float radius = Math.max(captureRadius[i], lockRadius[i]);
-                float radiusSq = radius * radius;
                 if (state[i] == RELEASED) {
-                    if (distanceSq > radiusSq) state[i] = OPEN;
+                    float releaseRadius = radius * RELEASE_HYSTERESIS_FACTOR;
+                    if (distanceSq > releaseRadius * releaseRadius) state[i] = OPEN;
                     continue;
                 }
-                if (!(distanceSq <= radiusSq)) continue;
+                if (!(distanceSq <= radius * radius)) continue;
                 state[i] = LATCHING;
-                manualClose[i] = false;
+                // Seat passively recaptured latches (e.g. a two-stage hood's primary latch)
+                // flush to the same seat radius instead of stopping at lockRadius.
+                manualClose[i] = true;
             }
             float distance = (float) Math.sqrt(Math.max(0.0f, distanceSq));
             float nx = 0.0f, ny = 0.0f, nz = 0.0f;
@@ -242,13 +247,16 @@ public final class CouplerContainer {
             boolean assisted = state[i] == LATCHING && manualClose[i] && distance > lockRadius[i];
             if (state[i] == LATCHING && distance > lockRadius[i]) {
                 float speedLimit = latchSpeed[i];
+                float targetDistance = lockRadius[i];
                 if (assisted) {
-                    // Return to the authored approach speed before the lock engages.
+                    // Return to the authored approach speed before the lock engages,
+                    // then glide through lockRadius so the panel seats flush instead of stopping 5 mm open.
                     float outsideCapture = Math.max(0.0f, distance - Math.max(captureRadius[i], lockRadius[i]));
                     float boost = Math.min(MANUAL_CLOSE_SPEED, speedLimit + outsideCapture * MANUAL_CLOSE_SLOWDOWN);
                     speedLimit = Math.max(speedLimit, boost);
+                    targetDistance = Math.min(lockRadius[i], MANUAL_CLOSE_SEAT_RADIUS);
                 }
-                float closingSpeed = Math.min(speedLimit, (distance - lockRadius[i]) * invDt);
+                float closingSpeed = Math.min(speedLimit, (distance - targetDistance) * invDt);
                 desiredX = -nx * closingSpeed;
                 desiredY = -ny * closingSpeed;
                 desiredZ = -nz * closingSpeed;
@@ -259,10 +267,19 @@ public final class CouplerContainer {
                 rvz = nz * radialVelocity;
             } else {
                 state[i] = ATTACHED;
-                manualClose[i] = false;
-                float correctionSpeed = distance > lockRadius[i]
-                        ? Math.min(latchSpeed[i], (distance - lockRadius[i]) * invDt)
-                        : 0.0f;
+                float seatRadius = Math.min(lockRadius[i], MANUAL_CLOSE_SEAT_RADIUS);
+                float correctionSpeed;
+                if (distance > lockRadius[i]) {
+                    manualClose[i] = false;
+                    correctionSpeed = Math.min(latchSpeed[i], (distance - lockRadius[i]) * invDt);
+                } else if (manualClose[i] && distance > seatRadius) {
+                    // Keep pulling gently until flush while ATTACHED suppresses self-collision
+                    // and holds full coupler strength against disturbances.
+                    correctionSpeed = Math.min(latchSpeed[i], Math.min(distance * SEAT_RAMP_GAIN, distance * invDt));
+                } else {
+                    manualClose[i] = false;
+                    correctionSpeed = 0.0f;
+                }
                 desiredX = -nx * correctionSpeed;
                 desiredY = -ny * correctionSpeed;
                 desiredZ = -nz * correctionSpeed;

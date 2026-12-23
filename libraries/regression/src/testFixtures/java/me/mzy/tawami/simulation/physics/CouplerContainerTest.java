@@ -263,6 +263,102 @@ class CouplerContainerTest {
         world.removeVehicle(vehicle);
     }
 
+    @Test
+    void manualCloseSeatsFlushBelowLockRadius() {
+        SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
+        vehicle.addNode(node("body", 0.0f));
+        vehicle.addNode(node("door", 0.05f));
+        assertTrue(vehicle.addCoupler(new PhysicsSpecs.CouplerSpec(
+                "body", "door", 10_000.0f, 0.1f, 0.005f, 0.2f, null), "door"));
+        vehicle.couplers.state[0] = CouplerContainer.OPEN;
+        assertFalse(vehicle.couplers.toggleLatchGroup("door", true));
+
+        for (int step = 0; step < 1_000; step++) {
+            vehicle.solveInternalForces(0.0005f, 1.0f);
+        }
+
+        float separation = Math.abs(vehicle.nodes.posX[1] - vehicle.nodes.posX[0]);
+        assertEquals(CouplerContainer.ATTACHED, vehicle.couplers.state[0]);
+        assertTrue(separation <= 0.0011f, "Expected flush seating <= 1.1 mm, got " + separation);
+    }
+
+    @Test
+    void releasedLatchUsesHysteresisBeforeReenteringOpen() {
+        NodeContainer nodes = twoNodes(0.001f);
+        CouplerContainer couplers = new CouplerContainer();
+        couplers.add(new PhysicsSpecs.CouplerSpec(
+                "a", "b", 10_000.0f, 0.1f, 0.005f, 0.2f, null), 0, 1, "door");
+        couplers.solveVelocityConstraints(nodes, 0.0005f);
+        assertTrue(couplers.toggleLatchGroup("door", true));
+
+        // Barely crossing captureRadius should not immediately flip to OPEN and re-latch on wobble.
+        nodes.posX[1] = 0.105f;
+        couplers.solveVelocityConstraints(nodes, 0.0005f);
+        assertEquals(CouplerContainer.RELEASED, couplers.state[0]);
+
+        // Clearing the hysteresis band transitions cleanly to OPEN.
+        nodes.posX[1] = 0.12f;
+        couplers.solveVelocityConstraints(nodes, 0.0005f);
+        assertEquals(CouplerContainer.OPEN, couplers.state[0]);
+
+        // Falling back inside captureRadius from OPEN re-engages LATCHING and seats flush.
+        nodes.posX[1] = 0.09f;
+        couplers.solveVelocityConstraints(nodes, 0.0005f);
+        assertEquals(CouplerContainer.LATCHING, couplers.state[0]);
+        for (int step = 0; step < 1_500; step++) {
+            couplers.solveVelocityConstraints(nodes, 0.0005f);
+            nodes.posX[0] += nodes.velX[0] * 0.0005f;
+            nodes.posX[1] += nodes.velX[1] * 0.0005f;
+        }
+        assertEquals(CouplerContainer.ATTACHED, couplers.state[0]);
+        assertTrue(Math.abs(nodes.posX[1] - nodes.posX[0]) <= 0.0011f,
+                "Expected recaptured latch to seat flush, got " + Math.abs(nodes.posX[1] - nodes.posX[0]));
+    }
+
+    @Test
+    void closingPrimaryLatchCancelsActivePanelOpeningAssist() {
+        SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("body", 0, 0, 0, 100, 0, 0, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("panel", 0, 1, 0, 20, 0, 0, 2, false, false, List.of()));
+        assertTrue(vehicle.addCoupler(new PhysicsSpecs.CouplerSpec(
+                "body", "panel", 10_000.0f, 0.1f, 0.01f, 0.2f, null), "primary"));
+        assertTrue(vehicle.addCoupler(new PhysicsSpecs.CouplerSpec(
+                "body", "panel", 10_000.0f, 0.1f, 0.01f, 0.2f, null), "secondary"));
+        vehicle.boundedBeams.addBeam(new PhysicsSpecs.BeamSpec(
+                BeamContainer.BEAM_BOUNDED, "body", "panel", null, List.of(), 0, List.of(), 0, false,
+                0, 0, 0, 10000, 20000, 1, 0, false, 0,
+                0.2f, 0.5f, -1, -1, 0.01f, 20000, 150, -1,
+                -1, -1, -1, -1, -1, 0, 0, 0, 0, null), 0, 1, 1.0f);
+
+        var primary = new LatchTrigger("p", new SoftBodyVehicle.LatchHandle(1, 0.1, "primary", 0, 0),
+                null, 0, 0, 1, true, PhysicsSpecs.Vec3.ZERO, PhysicsSpecs.Vec3.ZERO,
+                PhysicsSpecs.Vec3.ZERO, PhysicsSpecs.Vec3.ZERO, 1.0);
+        var secondary = new LatchTrigger("s", new SoftBodyVehicle.LatchHandle(1, 0.1, "secondary", 0, 0),
+                "primary", 0, 0, 1, true, PhysicsSpecs.Vec3.ZERO, PhysicsSpecs.Vec3.ZERO,
+                PhysicsSpecs.Vec3.ZERO, PhysicsSpecs.Vec3.ZERO, 1.0);
+
+        PhysicsWorld world = new PhysicsWorld();
+        world.addVehicle(vehicle);
+        vehicle.queueLatchToggle(primary);
+        world.prepareStep(0.0005);
+        vehicle.queueLatchToggle(secondary);
+        world.prepareStep(0.0005);
+        vehicle.nodes.forceY[1] = 0.0f;
+        vehicle.applyLatchOpeningForces(0.0005f);
+        assertTrue(vehicle.nodes.forceY[1] > 0.0f, "Assist should be active after both latches release");
+
+        // Closing the primary latch while secondary assist is running must cancel that assist.
+        vehicle.couplers.state[0] = CouplerContainer.OPEN;
+        vehicle.queueLatchToggle(primary);
+        world.prepareStep(0.0005);
+        assertEquals(CouplerContainer.LATCHING, vehicle.couplers.state[0]);
+        vehicle.nodes.forceY[1] = 0.0f;
+        vehicle.applyLatchOpeningForces(0.0005f);
+        assertEquals(0.0f, vehicle.nodes.forceY[1], 0.0f,
+                "Closing primary latch should cancel opening assist on the same panel");
+        world.removeVehicle(vehicle);
+    }
+
     private static CouplerContainer coupler(NodeContainer nodes, float strength,
                                              float lockRadius, float latchSpeed) {
         CouplerContainer result = new CouplerContainer();
