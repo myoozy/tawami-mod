@@ -1,5 +1,10 @@
 # Repository instructions
 
+For upstream contributions, read CONTRIBUTING.md first. Keep each branch
+focused on the agreed change. Flag unrelated findings separately. Leave
+version and release files to the maintainer unless explicitly requested.
+Report checks actually run and any gaps for the contributor to verify.
+
 Read ARCHITECTURE.md before code/default changes. For powertrain changes, also
 read docs/MODELS.md. Keep documentation brief and tied to actual behavior.
 
