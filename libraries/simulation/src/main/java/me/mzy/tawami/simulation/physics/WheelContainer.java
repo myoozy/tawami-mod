@@ -421,13 +421,17 @@ public class WheelContainer {
      * torque was applied (e.g. neutral), so nothing is generated here either.
      */
     public void applyDriveReaction(int wheelIdx, float torque) {
+        driveReaction(wheelIdx, torque, null);
+    }
+
+    void driveReaction(int wheelIdx, float torque, DriveReactionResponse response) {
         if (wheelIdx < 0 || wheelIdx >= count) return;
         int torqueCoupling = torqueCouplingNode[wheelIdx];
         int torqueArm = torqueArmNode[wheelIdx];
         if (torqueCoupling < 0 || torqueArm < 0) return;
         int torqueArm2 = torqueArm2Node[wheelIdx];
         if (torqueArm2 < 0) torqueArm2 = node2[wheelIdx];
-        applyTorqueReaction(wheelIdx, torque, torqueCoupling, torqueArm, torqueArm2);
+        applyTorqueReaction(wheelIdx, torque, torqueCoupling, torqueArm, torqueArm2, response);
     }
 
     /**
@@ -443,7 +447,7 @@ public class WheelContainer {
         if (nodeArm < 0) return;
         int nodeCoupling = nodeCouplingNode[wheelIdx];
         if (nodeCoupling < 0) nodeCoupling = node2[wheelIdx];
-        applyTorqueReaction(wheelIdx, appliedWheelTorque, nodeCoupling, nodeArm, -1);
+        applyTorqueReaction(wheelIdx, appliedWheelTorque, nodeCoupling, nodeArm, -1, null);
     }
 
     /**
@@ -451,7 +455,8 @@ public class WheelContainer {
      * given reaction nodes as a zero-net-force pure torque about the wheel's forward-positive
      * axle. {@code nodeC} may be -1. Degenerate or invalid geometry simply produces no forces.
      */
-    private void applyTorqueReaction(int wheelIdx, float wheelTorque, int nodeA, int nodeB, int nodeC) {
+    private void applyTorqueReaction(int wheelIdx, float wheelTorque, int nodeA, int nodeB, int nodeC,
+                                     DriveReactionResponse response) {
         if (wheelIdx < 0 || wheelIdx >= count || Math.abs(wheelTorque) < 1e-8f) return;
         NodeContainer nodes = vehicle.nodes;
 
@@ -487,10 +492,10 @@ public class WheelContainer {
         if (valid < 2) return;
 
         // Counter-torque = -(wheel torque) about the forward-positive axle.
-        TorqueReactionSolver.apply(nodes, reactionScratch, 0, valid,
+        TorqueReactionSolver.distribute(nodes, reactionScratch, 0, valid,
                 (float) (-wheelTorque * ax),
                 (float) (-wheelTorque * ay),
-                (float) (-wheelTorque * az));
+                (float) (-wheelTorque * az), response);
     }
 
     /** Applies the JBeam service brake curve and pressure delays to every wheel. */

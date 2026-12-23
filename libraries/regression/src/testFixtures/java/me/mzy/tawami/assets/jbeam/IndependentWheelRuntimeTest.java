@@ -182,6 +182,28 @@ class IndependentWheelRuntimeTest {
     }
 
     @Test
+    void compressedTireRespondsToCurrentGeometryRegardlessOfPreviousVolume() {
+        SoftBodyVehicle[] rigs = {new SoftBodyVehicle(null), new SoftBodyVehicle(null)};
+        for (SoftBodyVehicle rig : rigs) {
+            addAxle(rig, false);
+            var wheel = prepare(rig, true, false, false, false, false, false);
+            rig.wheels.generateHub(wheel.hub());
+            rig.wheels.generateTire(wheel.tire());
+            for (int i = 0; i < rig.nodes.count; i++) rig.nodes.posX[i] *= 0.95f;
+        }
+        rigs[1].wheels.prevVolume[0] *= 0.95f;
+        for (SoftBodyVehicle rig : rigs) {
+            rig.solveInternalForces(0.0005f, 0);
+            assertEquals(0.95, rig.wheels.prevVolume[0] / rig.wheels.initialVolume[0], 1e-5);
+        }
+        for (int i = 0; i < rigs[0].nodes.count; i++) {
+            assertEquals(rigs[0].nodes.velX[i], rigs[1].nodes.velX[i]);
+            assertEquals(rigs[0].nodes.velY[i], rigs[1].nodes.velY[i]);
+            assertEquals(rigs[0].nodes.velZ[i], rigs[1].nodes.velZ[i]);
+        }
+    }
+
+    @Test
     void hubOnlyWheelHasNoTirePressureRange() {
         SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
         addAxle(vehicle, false);

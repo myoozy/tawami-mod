@@ -127,14 +127,32 @@ class MultiAxlePowertrainTest {
 
     @Test
     void twoLocksAndSplitLockEqualAllFourSignedLocalSpeeds() {
+        checkLockedSpeeds(false);
+    }
+
+    @Test
+    void locksEqualizeSpeedsRelativeToMovingReactionMounts() {
+        checkLockedSpeeds(true);
+    }
+
+    private void checkLockedSpeeds(boolean movingMounts) {
         double ratio0 = 2, ratio1 = -1;
         var v = rig(Map.of("splitType", "locked", "lockTorque", 100000),
                 lock("locked", 100000), lock("locked", 100000), ratio0, ratio1, false);
+        if (!movingMounts) {
+            for (int w = 0; w < 4; w++) v.wheels.setReactionNodes(w, -1, -1, -1);
+        }
         speeds(v, 20, -4, 8, 1);
         v.powertrain.solve(.01f);
         SplitPowertrainRuntimeTest.integrate(v);
-        double[] local = {ratio0 * v.wheels.getAngularVelocity(0), ratio0 * v.wheels.getAngularVelocity(1),
-                ratio1 * v.wheels.getAngularVelocity(2), ratio1 * v.wheels.getAngularVelocity(3)};
+        double[] local = new double[4];
+        for (int w = 0; w < 4; w++) {
+            // The fixture's first and third mount nodes are one unit apart along Y.
+            int b = 13 * w;
+            double mountSpeed = v.nodes.velZ[b + 2] - v.nodes.velZ[b];
+            if (movingMounts) assertTrue(Math.abs(mountSpeed) > 1e-4);
+            local[w] = (w < 2 ? ratio0 : ratio1) * (v.wheels.getAngularVelocity(w) - mountSpeed);
+        }
         for (int i = 1; i < local.length; i++) assertEquals(local[0], local[i], 1e-4);
     }
 

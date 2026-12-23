@@ -13,6 +13,11 @@ public final class TorqueReactionSolver {
      *  whose moment about the nodes' mass centroid equals {@code (torqueX,torqueY,torqueZ)}. */
     public static void apply(NodeContainer nodes, int[] reactionNodes, int offset, int count,
                              float torqueX, float torqueY, float torqueZ) {
+        distribute(nodes, reactionNodes, offset, count, torqueX, torqueY, torqueZ, null);
+    }
+
+    static void distribute(NodeContainer nodes, int[] reactionNodes, int offset, int count,
+                           float torqueX, float torqueY, float torqueZ, DriveReactionResponse response) {
         if (count < 2) return;
 
         double totalMass = 0.0, cx = 0.0, cy = 0.0, cz = 0.0;
@@ -70,9 +75,16 @@ public final class TorqueReactionSolver {
             double x = nodes.posX[node] - cx;
             double y = nodes.posY[node] - cy;
             double z = nodes.posZ[node] - cz;
-            nodes.forceX[node] += (float) (mass * (alphaY * z - alphaZ * y));
-            nodes.forceY[node] += (float) (mass * (alphaZ * x - alphaX * z));
-            nodes.forceZ[node] += (float) (mass * (alphaX * y - alphaY * x));
+            double fx = mass * (alphaY * z - alphaZ * y);
+            double fy = mass * (alphaZ * x - alphaX * z);
+            double fz = mass * (alphaX * y - alphaY * x);
+            if (response != null) {
+                response.add(node, fx, fy, fz);
+            } else {
+                nodes.forceX[node] += (float) fx;
+                nodes.forceY[node] += (float) fy;
+                nodes.forceZ[node] += (float) fz;
+            }
         }
     }
 }

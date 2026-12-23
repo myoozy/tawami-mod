@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Map;
 import me.mzy.tawami.simulation.physics.SoftBodyVehicle;
+import me.mzy.tawami.simulation.physics.DriveReactionResponse;
 import me.mzy.tawami.simulation.physics.powertrain.BaselinePowertrainConfig.*;
 
 /** Compiled local slip coordinates, rather than mutually exclusive device kernels.
@@ -53,6 +54,7 @@ final class CoupledDriveline {
     final double stiffness, dampingRatio;
     final double[] torque;
     final float[] wheelTorque;
+    private final DriveReactionResponse reactions;
     private final WheelLink[] wheels;
     private final CenterLink centerLink;
     private final double[] inputMap, jacobian, response, slip, k, committedK, c, cap, angle, row, preparedAngle;
@@ -92,6 +94,9 @@ final class CoupledDriveline {
         count=nonlinearPowerLaw?3:mainChannels+channels.length;
         if(count>JointCouplingSolver.MAX_CHANNELS) throw new IllegalArgumentException("Too many coupled driveline channels");
         torque=new double[count]; wheelTorque=new float[wheels.length];
+        // Only networks with local wheel couplings need this correction.
+        // Keep the standalone clutch's hub-referenced speed and inertia contract.
+        reactions=channels.length==0 ? null : new DriveReactionResponse(wheels.length,count);
         jacobian=new double[count*wheels.length]; response=new double[count*count];
         slip=new double[count]; k=new double[count]; c=new double[count]; cap=new double[count];
         angle=new double[count]; committedK=new double[count]; dry=new boolean[count]; row=new double[count];
@@ -132,6 +137,7 @@ final class CoupledDriveline {
                double e0,double e1,double mainCapacity,double splitCommand) {
         if(!Double.isFinite(splitCommand))throw new IllegalArgumentException("Invalid split command");
         Arrays.fill(response,0); Arrays.fill(slip,0);
+        if(reactions!=null)reactions.reset();
         for(int i=0;i<mainChannels;i++) {
             slip[i]=omega;
             for(int j=0;j<mainChannels;j++)response[i*count+j]=1/inertia;
@@ -144,12 +150,14 @@ final class CoupledDriveline {
             row[0]=-g0*inputMap[w];
             if(mainChannels==2)row[1]=-g1*inputMap[w];
             for(int j=0;j<channels.length;j++)row[channelIndex(j)]=channels[j].map[w];
+            if(reactions!=null)reactions.include(vehicle.wheels,index,row);
             for(int i=0;i<count;i++) {
                 jacobian[i*wheels.length+w]=row[i];
                 slip[i]+=row[i]*velocity;
                 for(int j=0;j<count;j++)response[i*count+j]+=row[i]*row[j]/mass;
             }
         }
+        if(reactions!=null)reactions.accumulate(vehicle.nodes,dt,slip,response);
         for(int i=0;i<mainChannels;i++) {
             double e=i==0?e0:e1;
             double next=e*stiffness;

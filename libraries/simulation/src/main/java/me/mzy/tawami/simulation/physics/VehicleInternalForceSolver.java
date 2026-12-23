@@ -198,6 +198,8 @@ public final class VehicleInternalForceSolver {
         v.anisotropicBeams.prepareDampingFilters(dt);
     }
 
+    private double[] tireFaceNormals = new double[0];
+
     private void solveTirePressure() {
         NodeContainer nodes = v.nodes;
         WheelContainer wheels = v.wheels;
@@ -210,17 +212,12 @@ public final class VehicleInternalForceSolver {
             int end = wheels.tireTriangleIdxEnd[w];
             if (wheels.tireRadius[w] <= 0 || start < 0 || start > end || end >= triangles.count) continue;
 
-            double currentVolume = wheels.prevVolume[w];
-            if (currentVolume < KINDA_SMALL_NUMBER) continue;
-
-            double p0_Pa = wheels.pressurePSI[w] * 6894.76;
-            double absP0_Pa = p0_Pa + 101325.0;
-            double currentAbsPressurePa = absP0_Pa * (wheels.initialVolume[w] / currentVolume);
-            double pressureDiffPa = currentAbsPressurePa - 101325.0;
-
-            double forceMultiplier = (pressureDiffPa * wheels.normalSign[w]) / 6.0;
-
-            double nextVolumeSum = 0.0;
+            if (wheels.initialVolume[w] < KINDA_SMALL_NUMBER) continue;
+            // Use one geometry for pressure and force. A one-step volume lag
+            // overpressurizes an expanding tire and feeds energy into oscillations.
+            int required = 3 * (end - start + 1);
+            if (tireFaceNormals.length < required) tireFaceNormals = new double[required];
+            double volumeSum = 0.0;
 
             for (int i = start; i <= end; i++) {
                 int nA = triangles.node1[i];
@@ -238,19 +235,32 @@ public final class VehicleInternalForceSolver {
                 double ny = abz * acx - abx * acz;
                 double nz = abx * acy - aby * acx;
 
-                double fx = nx * forceMultiplier;
-                double fy = ny * forceMultiplier;
-                double fz = nz * forceMultiplier;
+                int p = 3 * (i - start);
+                tireFaceNormals[p] = nx;
+                tireFaceNormals[p + 1] = ny;
+                tireFaceNormals[p + 2] = nz;
+                volumeSum += ax * nx + ay * ny + az * nz;
+            }
+
+            double currentVolume = Math.abs(volumeSum / 6.0);
+            wheels.normalSign[w] = volumeSum < 0 ? -1.0f : 1.0f;
+            wheels.prevVolume[w] = (float) currentVolume;
+            if (!(currentVolume >= KINDA_SMALL_NUMBER)) continue;
+            double absP0 = wheels.pressurePSI[w] * 6894.76 + 101325.0;
+            double pressureDiff = absP0 * (wheels.initialVolume[w] / currentVolume) - 101325.0;
+            double forceMultiplier = pressureDiff * wheels.normalSign[w] / 6.0;
+            for (int i = start; i <= end; i++) {
+                int nA = triangles.node1[i], nB = triangles.node2[i], nC = triangles.node3[i];
+                int p = 3 * (i - start);
+                double fx = tireFaceNormals[p] * forceMultiplier;
+                double fy = tireFaceNormals[p + 1] * forceMultiplier;
+                double fz = tireFaceNormals[p + 2] * forceMultiplier;
 
                 nodes.forceX[nA] += fx; nodes.forceY[nA] += fy; nodes.forceZ[nA] += fz;
                 nodes.forceX[nB] += fx; nodes.forceY[nB] += fy; nodes.forceZ[nB] += fz;
                 nodes.forceX[nC] += fx; nodes.forceY[nC] += fy; nodes.forceZ[nC] += fz;
 
-                nextVolumeSum += (ax * nx + ay * ny + az * nz);
             }
-
-            wheels.normalSign[w] = (nextVolumeSum < 0.0) ? -1.0f : 1.0f;
-            wheels.prevVolume[w] = (float) Math.abs(nextVolumeSum / 6.0);
         }
     }
 
