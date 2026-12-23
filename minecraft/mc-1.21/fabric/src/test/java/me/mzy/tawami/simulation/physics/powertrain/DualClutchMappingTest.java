@@ -162,12 +162,8 @@ class DualClutchMappingTest {
 
     private static double energy(SoftBodyVehicle vehicle) {
         double omega = vehicle.powertrain.engineState(0).angularVelocity;
-        double total = .5 * 1.1 * omega * omega + vehicle.powertrain.dualClutchElasticEnergy(0);
-        for (int wheel = 0; wheel < 4; wheel++) {
-            double speed = vehicle.wheels.getAngularVelocity(wheel);
-            total += .5 * (wheel < 2 ? 4 : 8) * speed * speed;
-        }
-        return total;
+        return .5 * 1.1 * omega * omega + vehicle.powertrain.dualClutchElasticEnergy(0)
+                + DrivelineTestPhysics.kineticEnergy(vehicle);
     }
 
     @Test

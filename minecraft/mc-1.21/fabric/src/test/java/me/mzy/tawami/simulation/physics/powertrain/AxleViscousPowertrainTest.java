@@ -80,7 +80,8 @@ class AxleViscousPowertrainTest {
             double wl=v.wheels.getAngularVelocity(0),wr=v.wheels.getAngularVelocity(1);
             double jl=v.wheels.getDriveRotationalInertia(0),jr=v.wheels.getDriveRotationalInertia(1);
             double free=axle.leftRatio()*wl-axle.rightRatio()*wr;
-            double response=axle.leftRatio()*axle.leftRatio()/jl+axle.rightRatio()*axle.rightRatio()/jr;
+            double response=axle.leftRatio()*axle.leftRatio()*(1/jl+DrivelineTestPhysics.MOUNT_INVERSE_INERTIA)
+                    +axle.rightRatio()*axle.rightRatio()*(1/jr+DrivelineTestPhysics.MOUNT_INVERSE_INERTIA);
             double expected=independentLambda(free,response,DT,coefficient,capacity,exponent);
             assertEquals(saturated,Math.abs(expected)>=capacity-1e-8,"fixture must exercise the intended cap regime");
             v.powertrain.solve((float)DT);
@@ -90,7 +91,8 @@ class AxleViscousPowertrainTest {
                     +LsdPowertrainRuntimeTest.moment(v,18,21)/axle.rightRatio(),3e-3,
                     "the same local coordinate must be returned through -J^T");
             LsdPowertrainRuntimeTest.integrate(v,(float)DT);
-            double next=axle.leftRatio()*v.wheels.getAngularVelocity(0)-axle.rightRatio()*v.wheels.getAngularVelocity(1);
+            double next=axle.leftRatio()*DrivelineTestPhysics.localSpeed(v,0)
+                    -axle.rightRatio()*DrivelineTestPhysics.localSpeed(v,1);
             double wanted=Math.copySign(Math.min(capacity,coefficient*Math.pow(Math.abs(next),exponent)),next);
             assertEquals(wanted,expected,3e-2,"implicit solution must satisfy post-step power-law constitutive law");
             assertTrue(expected*next>=-1e-8,"viscous coupling produced energy");

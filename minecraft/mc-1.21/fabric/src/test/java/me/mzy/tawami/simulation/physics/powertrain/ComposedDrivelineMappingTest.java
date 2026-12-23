@@ -47,7 +47,7 @@ class ComposedDrivelineMappingTest {
         vehicle.powertrain.setControls(0, 1);
         double[] initial = {12, 8, 1, -1};
         for (int i = 0; i < initial.length; i++) SplitPowertrainRuntimeTest.speed(vehicle, i, initial[i]);
-        double before = hubEnergy(vehicle);
+        double before = DrivelineTestPhysics.kineticEnergy(vehicle);
 
         vehicle.powertrain.solve((float)DT);
         double[] applied = wheelTorques(vehicle);
@@ -55,16 +55,19 @@ class ComposedDrivelineMappingTest {
         assertEquals(-centerLambda, applied[2] + applied[3], 2e-3,
                 "weighted center reaction must balance the signed rear branch");
         SplitPowertrainRuntimeTest.integrate(vehicle);
-        double postCenterSlip = vehicle.wheels.getAngularVelocity(0) + vehicle.wheels.getAngularVelocity(1)
-                + .5 * (vehicle.wheels.getAngularVelocity(2) + vehicle.wheels.getAngularVelocity(3));
+        double frontLeft = DrivelineTestPhysics.localSpeed(vehicle, 0);
+        double frontRight = DrivelineTestPhysics.localSpeed(vehicle, 1);
+        double rearLeft = DrivelineTestPhysics.localSpeed(vehicle, 2);
+        double rearRight = DrivelineTestPhysics.localSpeed(vehicle, 3);
+        double postCenterSlip = frontLeft + frontRight + .5 * (rearLeft + rearRight);
 
         assertEquals(Math.clamp(15 * postCenterSlip, -50, 50), centerLambda, 2e-3,
                 "weighted center viscosity must use its post-step local slip");
-        assertEquals(vehicle.wheels.getAngularVelocity(0), vehicle.wheels.getAngularVelocity(1), 2e-4,
+        assertEquals(frontLeft, frontRight, 2e-4,
                 "front axle lock must equalize its local wheel speeds");
-        assertEquals(vehicle.wheels.getAngularVelocity(2), vehicle.wheels.getAngularVelocity(3), 2e-4,
+        assertEquals(rearLeft, rearRight, 2e-4,
                 "rear axle lock must equalize its local wheel speeds");
-        assertTrue(hubEnergy(vehicle) <= before + 1e-5, "closed composed network generated hub energy");
+        assertTrue(DrivelineTestPhysics.kineticEnergy(vehicle) <= before + 1e-5, "closed network generated kinetic energy");
         assertEquals(0, vehicle.powertrain.debugClutchTorque(), 1e-6, "neutral leaves the crank disconnected");
     }
 
@@ -107,12 +110,4 @@ class ComposedDrivelineMappingTest {
         return result;
     }
 
-    private static double hubEnergy(SoftBodyVehicle vehicle) {
-        double energy = 0;
-        for (int wheel = 0; wheel < 4; wheel++) {
-            double speed = vehicle.wheels.getAngularVelocity(wheel);
-            energy += .5 * vehicle.wheels.getDriveRotationalInertia(wheel) * speed * speed;
-        }
-        return energy;
-    }
 }
