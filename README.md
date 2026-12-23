@@ -295,13 +295,13 @@ Working so far:
 
 1. Sound (engine, tire, and collision audio)
 2. Electronic controls and driver aids (ABS, traction control, etc.)
-3. An event system for interactive parts — doors cannot yet be opened or closed
-4. Some vehicle models are not implemented (e.g. the steering wheel)
-5. Full powertrain coverage: automatic and sequential gearbox shift logic, and
-   the driveline devices that are still unhandled
+3. An event system for interactive parts
+4. Some vehicle models are not implemented
+5. Full powertrain coverage
 6. Interaction with other Minecraft entities
 7. Aerodynamics (drag, lift, downforce)
 8. Gameplay systems
+9. Maybe some rendering problems
 
 ---
 
@@ -317,7 +317,7 @@ Working so far:
 
 ## Compatibility
 
-Minecraft 1.21 Fabric
+Minecraft 1.21 & 1.21.1 Fabric
 
 Other versions not tested.
 
