@@ -4,6 +4,8 @@ import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.suggestion.Suggestions;
+import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import me.mzy.tawami.assets.vehicle.VehicleCatalog;
 import me.mzy.tawami.minecraft.client.input.VehicleInputHandler;
 import me.mzy.tawami.simulation.physics.electrics.ElectricSignals;
@@ -18,6 +20,10 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.command.CommandSource;
 import net.minecraft.text.Text;
 
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+
 /** Client-local vehicle command so suggestions can use this client's asset roots. */
 public final class ClientVehicleCommands {
     private ClientVehicleCommands() {
@@ -26,13 +32,13 @@ public final class ClientVehicleCommands {
     public static void register(VehicleCatalog catalog) {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
             var pcArgument = ClientCommandManager.argument("pcFile", StringArgumentType.string())
-                    .suggests((context, builder) -> CommandSource.suggestMatching(
+                    .suggests((context, builder) -> suggestNames(
                             catalog.pcFiles(StringArgumentType.getString(context, "name")), builder))
                     .executes(context -> requestSpawn(
                             context, StringArgumentType.getString(context, "pcFile")));
             var nameArgument = ClientCommandManager.argument("name", StringArgumentType.string())
                     .suggests((context, builder) ->
-                            CommandSource.suggestMatching(catalog.vehicleNames(), builder))
+                            suggestNames(catalog.vehicleNames(), builder))
                     .executes(context -> requestSpawn(context, ""))
                     .then(pcArgument);
             dispatcher.register(ClientCommandManager.literal("spawnvehicle").then(nameArgument));
@@ -53,6 +59,19 @@ public final class ClientVehicleCommands {
                                     .then(ClientCommandManager.literal("on").executes(context -> setHandleDebug(context, true)))
                                     .then(ClientCommandManager.literal("off").executes(context -> setHandleDebug(context, false))))));
         });
+    }
+
+    private static CompletableFuture<Suggestions> suggestNames(List<String> names, SuggestionsBuilder builder) {
+        String prefix = builder.getRemainingLowerCase();
+        if (prefix.startsWith("\"") || prefix.startsWith("'")) {
+            prefix = prefix.substring(1);
+        }
+        for (String name : names) {
+            if (CommandSource.shouldSuggest(prefix, name.toLowerCase(Locale.ROOT))) {
+                builder.suggest(StringArgumentType.escapeIfRequired(name));
+            }
+        }
+        return builder.buildFuture();
     }
 
     private static LiteralArgumentBuilder<FabricClientCommandSource> transmissionAssist(String name, String signal) {
