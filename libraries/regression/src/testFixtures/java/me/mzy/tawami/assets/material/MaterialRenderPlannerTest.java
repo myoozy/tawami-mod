@@ -20,6 +20,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link MaterialRenderPlanner}. Backend-neutral; no GL, no Minecraft renderer.
  */
 class MaterialRenderPlannerTest {
+    @Test
+    void onlyCutoutRejectsLowAlphaEvenWhenSharingTheSameDiffuse() {
+        String path = "synthetic/shared.png";
+        assertFalse(MaterialRenderPlan.textured(path, RgbaColor.WHITE).alphaTested());
+        assertTrue(MaterialRenderPlan.cutout(path, null, RgbaColor.WHITE, 0.1f).alphaTested());
+        assertFalse(MaterialRenderPlan.translucent(path, null, RgbaColor.WHITE, "LerpAlpha").alphaTested());
+    }
 
     private static MaterialDefinition def(String json) {
         JsonObject obj = JsonParser.parseString(json).getAsJsonObject();

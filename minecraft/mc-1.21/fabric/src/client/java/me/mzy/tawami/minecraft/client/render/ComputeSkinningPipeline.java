@@ -1076,7 +1076,7 @@ public class ComputeSkinningPipeline {
         if (mode == Mode.DIRECT_DRAW) {
             float[] color = RenderSystem.getShaderColor();
             drawDirect(0, totalIndexCount, RenderSystem.getShaderTexture(0),
-                    color[0], color[1], color[2], color[3], 0.1f, modelView, projection, packedLight);
+                    color[0], color[1], color[2], color[3], 0.0f, modelView, projection, packedLight);
             return;
         }
 
@@ -1093,7 +1093,7 @@ public class ComputeSkinningPipeline {
 
     /**
      * Draws one sub-mesh range with its material's diffuse texture through the
-     * vanilla Minecraft entity cutout shader. Replicates {@code mcVbo.draw}'s
+     * selected Minecraft entity shader. Replicates {@code mcVbo.draw}'s
      * uniform setup and shader bind, then issues a {@code glDrawElements} over
      * the range's byte-sliced index offset. The range is validated defensively;
      * invalid ranges are skipped rather than drawn.
@@ -1129,7 +1129,7 @@ public class ComputeSkinningPipeline {
         }
         if (mode == Mode.DIRECT_DRAW) {
             RgbaColor factor = plan.colorFactor();
-            float alphaCutoff = plan.mode() == MaterialRenderPlan.RenderMode.TRANSLUCENT ? 0.0f : 0.1f;
+            float alphaCutoff = plan.alphaTested() ? 0.1f : 0.0f;
             drawDirect(range.combinedStartIndex, range.indexCount, diffuseTextureId,
                     factor.r(), factor.g(), factor.b(), factor.a(), alphaCutoff, modelView, projection, packedLight);
             return;

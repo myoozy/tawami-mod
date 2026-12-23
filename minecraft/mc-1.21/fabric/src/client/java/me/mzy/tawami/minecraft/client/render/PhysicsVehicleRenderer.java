@@ -109,7 +109,7 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
         var lightmap = gameRenderer.getLightmapTextureManager();
         var overlay = gameRenderer.getOverlayTexture();
         try {
-            RenderSystem.setShader(GameRenderer::getRenderTypeEntityCutoutProgram);
+            RenderSystem.setShader(GameRenderer::getRenderTypeEntitySolidProgram);
             RenderSystem.disableBlend();
             RenderSystem.enableDepthTest();
             RenderSystem.depthFunc(GL11.GL_LEQUAL);
@@ -192,9 +192,7 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
     /**
      * Splits the per-material ranges into an opaque/cutout pass (drawn first, in
      * index order, with depth writes on) and a translucent pass (drawn last,
-     * back-to-front, blended). Opaque and cutout share the vanilla
-     * {@code entity_cutout} shader and depth-write state; only their textures
-     * differ (cutout materials carry an alpha map composed into the diffuse).
+     * back-to-front, blended). Only cutout ranges discard low-alpha texels.
      */
     private void renderSubMeshes(SoftBodyVehicle vehicle, FlexbodyContainer flex, Matrix4f modelView,
                                  Matrix4f projection, int packedLight) {
@@ -213,7 +211,15 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
         // The pass enabled culling for everything; a declared double-sided shell has to
         // relax it for its own range, or a grille is invisible from one side.
         Set<String> meshMaterialNames = collectMeshMaterialNames(flex);
+        boolean cutout = false;
         for (RangeDraw draw : opaqueCutout) {
+            // Opaque diffuse alpha may encode a layer mask. Keep the original texture
+            // available to other ranges that genuinely need transparency.
+            if (cutout != draw.plan().alphaTested()) {
+                cutout = draw.plan().alphaTested();
+                if (cutout) RenderSystem.setShader(GameRenderer::getRenderTypeEntityCutoutProgram);
+                else RenderSystem.setShader(GameRenderer::getRenderTypeEntitySolidProgram);
+            }
             boolean doubleSided = isDoubleSided(draw.range().materialName, meshMaterialNames, draw.material());
             if (doubleSided) {
                 RenderSystem.disableCull();

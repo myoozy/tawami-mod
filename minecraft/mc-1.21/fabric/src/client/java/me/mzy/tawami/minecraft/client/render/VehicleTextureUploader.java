@@ -164,8 +164,7 @@ public final class VehicleTextureUploader {
         return getOrUpload(resource, namespace, false);
     }
 
-    // Some BC1 placeholders decode entirely to transparent black. The entity
-    // cutout shader would discard even an opaque surface. Bind white to retain
+    // Some BC1 placeholders decode entirely to transparent black. Bind white to retain
     // the material tint, keeping the original texture for other render passes.
     static boolean useMaterialColor(boolean opaque, boolean transparentBlack) {
         return opaque && transparentBlack;

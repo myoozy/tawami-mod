@@ -14,7 +14,7 @@ package me.mzy.tawami.assets.material;
  * <p><b>Render modes</b>:
  * <ul>
  *   <li>{@link RenderMode#OPAQUE} — the historical default. Drawn in the
- *       opaque pass with the vanilla {@code entity_cutout} shader, depth
+ *       opaque pass with the vanilla {@code entity_solid} shader, depth
  *       writes on, culling on, no blending.</li>
  *   <li>{@link RenderMode#CUTOUT} — alpha-tested geometry (BeamNG
  *       {@code alphaRef > 0}). Drawn in the same opaque pass but with an alpha
@@ -156,6 +156,11 @@ public final class MaterialRenderPlan {
     /** Which render pass this sub-mesh belongs to. Never null. */
     public RenderMode mode() {
         return mode;
+    }
+
+    /** Only explicit cutouts use the texture alpha to reject fragments. */
+    public boolean alphaTested() {
+        return mode == RenderMode.CUTOUT;
     }
 
     /** True when a diffuse texture should be sampled; false renders colour-only. */
