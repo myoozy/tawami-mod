@@ -92,9 +92,15 @@ AT and DCT start in sport automatic selection, and friction-clutch manual and
 sequential gearboxes start in manual selection. Select a forward gear from N
 with the existing upshift key. S bases its shift points on each gear's
 theoretical top speed from engine `maxRPM`, the driven wheels' JBeam tire
-radii and the total driveline ratio. Throttle raises the upshift point from
-60 to 90% of that speed. Coasting pauses upshifts. For each gear the unbraked
-downshift point is five percentage points below its upshift point. Braking
+radii and the total driveline ratio. The project interpolates between
+`lowShiftUpRPM` and `highShiftUpRPM`, and between `lowShiftDownRPM` and
+`highShiftDownRPM`, using throttle demand. Each accepts a scalar or a list
+indexed by current gear (R, N, 1, 2, ...). Missing or invalid upshift entries
+default to 55% of max RPM in first or 40% thereafter at light throttle and
+90% at full throttle. Downshifts default to the lower gear's upshift speed
+minus a margin (5% of its top speed, capped at 20% of the shift speed).
+This also caps authored downshift points to prevent hunting. Coasting pauses
+upshifts. Braking
 pauses upshifts and raises the downshift point up to 95%, allowing the gearbox
 to skip gears on a downshift. The pedals use a 5% dead zone and a 150 ms
 scheduling ramp. A short shift interval limits repeated shifts. Sideslip and
@@ -116,6 +122,10 @@ S always supplies clutch control on a friction-clutch manual, subject to pedal
 override. Global fallback parameters live in `DrivingShiftController`. Existing
 JBeam `vehicleController` fields can supply shift timing, launch RPM,
 clutch rates, throttle reduction and rev-match throttle.
+Launch engagement defaults to a ramp from 1.25 to 2 times idle RPM.
+Rolling engagement requires both engine and coupled RPM above idle and
+reaches full engagement at 1.15 times idle. The larger engagement request
+wins, subject to pedal rate limits.
 
 ## Turbo
 

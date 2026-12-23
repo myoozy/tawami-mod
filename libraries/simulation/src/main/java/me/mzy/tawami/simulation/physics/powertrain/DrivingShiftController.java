@@ -3,6 +3,7 @@ package me.mzy.tawami.simulation.physics.powertrain;
 
 import me.mzy.tawami.simulation.input.LinearRamp;
 
+import java.util.List;
 import java.util.Map;
 
 /** Driver-facing shift policy. The transmission solvers still own physical torque transfer. */
@@ -16,7 +17,8 @@ final class DrivingShiftController {
     private static final double SLIP_RELEASE_SECONDS = 0.30;
     private static final double PEDAL_OVERRIDE = 0.05;
     private static final double PEDAL_DISCONNECTED = 0.95;
-    private static final double LIGHT_UPSHIFT_FRACTION = 0.60;
+    private static final double LIGHT_UPSHIFT_FRACTION = 0.40;
+    private static final double FIRST_UPSHIFT_FRACTION = 0.55;
     private static final double FULL_UPSHIFT_FRACTION = 0.90;
     private static final double FULL_BRAKE_DOWNSHIFT_FRACTION = 0.95;
     private static final double SHIFT_HYSTERESIS = 0.05;
@@ -24,10 +26,9 @@ final class DrivingShiftController {
     private static final double SHIFT_PEDAL_RAMP_SECONDS = 0.15;
     private static final double SHIFT_RPM_MARGIN = 0.97;
     private static final double LAUNCH_INPUT = 0.05;
-    private static final double LAUNCH_START_IDLE_FACTOR = 1.05;
-    private static final double LAUNCH_TARGET_IDLE_FACTOR = 1.65;
+    private static final double LAUNCH_START_IDLE_FACTOR = 1.25;
+    private static final double LAUNCH_TARGET_IDLE_FACTOR = 2.0;
     private static final double ROLLING_LOCK_IDLE_FACTOR = 1.15;
-    private static final double LAUNCH_ENGAGEMENT_FLOOR = 0.08;
     private static final double MATCH_RPM_BAND = 350;
     private static final double MAX_MATCH_SECONDS = 0.22;
     private static final double MANUAL_UPSHIFT_THROTTLE = 0.15;
@@ -42,14 +43,15 @@ final class DrivingShiftController {
     private static final double DEFAULT_MANUAL_SHIFT_DELAY = 0.13;
     private static final double DEFAULT_DCT_CLUTCH_TIME = 0.05;
     private static final double DEFAULT_REV_MATCH_THROTTLE = 0.50;
-    private static final double DEFAULT_CLUTCH_IN_RATE = 15;
-    private static final double DEFAULT_CLUTCH_OUT_RATE = 10;
+    private static final double DEFAULT_CLUTCH_IN_RATE = 30;
+    private static final double DEFAULT_CLUTCH_OUT_RATE = 5;
     private static final double DEFAULT_DCT_LAUNCH_RATE = 5;
 
     enum Kind { MANUAL, DCT, AT }
 
     private final Kind kind;
     private final ManualGearboxSolver gearbox;
+    private final double[] lowUp, highUp, lowDown, highDown;
     private final LinearRamp shiftThrottle = new LinearRamp(SHIFT_PEDAL_RAMP_SECONDS, SHIFT_PEDAL_RAMP_SECONDS);
     private final LinearRamp shiftBrake = new LinearRamp(SHIFT_PEDAL_RAMP_SECONDS, SHIFT_PEDAL_RAMP_SECONDS);
     private final double idle, max, interval, manualDelay, clutchIn, clutchOut, launchStart, launchTarget, blip, atThrottle, dctTime;
@@ -67,6 +69,27 @@ final class DrivingShiftController {
         this.gearbox = gearbox;
         this.idle = idle;
         this.max = max;
+        int count = gearbox.gearCount();
+        lowUp = new double[count];
+        highUp = new double[count];
+        lowDown = new double[count];
+        highDown = new double[count];
+        int previous = -1;
+        for (int i = 0; i < count; i++) {
+            if (gearbox.ratioAt(i) <= 0) continue;
+            // JBeam reserves slots 0 and 1 for reverse and neutral.
+            int slot = gearbox.forwardGearNumber(i) + 1;
+            // Leave room for a return to first on slow approaches.
+            double light = previous < 0 ? FIRST_UPSHIFT_FRACTION : LIGHT_UPSHIFT_FRACTION;
+            lowUp[i] = shiftPoint(authored.get("lowShiftUpRPM"), slot, max * light);
+            highUp[i] = shiftPoint(authored.get("highShiftUpRPM"), slot, max * FULL_UPSHIFT_FRACTION);
+            if (previous >= 0) {
+                double scale = gearbox.ratioAt(i) / gearbox.ratioAt(previous);
+                lowDown[i] = downPoint(authored.get("lowShiftDownRPM"), slot, lowUp[previous], scale);
+                highDown[i] = downPoint(authored.get("highShiftDownRPM"), slot, highUp[previous], scale);
+            }
+            previous = i;
+        }
         interval = setting(authored, "transmissionGearChangeDelay", DEFAULT_SHIFT_INTERVAL);
         manualDelay = setting(authored, "transmissionShiftDelay", DEFAULT_MANUAL_SHIFT_DELAY);
         clutchIn = positiveSetting(authored, "clutchInRate", DEFAULT_CLUTCH_IN_RATE);
@@ -141,9 +164,7 @@ final class DrivingShiftController {
         float smoothedBrake = shiftPedalDemand(shiftBrake.update(driverBrake, (float) dt));
         boolean braking = driverBrake > SHIFT_PEDAL_DEADZONE || smoothedBrake > 0;
         boolean canUpshift = !braking && driverThrottle > SHIFT_PEDAL_DEADZONE && smoothedThrottle > 0;
-        double upFraction = upshiftFraction(Math.max(shiftPedalDemand(driverThrottle), smoothedThrottle));
-        double downFraction = upshiftFraction(smoothedThrottle) - SHIFT_HYSTERESIS;
-        downFraction += (FULL_BRAKE_DOWNSHIFT_FRACTION - downFraction) * smoothedBrake;
+        double upDemand = Math.max(shiftPedalDemand(driverThrottle), smoothedThrottle);
 
         if (automaticPending && (holding || pedalOverride || !sport)) {
             pending = -1;
@@ -170,7 +191,8 @@ final class DrivingShiftController {
             }
         } else if ((pending < 0 || automaticPending) && sport && !holding && running
                 && !pedalOverride && cooldown == 0 && !atShifting()) {
-            int target = automaticTarget(current, speed, outputRpmPerMps, outputRpm, downFraction, upFraction, canUpshift);
+            int target = automaticTarget(current, speed, outputRpmPerMps, outputRpm,
+                    smoothedThrottle, upDemand, smoothedBrake, canUpshift);
             if (target != current) {
                 if (kind == Kind.MANUAL) {
                     pending = target;
@@ -256,18 +278,24 @@ final class DrivingShiftController {
     }
 
     private int automaticTarget(int current, double speed, double outputRpmPerMps, double outputRpm,
-                                double downFraction, double upFraction, boolean canUpshift) {
+                                double downDemand, double upDemand, double brake, boolean canUpshift) {
         if (gearbox.ratio() <= 0 || !Double.isFinite(speed)
                 || !Double.isFinite(outputRpmPerMps) || outputRpmPerMps <= 0) return current;
 
         double coupledOutputRpm = speed * outputRpmPerMps;
-        for (int gear = 0; gear < current; gear++) {
+        int target = current;
+        for (int gear = current - 1; gear >= 0; gear--) {
             double ratio = gearbox.ratioAt(gear);
-            if (ratio > 0 && coupledOutputRpm * ratio < max * downFraction && allowsGear(gear, outputRpm, true)) {
-                return gear;
-            }
+            if (ratio <= 0) continue;
+            double fromRatio = gearbox.ratioAt(target);
+            double threshold = interpolate(lowDown[target], highDown[target], downDemand);
+            double brakingLimit = max * FULL_BRAKE_DOWNSHIFT_FRACTION * fromRatio / ratio;
+            if (coupledOutputRpm * fromRatio >= interpolate(threshold, brakingLimit, brake)
+                    || !allowsGear(gear, outputRpm, true)) break;
+            target = gear;
         }
-        if (canUpshift && coupledOutputRpm * gearbox.ratio() >= max * upFraction) {
+        if (target != current) return target;
+        if (canUpshift && coupledOutputRpm * gearbox.ratio() >= interpolate(lowUp[current], highUp[current], upDemand)) {
             for (int gear = current + 1; gear < gearbox.gearCount(); gear++) {
                 if (gearbox.ratioAt(gear) > 0 && allowsGear(gear, outputRpm, true)) return gear;
             }
@@ -279,8 +307,20 @@ final class DrivingShiftController {
         return Math.max(0, (input - SHIFT_PEDAL_DEADZONE) / (1 - SHIFT_PEDAL_DEADZONE));
     }
 
-    private static double upshiftFraction(double demand) {
-        return LIGHT_UPSHIFT_FRACTION + (FULL_UPSHIFT_FRACTION - LIGHT_UPSHIFT_FRACTION) * demand;
+    private static double interpolate(double low, double high, double demand) {
+        return low + (high - low) * demand;
+    }
+
+    private double shiftPoint(Object value, int slot, double fallback) {
+        if (value instanceof List<?> points) value = slot < points.size() ? points.get(slot) : null;
+        return value instanceof Number n && n.doubleValue() > 0 && n.doubleValue() <= max
+                ? n.doubleValue() : fallback;
+    }
+
+    private double downPoint(Object value, int slot, double lowerUp, double scale) {
+        // Keep the post-downshift RPM below the lower gear's upshift point.
+        double limit = (lowerUp - Math.min(max * SHIFT_HYSTERESIS, lowerUp * .2)) * scale;
+        return Math.min(limit, shiftPoint(value, slot, limit));
     }
 
     private boolean allowsGear(int target, double outputRpm, boolean protect) {
@@ -309,10 +349,11 @@ final class DrivingShiftController {
 
     private double launchPedal(boolean running, double rpm, double coupledRpm, double driverThrottle) {
         if (!running || gearbox.ratio() == 0) return 1;
-        if (coupledRpm >= idle * ROLLING_LOCK_IDLE_FACTOR) return 0;
-        if (driverThrottle <= LAUNCH_INPUT) return 1 - Math.clamp((coupledRpm - idle) / (idle * (ROLLING_LOCK_IDLE_FACTOR - 1)), 0, 1);
-        double engagement = Math.clamp((rpm - launchStart) / Math.max(1, launchTarget - launchStart), 0, 1);
-        return 1 - Math.max(LAUNCH_ENGAGEMENT_FLOOR, engagement);
+        double rolling = Math.clamp((Math.min(rpm, coupledRpm) - idle)
+                / Math.max(1, idle * (ROLLING_LOCK_IDLE_FACTOR - 1)), 0, 1);
+        double launch = driverThrottle <= LAUNCH_INPUT ? 0
+                : Math.clamp((rpm - launchStart) / Math.max(1, launchTarget - launchStart), 0, 1);
+        return 1 - Math.max(rolling, launch);
     }
 
     private static double positiveSetting(Map<String, Object> values, String name, double fallback) {

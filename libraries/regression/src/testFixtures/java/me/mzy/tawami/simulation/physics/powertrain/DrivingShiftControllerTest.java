@@ -10,6 +10,38 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DrivingShiftControllerTest {
+    @Test void launchReleasesUnderLoadAndRecoversEvenWithFastWheels() {
+        var c = controller(Kind.MANUAL, Map.of());
+        gears.select(2);
+        step(c, .3, -1, 0, .6f, 0, 1700, 0, 0, 0, 0);
+        assertEquals(0, c.pedal);
+        step(c, .04, -1, 0, .6f, 0, 760, 500, 5, 0, 0);
+        assertEquals(1, c.pedal);
+        step(c, .3, -1, 0, .6f, 0, 850, 0, 0, 0, 0);
+        assertEquals(1, c.pedal);
+        step(c, .05, -1, 0, .6f, 0, 1700, 0, 0, 0, 0);
+        assertEquals(.75, c.pedal, .001);
+    }
+
+    @Test void authoredPointsUseCurrentForwardGearAndThrottle() {
+        var c = controller(Kind.AT, Map.of("lowShiftUpRPM", List.of(0, 0, 2700, 3900),
+                "highShiftUpRPM", 4800, "lowShiftDownRPM", List.of(0, 0, 0, 1100),
+                "highShiftDownRPM", 2600, "transmissionGearChangeDelay", 0));
+        gears.select(2);
+        drive(c, .5, .1f, 0, 8.5);
+        assertEquals(3, gears.index());
+        drive(c, .5, .1f, 0, 14);
+        assertEquals(3, gears.index());
+        drive(c, .5, 0, 0, 5);
+        assertEquals(3, gears.index());
+        drive(c, .5, 1, 0, 10);
+        assertEquals(2, gears.index());
+        drive(c, .5, 1, 0, 13.5);
+        assertEquals(3, gears.index());
+        drive(c, .5, 0, 0, 4);
+        assertEquals(2, gears.index());
+    }
+
     private final ManualGearboxSolver gears = new ManualGearboxSolver(new double[]{-3, 0, 3, 2, 1.2});
 
     @Test void sportUpshiftUsesThrottleAndCoastingCanStillDownshift() {
