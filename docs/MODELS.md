@@ -7,6 +7,11 @@ reproduction of BeamNG internals. Original raw coefficient units remain unknown.
 
 ## Powertrain
 
+Engine torque uses piecewise linear interpolation. Outside the authored torque
+curve domain, available torque is zero. Turbo `engineDef` uses the same boundary
+policy for exhaust drive. These are provisional project conventions. Pressure
+curves retain their endpoint behavior.
+
 The assembled engine's `revLimiterType` selects the project limiter at
 `maxRPM`. `soft` tapers combustion torque near that speed, and `hard` cuts it
 at the threshold. A missing mode uses hard limiting. Unsupported modes such as

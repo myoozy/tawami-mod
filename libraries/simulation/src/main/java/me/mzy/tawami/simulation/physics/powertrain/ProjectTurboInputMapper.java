@@ -87,7 +87,6 @@ public final class ProjectTurboInputMapper {
             for(int n=1;n<q[1].length;n++) supported(q[1][n]>=q[1][n-1],"candidate requires nondecreasing pressurePSI");
             supported(q[1][0]<=0 && q[1][q[1].length-1]>0,"pressurePSI must start nonpositive and reach positive pressure");
             for(double value:e[1]) require(value>=0,"negative exhaust factor");
-            supported(e[0][e[0].length-1]>=maxRPM,"engineDef does not cover engine maxRPM");
             if(!scheduled) {
                 supported(!(turbo.get("wastegateStart") instanceof List<?>) && !(turbo.get("wastegateLimit") instanceof List<?>),
                         "per-gear wastegate requires a gear selector");

@@ -8,6 +8,18 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Equation/domain checks independent of vehicle identity and authored asset copies. */
 class TurboCurveDomainTest {
+    @Test void exhaustDriveIsZeroBeyondAuthoredDomain() {
+        var s=shaft(0,new double[]{0,1000,2000},new double[]{-3,0,20},0);
+        assertTrue(s.supply(6000,100)>0);
+        assertEquals(0,s.supply(Math.nextUp(6000.0),100));
+        var result=me.mzy.tawami.assets.vehicle.PowertrainVehicleAssembler.admitTurbo(List.of(Map.of(
+                "powertrain",List.of(List.of("type","name","inputName","inputIndex"),
+                        List.of("combustionEngine","engine","dummy",0)),
+                "engine",Map.of("maxRPM",7000,"turbocharger","turbo"),
+                "turbo",Map.of("inertia",1,"maxExhaustPower",1000,"pressurePSI",List.of(List.of(0,-3),List.of(2000,20)),
+                        "engineDef",List.of(List.of(0,1,1),List.of(6000,1,1))))),Map.of(),"engine");
+        assertEquals(ProjectTurboInputMapper.Status.ADMITTED,result.status(),result.diagnostics().toString());
+    }
     private static final double A=5.902026348688273, K=2.0897944225827487;
     private static final double BETA=12.102414528942916;
     private static ProjectTurboShaftSolver shaft(double friction,double[] rpm,double[] psi,double omega) {

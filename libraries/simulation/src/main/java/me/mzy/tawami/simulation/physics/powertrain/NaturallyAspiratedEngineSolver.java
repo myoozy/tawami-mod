@@ -336,7 +336,9 @@ public final class NaturallyAspiratedEngineSolver {
     }
 
     private static double curveTorque(Parameters parameters, double rpm) {
-        if (rpm <= parameters.rpm[0]) return parameters.torque[0];
+        // Project policy: no authored torque outside the curve domain.
+        if (rpm < parameters.rpm[0] || rpm > parameters.rpm[parameters.rpm.length - 1]) return 0.0;
+        if (rpm == parameters.rpm[0]) return parameters.torque[0];
         for (int i = 1; i < parameters.rpm.length; i++) {
             if (rpm <= parameters.rpm[i]) {
                 double fraction = (rpm - parameters.rpm[i - 1]) / (parameters.rpm[i] - parameters.rpm[i - 1]);

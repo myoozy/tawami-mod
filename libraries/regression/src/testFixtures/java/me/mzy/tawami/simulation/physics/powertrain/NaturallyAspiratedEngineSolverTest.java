@@ -10,6 +10,14 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NaturallyAspiratedEngineSolverTest {
+    @Test void torqueCurveIsLinearInsideAndZeroOutside() {
+        var p=new NaturallyAspiratedEngineSolver.Parameters(1,500,7000,0,0,100,400,200,
+                new double[]{0,1000,2000},new double[]{0,100,60});
+        assertEquals(80,p.torqueAtRpm(1500));
+        assertEquals(60,p.torqueAtRpm(2000));
+        assertEquals(0,p.torqueAtRpm(Math.nextUp(2000.0)));
+        assertEquals(0,p.torqueAtRpm(-1));
+    }
     private static final double RPM_TO_OMEGA = Math.PI / 30.0;
 
     private static NaturallyAspiratedEngineSolver.Parameters parameters(double friction, double viscosity) {

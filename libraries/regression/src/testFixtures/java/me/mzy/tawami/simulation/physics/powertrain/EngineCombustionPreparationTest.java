@@ -109,7 +109,7 @@ class EngineCombustionPreparationTest {
         var limited = state(6001, true);
         p = NaturallyAspiratedEngineSolver.prepare(limited, params, .0005, 1, false, 0);
         assertTrue(p.limiterActive());
-        assertTrue(p.availableBaseTorque() > 0);
+        assertEquals(0, p.availableBaseTorque());
         assertEquals(1, p.actualThrottle());
         assertEquals(0, p.positiveCombustionPower());
         var idling = state(700, true);

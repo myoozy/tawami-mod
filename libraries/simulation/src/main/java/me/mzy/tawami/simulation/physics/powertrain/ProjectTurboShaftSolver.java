@@ -74,7 +74,8 @@ public final class ProjectTurboShaftSolver {
     /** Positive base power already contains opening and combustion reduction. */
     public double supply(double rpm,double positivePower){
         nonnegative(rpm);nonnegative(positivePower);
-        if(rpm>eRPM[eRPM.length-1])throw new IllegalArgumentException("Engine RPM outside authored E domain");
+        // Project policy: exhaust drive is zero outside the authored engineDef domain.
+        if(rpm<eRPM[0] || rpm>eRPM[eRPM.length-1])return 0;
         double value=driveScale*sample(eRPM,eThird,rpm)*positivePower/100000;
         finite(value);return value;
     }
