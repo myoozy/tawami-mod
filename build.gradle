@@ -22,7 +22,7 @@ tasks.register('verifyDistribution') {
                     if (name == 'assets/tawami/shaders/softbody_transform.vsh') shaderFound = true
                     if (name.startsWith('META-INF/jars/') && name.endsWith('.jar')) {
                         if (name.contains('regression')) throw new GradleException('Test fixtures in distribution')
-                        ['simulation', 'vehicle-assets', 'vehicle-visuals'].each { library ->
+                        ['simulation', 'vehicle-assets', 'vehicle-visuals', 'msgpack-core', 'aircompressor'].each { library ->
                             if (name.tokenize('/').last().startsWith(library + '-')) libraries.add(library)
                         }
                         inspect(new java.util.zip.ZipInputStream(new ByteArrayInputStream(input.readAllBytes())), name)
@@ -31,7 +31,7 @@ tasks.register('verifyDistribution') {
             } finally { input.close() }
         }
         inspect(new java.util.zip.ZipInputStream(new FileInputStream(artifact)), artifact.name)
-        if (libraries.size() != 3 || !shaderFound) throw new GradleException('Missing production libraries or shader')
+        if (libraries.size() != 5 || !shaderFound) throw new GradleException('Missing production libraries, codecs or shader')
         new java.util.zip.ZipFile(artifact).withCloseable { jar ->
             def metadata = new groovy.json.JsonSlurper().parse(jar.getInputStream(jar.getEntry('fabric.mod.json')))
             if (metadata.id != 'tawami' || metadata.name != 'Tawami') throw new GradleException('Incorrect mod identity')

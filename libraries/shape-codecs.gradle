@@ -1,0 +1,2 @@
+// Shared by the portable loader, synthetic fixture writer and Fabric jar-in-jar packaging.
+ext.shapeCodecs = ['org.msgpack:msgpack-core:0.9.12', 'io.airlift:aircompressor:2.0.3']

@@ -16,8 +16,9 @@ minecraft/mc-1.21/fabric/           current game and loader integration
 Dependencies are `vehicle-assets -> simulation` and
 `vehicle-visuals -> vehicle-assets`; Fabric consumes all three. Shared libraries
 explicitly declare ordinary dependencies rather than borrowing MC's classpath.
-They do not apply Loom or resolve Minecraft. The visuals library uses
-Assimp/OpenGL; graphics backend independence is not claimed. `verifyBoundaries`
+They do not apply Loom or resolve Minecraft. The visuals library uses pure Java
+mesh readers and OpenGL. Fabric nests the MessagePack and Zstd codecs listed in
+`libraries/shape-codecs.gradle`. `verifyBoundaries`
 rejects Minecraft/Fabric dependencies in shared production sources. Shared packages
 use `me.mzy.tawami.simulation.*`, `me.mzy.tawami.assets.*` and
 `me.mzy.tawami.visuals.*`; Fabric integration uses `me.mzy.tawami.minecraft.*`.

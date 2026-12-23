@@ -23,7 +23,7 @@ in [module documentation](docs/MODULES.md).
 ### 1. User-provided vehicle data
 
 Tawami does not include or distribute vehicle data. Testing it needs JBeam,
-DAE, material and texture data that you supply and place under an asset root.
+mesh, material and texture data that you supply and place under an asset root.
 
 ---
 
@@ -40,6 +40,12 @@ files a vehicle is built from:
   relaxed syntax)
 - `vehicles/<name>/<name>.pc` — the part config, selecting which parts are loaded
 - `vehicles/<name>/<name>.dae` — the COLLADA mesh
+
+For unresolved names Tawami checks user-supplied `.dts` and `.cdae` files
+inside the same asset roots. The v31 reader accepts static triangle lists
+with one ordered mesh per object, translation-only nodes and a body up to
+128 MiB compressed and decoded. It skips legacy DTS, animations, rotated
+nodes and unsupported layouts. It does not generate or update game caches.
 
 Roots, conflict resolution and control bindings all live in a single file,
 `config/tawami.json` — see **Configuration** below. The default root is the
@@ -280,7 +286,7 @@ Working so far:
 10. Configurable driving controls: several keys per action, signed analog axes
     and linear ramp times (see Configuration)
 11. GPU-accelerated skinned mesh rendering:
-    - COLLADA (`.dae`) meshes loaded via Assimp, split by material
+    - Pure Java COLLADA loader with static v31 fallback, split by material
     - textures and material effects loaded from vehicle data
     - partial lighting support; some culling and overlay quirks remain
 12. Physics runs asynchronously on a background thread, decoupled from the

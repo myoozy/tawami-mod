@@ -65,7 +65,9 @@ fabricApi {
 	}
 }
 
+apply from: rootProject.file('libraries/shape-codecs.gradle')
 dependencies {
+    project.shapeCodecs.each { include it }
     implementation "me.mzy.tawami:simulation:${project.mod_version}"
     implementation "me.mzy.tawami:vehicle-assets:${project.mod_version}"
     implementation "me.mzy.tawami:vehicle-visuals:${project.mod_version}"

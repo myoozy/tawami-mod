@@ -77,6 +77,7 @@ public class DaeMeshLoader {
     /** Cached candidate list and scan state for one namespace. */
     static final class NamespaceState {
         List<ResolvedEntry> candidates;
+        final List<ResolvedEntry> binary = new ArrayList<>();
         final Set<String> missing = new HashSet<>();
         /** entryName of every candidate already imported. */
         final Set<String> imported = new HashSet<>();
@@ -137,7 +138,7 @@ public class DaeMeshLoader {
         activeRoots = List.copyOf(assetRoots);
         // Retry failed reads on the next load, never once per render lookup.
         NamespaceState common = NAMESPACE_STATE.computeIfAbsent(COMMON, key -> new NamespaceState());
-        common.candidates = candidateMeshes(COMMON);
+        common.candidates = candidateMeshes(COMMON, common);
         common.missing.clear();
         common.namesByEntry.clear();
         VEHICLE_REF_COUNT.merge(namespace, 1, Integer::sum);
@@ -161,6 +162,7 @@ public class DaeMeshLoader {
             }
         }
         attributeAll(COMMON, pending, common);
+        binaryFallback(namespace, pending);
 
         unattributed.clear();
         unattributed.addAll(pending);
@@ -169,7 +171,7 @@ public class DaeMeshLoader {
     }
 
     /**
-     * Names no {@code .dae} declares. Not necessarily a problem: a visible-mesh table
+     * Names with no resolved provider. A visible-mesh table
      * keeps rows for parts whose mesh is simply absent, and those meshes never
      * rendered. It is reported because the other explanation is that the name index
      * reads a name differently than the COLLADA loader does, which would drop a real mesh.
@@ -191,7 +193,7 @@ public class DaeMeshLoader {
             shown.append(name);
             printed++;
         }
-        System.err.println("  [dae] " + unattributed.size() + " mesh name(s) declared no provider, "
+        System.err.println("  [mesh] " + unattributed.size() + " mesh name(s) have no usable provider, "
                 + "so they will not render: " + shown);
     }
 
@@ -207,7 +209,7 @@ public class DaeMeshLoader {
                 summary.append(", ");
             }
             summary.append(ns).append(" imported ").append(state.imported.size())
-                    .append('/').append(state.candidates.size());
+                    .append('/').append(state.candidates.size() + state.binary.size());
         }
         return summary.length() == 0 ? "no candidates scanned" : summary.toString();
     }
@@ -271,6 +273,7 @@ public class DaeMeshLoader {
         Set<String> pending = new LinkedHashSet<>();
         pending.add(meshName);
         attributeAll(COMMON, pending, stateFor(COMMON));
+        binaryFallback(namespace, pending);
         if (!pending.isEmpty()) {
             unattributed.add(meshName);
         }
@@ -385,21 +388,60 @@ public class DaeMeshLoader {
         NamespaceState state = NAMESPACE_STATE.get(namespace);
         if (state == null) {
             state = new NamespaceState();
-            state.candidates = candidateMeshes(namespace);
+            state.candidates = candidateMeshes(namespace, state);
             NAMESPACE_STATE.put(namespace, state);
         }
         return state;
     }
 
-    private static List<ResolvedEntry> candidateMeshes(String namespace) {
+    private static List<ResolvedEntry> candidateMeshes(String namespace, NamespaceState state) {
+        state.binary.clear();
         List<ResolvedEntry> candidates = new ArrayList<>();
         for (ResolvedEntry entry : AssetScanner.INSTANCE.scan(activeRoots, namespace).entries()) {
             // logicalPath() is the lowercased dedupe key, so this is case-insensitive.
             if (entry.logicalPath().endsWith(".dae")) {
                 candidates.add(entry);
+            } else if (entry.logicalPath().endsWith(".dts") || entry.logicalPath().endsWith(".cdae")) {
+                state.binary.add(entry);
             }
         }
         return candidates;
+    }
+
+    // Both DAE scopes get first choice. Only inspect binary headers for actual misses.
+    private static void binaryFallback(String namespace, Set<String> pending) {
+        if (pending.isEmpty()) return;
+        if (!COMMON.equals(namespace)) importBinary(namespace, pending);
+        if (!pending.isEmpty()) importBinary(COMMON, pending);
+    }
+
+    private static void importBinary(String namespace, Set<String> pending) {
+        NamespaceState state = stateFor(namespace);
+        for (ResolvedEntry entry : state.binary) {
+            if (pending.isEmpty()) return;
+            String key = entry.entryName();
+            if (state.imported.contains(key)) continue;
+            try {
+                Set<String> names = state.namesByEntry.get(key);
+                if (names == null) {
+                    try (InputStream input = entry.open()) {
+                        names = BinaryShapeLoader.names(input);
+                    }
+                    state.namesByEntry.put(key, names);
+                }
+                if (Collections.disjoint(names, pending)) continue;
+                try (InputStream input = entry.open()) {
+                    BinaryShapeLoader.parse(input).forEach((name, geometry) -> {
+                        if (!isCached(namespace, name)) MESH_CACHE.put(namespace + ":" + name, geometry);
+                    });
+                }
+                state.imported.add(key);
+                pending.removeIf(name -> MESH_CACHE.containsKey(namespace + ":" + name));
+            } catch (Exception failure) {
+                state.namesByEntry.put(key, Set.of());
+                System.err.println("Skipping binary shape " + entry.sourceAddress() + " (" + failure.getMessage() + ")");
+            }
+        }
     }
 
     /**
@@ -421,6 +463,7 @@ public class DaeMeshLoader {
             if (state != null) {
                 state.imported.clear();
                 state.missing.clear();
+                state.namesByEntry.clear();
             }
         } else {
             VEHICLE_REF_COUNT.put(targetVehicleName, count);

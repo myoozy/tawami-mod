@@ -454,3 +454,64 @@ KinetiForgeVehicles GetTorqueSpringModel. The method-level attribution remains i
 ImplicitCouplingSolver.java. Copyright Zhengyi Miao; the MIT permission and
 disclaimer text is reproduced in LICENSE. This is separate from historical
 BeamNG-derived device implementations, which are excluded.
+
+## MessagePack for Java
+
+- Component: `org.msgpack:msgpack-core:0.9.12`
+- Source at the published version: <https://github.com/msgpack/msgpack-java/tree/v0.9.12>
+- Upstream notice: <https://github.com/msgpack/msgpack-java/blob/v0.9.12/NOTICE>
+- License: Apache License 2.0, reproduced in full above under Draco native library.
+
+MessagePack for Java is credited to its contributors. The upstream NOTICE also
+credits Google Guava (Apache 2.0) and sbt-extras by Paul Phillips (BSD).
+These upstream project notices are retained for attribution. The core artifact
+has no third-party runtime dependencies. See the upstream notice for the scope
+of these credits.
+
+## Aircompressor
+
+- Component: `io.airlift:aircompressor:2.0.3`
+- Source at the published version: <https://github.com/airlift/aircompressor/tree/2.0.3>
+- Upstream notice: <https://github.com/airlift/aircompressor/blob/2.0.3/notice.md>
+- License: Apache License 2.0, reproduced in full above under Draco native library.
+
+Aircompressor is credited to Airlift and its contributors. The upstream
+Snappy attribution and license follow.
+
+```text
+Snappy Copyright Notices
+
+Copyright 2011 Dain Sundstrom
+dain@iq80.com
+Copyright 2011, Google Inc.
+opensource@google.com
+
+Snappy License
+
+Copyright 2011, Google Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+* Redistributions of source code must retain the above copyright notice,
+  this list of conditions and the following disclaimer.
+* Redistributions in binary form must reproduce the above copyright
+  notice, this list of conditions and the following disclaimer in the
+  documentation and/or other materials provided with the distribution.
+* Neither the name of Google Inc. nor the names of its contributors may
+  be used to endorse or promote products derived from this software without
+  specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```

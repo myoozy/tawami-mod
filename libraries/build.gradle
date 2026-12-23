@@ -1,4 +1,5 @@
 plugins { id 'base' }
+apply from: 'shape-codecs.gradle'
 
 def sharedProperties = new Properties()
 file('../gradle.properties').withInputStream { sharedProperties.load(it) }
@@ -47,6 +48,7 @@ project(':vehicle-assets') {
 }
 project(':vehicle-visuals') {
     dependencies {
+        rootProject.shapeCodecs.each { implementation it }
         api project(':vehicle-assets')
         api 'org.lwjgl:lwjgl:3.3.3'
         api 'org.lwjgl:lwjgl-opengl:3.3.3'
@@ -56,6 +58,7 @@ project(':regression') {
     apply plugin: 'java-test-fixtures'
     dependencies {
         testFixturesApi project(':vehicle-visuals')
+        rootProject.shapeCodecs.each { testFixturesImplementation it }
         testFixturesImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
         testFixturesImplementation 'org.lwjgl:lwjgl-glfw:3.3.3'
         testImplementation project(':vehicle-visuals')
