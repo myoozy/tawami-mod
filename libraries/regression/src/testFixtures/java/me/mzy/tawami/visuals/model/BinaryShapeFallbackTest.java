@@ -62,7 +62,8 @@ class BinaryShapeFallbackTest {
             vector(p, 12, floats(0,0,1, 0,0,1, 0,0,1));
             vector(p, 1, new byte[0]);
             vector(p, 12, ints(0, 3, material));
-            vector(p, 4, ints(0, 1, index));
+            // Clockwise on disk, with an authored +Z normal.
+            vector(p, 4, ints(0, index, 1));
             vector(p, 1, new byte[0]);
             p.packInt(3).packInt(0);
             p.packInt(0).packInt(1).packString("synthetic_mat");
@@ -97,6 +98,8 @@ class BinaryShapeFallbackTest {
                 var geometry = DaeMeshLoader.resolveMesh(ns, "synthetic_triangle");
                 assertNotNull(geometry, extension);
                 assertEquals(3, geometry.indexCount);
+                assertArrayEquals(new int[]{0, 1, 2}, geometry.indices);
+                assertArrayEquals(new float[]{0,0,1, 0,0,1, 0,0,1}, geometry.normals);
             } finally {
                 DaeMeshLoader.releaseVehicleModels(ns);
             }

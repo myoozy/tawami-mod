@@ -200,6 +200,13 @@ final class BinaryShapeLoader {
             end += size;
         }
         check(end == elements.length, "Incomplete triangle coverage");
+        // v31 triangle lists wind opposite to COLLADA for the same positions and
+        // normals. Reverse each face once, keeping the material ranges intact.
+        for (int i = 0; i < elements.length; i += 3) {
+            int second = elements[i + 1];
+            elements[i + 1] = elements[i + 2];
+            elements[i + 2] = second;
+        }
         return new Mesh(name, node, vertices.floats(n, 3), normals.floats(n, 3), uv.floats(n, 2),
                 elements, List.copyOf(parts));
     }
