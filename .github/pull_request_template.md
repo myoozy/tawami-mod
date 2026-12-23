@@ -16,5 +16,6 @@
 列出参考资料和复用代码的许可证。大量使用 AI 时，说明它做了什么、你如何核验。没有可填“无”。 -->
 
 - [ ] I can explain the change, its impact and how I checked it. / 我能解释改动、影响和验证结果。
-- [ ] I identified any reused code or assets and confirmed I can share them under the stated terms. / 如有复用代码或资源，我已说明来源并确认有权按所列许可分享。
+- [ ] I identified any reused code and confirmed I can share it under the stated terms. / 如有复用代码，我已说明来源并确认有权按所列许可分享。
+- [ ] I included no BeamNG or third-party asset fragments. Test data and names are synthetic. / 未夹带任何 BeamNG 或第三方资产片段，测试数据和名称均为虚构。
 - [ ] I excluded unrelated changes, release edits and third-party assets. / 已排除无关改动、未经要求的发布修改和第三方资源。

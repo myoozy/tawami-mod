@@ -52,6 +52,12 @@ Already mixed several features? Keep your original branch. Start a fresh branch 
 
 Read [Source provenance](SOURCE_PROVENANCE.md) and [repository instructions](AGENTS.md). Use original implementations, public documentation and black-box observations. Do not consult BeamNG implementation code or retired source-derived adaptations, including through AI tools. Identify external references and licenses for any reused code. Preserve notices. Keep third-party vehicle assets, caches and private data out of commits and issue attachments.
 
+Never copy BeamNG or third-party assets into either repository, even a single
+row of a torque curve or a material JSON snippet. Use self-contained synthetic
+tests with invented names. Check for original filenames and local paths before
+submitting. New real-asset checks belong in the research project, where scripts
+read local originals in place without copying or extracting them to disk.
+
 ## AI-Assisted Code
 
 AI tools are welcome for both writing and reviewing code. You remain responsible for what you submit. Be ready to explain the design, its impact and how you tested it, and to address review feedback. If AI contributed substantially, describe what it did and how you checked the result.
@@ -72,5 +78,7 @@ Maintainer review time is limited. PRs that bundle too many changes, touch core 
 4. **自己验证。** 代码改动用 Java 21 运行 `./gradlew check`（PowerShell 用 `.\gradlew.bat check`），已包含发布包检查。写明游戏内测试步骤、结果和未测部分。只改文档时检查链接和示例即可。
 5. **AI 辅助。** 欢迎用 AI 编写和审查代码。你对提交的改动负责，需要能解释设计、影响和验证结果，并配合解决审查发现的问题。大量使用 AI 时，请说明它做了什么、你如何核验。
 6. **说明来源。** 请读[来源记录](SOURCE_PROVENANCE.md)和[仓库说明](AGENTS.md)。可依据公开文档和黑盒观察自行实现。请勿自行或通过 AI 查阅 BeamNG 实现源码或已退役的源码衍生实现。列出外部参考和复用代码的许可证，保留原有声明。不要提交或上传第三方车辆资源、缓存或私人数据。
+
+7. **资产片段也不能复制。** 两个仓库都禁止放入 BeamNG 或第三方资产，哪怕只是一行扭矩数据或一段材质 JSON。测试使用自给自足的合成数据，车辆、零件、节点、材质和网格均用虚构名称。提交前检查原车文件名和本机路径。新增真车测试脚本放在研究项目中，只读访问本机原文件或压缩包，不复制、不解压落盘。
 
 范围过大或未经审查的 PR 可能暂停或关闭。可以保留原分支，按[第一次提交 PR](#first-pr--第一次提交-pr) 的步骤拆分后重提。

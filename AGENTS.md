@@ -11,11 +11,20 @@ read docs/MODELS.md. Keep documentation brief and tied to actual behavior.
 Do not consult BeamNG implementation source, retired adaptations, or source-derived
 device implementations. Use original design, mathematics, public documentation,
 compatible user data and black-box observations. Preserve applicable copyright,
-license notices and SOURCE_PROVENANCE.md. Do not bundle third-party vehicle assets.
+license notices and SOURCE_PROVENANCE.md.
 
-Use the checked-in Gradle wrapper, Java 21 and local validation. Unit tests must
-not require private research archives. Asset-dependent checks are optional and
-must use explicitly supplied local data. Never commit those assets or game caches.
+Use the checked-in Gradle wrapper, Java 21 and local validation.
+
+Never copy BeamNG or third-party assets into either repository, even in part.
+This includes snippets in code, fixtures, docs, logs and outputs, including
+node coordinates, beam settings, torque curves, gear ratios and material JSON.
+Keep unit and regression fixtures self-contained and entirely synthetic.
+Invent vehicle, part, node, material and mesh names. Before committing tests,
+check for real data, original filenames, identifiers and local paths.
+
+Keep new real-asset checks in tawami-research, even if opt-in. Only the test
+logic belongs there. Read explicitly supplied originals in place, read-only,
+including archive entries. Never stage copies, extracted files or game caches.
 
 Turbo defaults must work through existing compatible fields without per-vehicle
 edits, profiles or manual calibration. Unknown original units remain unknown;
