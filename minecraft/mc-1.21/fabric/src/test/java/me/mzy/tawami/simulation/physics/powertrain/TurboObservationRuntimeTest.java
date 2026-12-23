@@ -244,8 +244,8 @@ class TurboObservationRuntimeTest {
         var raw=inputs.newSolver(3500);
         assertEquals(6000,raw.maxEngineInputRPM());
         assertTrue(Double.isFinite(raw.supply(raw.maxEngineInputRPM(),1)));
-        assertThrows(IllegalArgumentException.class,()->raw.supply(Math.nextUp(raw.maxEngineInputRPM()),1),"direct curve guard remains strict");
-        assertThrows(IllegalArgumentException.class,()->raw.step(.00025,7000,0),"direct solver does not accept out-of-domain RPM");
+        assertEquals(0,raw.supply(Math.nextUp(raw.maxEngineInputRPM()),1));
+        assertDoesNotThrow(()->raw.step(.00025,7000,0));
     }
 
     @Test void overspeedCoastsAndRecoversInRuntimeWithoutChangingMechanicalOutputs() {

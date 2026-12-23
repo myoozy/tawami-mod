@@ -932,7 +932,8 @@ public final class PowertrainSystem implements PowertrainControlPort {
         return n.doubleValue();
     }
     private static double[] curve(Object value, double maxRPM, int column) {
-        if (value instanceof Number n) return column == 0 ? new double[]{0, maxRPM} : new double[]{n.doubleValue(), n.doubleValue()};
+        // A scalar has no authored upper curve boundary.
+        if (value instanceof Number n) return column == 0 ? new double[]{0, Double.MAX_VALUE} : new double[]{n.doubleValue(), n.doubleValue()};
         if (!(value instanceof List<?> rows)) throw new IllegalArgumentException("Missing torque curve");
         int offset = !rows.isEmpty() && rows.getFirst() instanceof List<?> first && !first.isEmpty() && first.getFirst() instanceof String ? 1 : 0;
         double[] result = new double[rows.size() - offset];

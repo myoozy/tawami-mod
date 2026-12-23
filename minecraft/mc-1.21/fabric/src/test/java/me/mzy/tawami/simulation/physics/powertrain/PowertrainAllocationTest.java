@@ -26,7 +26,7 @@ class PowertrainAllocationTest {
         assertEquals(3,p.curvePointCount()); assertEquals(2000,p.curveRpmAt(1));
         assertEquals(200,p.curveTorqueAt(1)); assertEquals(200,p.peakTorque());
         assertEquals(150,p.torqueAtRpm(1000)); assertEquals(150,p.torqueAtRpm(4000));
-        assertEquals(100,p.torqueAtRpm(-100)); assertEquals(100,p.torqueAtRpm(8000));
+        assertEquals(100,p.torqueAtRpm(-100)); assertEquals(0,p.torqueAtRpm(8000));
         var rpm=p.copyRpmCurve(); rpm[1]=0; assertEquals(2000,p.curveRpmAt(1));
         var torque=p.copyTorqueCurve(); torque[1]=0; assertEquals(200,p.curveTorqueAt(1));
         assertThrows(IllegalArgumentException.class,()->p.torqueAtRpm(Double.NaN));
