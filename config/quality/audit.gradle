@@ -1,0 +1,75 @@
+plugins {
+    id 'com.diffplug.spotless' version '7.2.1'
+}
+
+repositories { mavenCentral() }
+configurations { analyzer }
+dependencies {
+    analyzer 'net.sourceforge.pmd:pmd-java:7.17.0'
+    analyzer 'net.sourceforge.pmd:pmd-cli:7.17.0'
+}
+
+def repo = projectDir
+def reports = new File(repo, 'build/reports/quality')
+def sources = ['libraries/*/src', 'minecraft/*/*/src']
+def scopes = [production: ['main', 'client'], tests: ['test', 'testFixtures']]
+def allJava = files()
+def report = tasks.register('qualityReport') {
+    group = 'verification'
+    doLast { logger.lifecycle("Reports: $reports") }
+}
+
+scopes.each { scope, sets ->
+    def roots = sources.collectMany { path ->
+        sets.collect { name -> "${path}/${name}/java" }
+    }
+    def javaFiles = fileTree(repo) { include roots.collect { it + '/**/*.java' } }
+    allJava.from(javaFiles)
+    def list = new File(reports, "${scope}.txt")
+    def prepare = tasks.register("list${scope.capitalize()}") {
+        doLast {
+            reports.mkdirs()
+            def paths = javaFiles.files.collect { it.absolutePath }.sort()
+            if (!paths) throw new GradleException("No sources for $scope")
+            list.setText(paths.join('\n'), 'UTF-8')
+            logger.lifecycle("$scope: ${paths.size()} Java files")
+        }
+    }
+    [pmd: ['check', '--no-progress', '-R', file('config/quality/rules.xml').absolutePath, '-f', 'html'],
+     cpd: ['cpd', '--minimum-tokens', '100', '--ignore-identifiers', '-f', 'text']].each { tool, options ->
+        def scan = tasks.register("${tool}${scope.capitalize()}", JavaExec) {
+            dependsOn prepare
+            classpath = configurations.analyzer
+            mainClass = 'net.sourceforge.pmd.cli.PmdCli'
+            def output = new File(reports, "${scope}-${tool}." + (tool == 'pmd' ? 'html' : 'txt'))
+            args options + ['--file-list', list.absolutePath, '--no-fail-on-violation', '-r', output.absolutePath]
+        }
+        report.configure { dependsOn scan }
+    }
+}
+
+spotless {
+    java {
+        target allJava
+        googleJavaFormat('1.25.2').aosp()
+    }
+}
+
+// Spotless 7.2.1 stages changed files here without modifying the sources.
+report.configure {
+    dependsOn 'spotlessJava'
+    doLast {
+        def staged = layout.buildDirectory.dir('spotless-clean/spotlessJava').get().asFile
+        def changes = allJava.files.collect { relativePath(it) }.findAll { new File(staged, it).isFile() }.sort()
+        new File(reports, 'format.txt').setText(changes.join('\n'), 'UTF-8')
+        def lines = ["Formatting differences: ${changes.size()} files"]
+        scopes.keySet().each { scope ->
+            def groups = new File(reports, "${scope}-cpd.txt").readLines('UTF-8').count { it.startsWith('Found a ') }
+            def findings = new File(reports, "${scope}-pmd.html").getText('UTF-8').count('<td align="center">')
+            lines << "$scope: $groups duplicate groups, $findings PMD findings"
+        }
+        def summary = lines.join('\n')
+        new File(reports, 'summary.txt').setText(summary, 'UTF-8')
+        logger.lifecycle(summary)
+    }
+}

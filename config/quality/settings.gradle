@@ -1,0 +1,4 @@
+rootProject.name = 'tawami-quality'
+include 'audit'
+project(':audit').projectDir = file('../..')
+project(':audit').buildFileName = 'config/quality/audit.gradle'

@@ -1,0 +1,8 @@
+<ruleset name="Tawami" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">
+    <description>Review candidates for maintenance.</description>
+    <rule ref="category/java/design.xml/GodClass"/>
+    <rule ref="category/java/design.xml/CognitiveComplexity"/>
+    <rule ref="category/java/design.xml/CyclomaticComplexity"/>
+    <rule ref="category/java/design.xml/ExcessiveParameterList"/>
+    <rule ref="category/java/design.xml/CouplingBetweenObjects"/>
+</ruleset>

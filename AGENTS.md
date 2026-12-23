@@ -35,3 +35,13 @@ models or training merely to reduce an already acceptable residual.
 For collision, internal-force or turbo performance work, read the matching topic
 brief under ../tawami-research/docs/knowledge/ first: it records what was already
 tried and rejected. Documentation only; main builds stay independent of that repo.
+
+Run optional read-only checks with `gradlew.bat -p config/quality qualityReport`
+on Java 21. See `build/reports/quality/summary.txt` and the adjacent reports.
+After dependencies are cached, add `--offline`. Production and test sources
+are scanned separately. CPD ignores identifier names (100-token minimum).
+Review matches and PMD warnings in context before refactoring. Compare reports
+before and after a change if you need to isolate new findings.
+Use `spotlessCheck` in the same build for strict formatting checks.
+`spotlessApply` rewrites production and test sources across the repository.
+Keep bulk formatting separate from functional changes.
