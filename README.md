@@ -363,6 +363,17 @@ respective owners.
 
 ---
 
+## Contributors
+
+Thanks to everyone who has contributed code, testing, and feedback to Tawami:
+
+- [露暮怡Lumyi (`@HyphenZero1145`)](https://github.com/HyphenZero1145)
+- [Lunarise (`@Lunarise-Official`)](https://github.com/Lunarise-Official)
+
+Special thanks to our QQ community testers for helping test builds across different environments.
+
+---
+
 ## License
 
 Copyright (C) 2026 M1AO.
