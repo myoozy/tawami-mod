@@ -7,7 +7,9 @@ import me.mzy.tawami.assets.material.MaterialDefinition;
 import me.mzy.tawami.assets.material.MaterialLibrary;
 import me.mzy.tawami.assets.material.MaterialRenderPlan;
 import me.mzy.tawami.assets.material.MaterialRenderPlanner;
+import me.mzy.tawami.assets.material.RgbaColor;
 import me.mzy.tawami.assets.material.TextureResource;
+import me.mzy.tawami.assets.material.VehiclePaintColor;
 import me.mzy.tawami.visuals.model.FlexbodyBindingUtil;
 import me.mzy.tawami.simulation.physics.FlexbodyContainer;
 import me.mzy.tawami.simulation.physics.SoftBodyVehicle;
@@ -132,7 +134,8 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
             Matrix4f projection = RenderSystem.getProjectionMatrix();
 
             if (!FlexbodyGpuStore.pipelineFor(flex).getSubMeshRanges().isEmpty()) {
-                renderSubMeshes(vehicle, flex, modelView, projection, packedLight);
+                RgbaColor paintOverride = VehiclePaintColor.parse(entity.getPaintColor());
+                renderSubMeshes(vehicle, flex, modelView, projection, packedLight, paintOverride);
             } else {
                 // No per-material ranges computed: draw the whole mesh against the
                 // shared white fallback texture, which is always a valid Sampler0.
@@ -195,12 +198,12 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
      * back-to-front, blended). Only cutout ranges discard low-alpha texels.
      */
     private void renderSubMeshes(SoftBodyVehicle vehicle, FlexbodyContainer flex, Matrix4f modelView,
-                                 Matrix4f projection, int packedLight) {
+                                 Matrix4f projection, int packedLight, RgbaColor paintOverride) {
         List<RangeDraw> opaqueCutout = new ArrayList<>();
         List<RangeDraw> translucent = new ArrayList<>();
         for (SubMeshRange range : FlexbodyGpuStore.pipelineFor(flex).getSubMeshRanges()) {
             MaterialDefinition material = resolveMaterial(vehicle, flex, range);
-            MaterialRenderPlan plan = MaterialRenderPlanner.plan(material);
+            MaterialRenderPlan plan = VehiclePaintColor.applyTo(MaterialRenderPlanner.plan(material), paintOverride);
             if (plan.mode() == MaterialRenderPlan.RenderMode.TRANSLUCENT) {
                 translucent.add(new RangeDraw(range, plan, material));
             } else {

@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "tawami:item/vehicle_spawner_body",
+    "layer1": "tawami:item/vehicle_spawner_overlay"
+  }
+}

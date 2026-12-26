@@ -11,6 +11,9 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VehicleCatalogTest {
     @TempDir
@@ -60,6 +63,37 @@ class VehicleCatalogTest {
         VehicleCatalog catalog = VehicleCatalog.scan(List.of(mods.toFile(), vehicles.toFile()));
         assertEquals(List.of("ccf"), catalog.vehicleNames());
         assertEquals(List.of("Base.pc", "MyTune.pc"), catalog.pcFiles("ccf"));
+    }
+
+    @Test
+    void resolvesDefaultAndPerConfigPreviewsSkippingMaterialTextures() throws IOException {
+        Path pack = tempDir.resolve("synthetic-pack");
+        write(pack.resolve("vehicles/synth_sedan/synth_sedan.jbeam"));
+        write(pack.resolve("vehicles/synth_sedan/base.pc"));
+        write(pack.resolve("vehicles/synth_sedan/sport.pc"));
+        write(pack.resolve("vehicles/synth_sedan/default.png"));
+        write(pack.resolve("vehicles/synth_sedan/sport.jpg"));
+        write(pack.resolve("vehicles/synth_sedan/body.color.png"));
+        write(pack.resolve("vehicles/synth_sedan/textures/nested_only.png"));
+
+        write(pack.resolve("vehicles/synth_coupe/synth_coupe.jbeam"));
+        write(pack.resolve("vehicles/synth_coupe/body.normal.png"));
+
+        VehicleCatalog catalog = VehicleCatalog.scan(List.of(tempDir.toFile()));
+
+        ResolvedEntry defaultPreview = catalog.defaultPreview("synth_sedan");
+        assertNotNull(defaultPreview);
+        assertTrue(defaultPreview.entryName().endsWith("default.png"));
+
+        ResolvedEntry sportPreview = catalog.configPreview("synth_sedan", "sport.pc");
+        assertNotNull(sportPreview);
+        assertTrue(sportPreview.entryName().endsWith("sport.jpg"));
+
+        ResolvedEntry baseFallback = catalog.configPreview("synth_sedan", "base.pc");
+        assertNotNull(baseFallback);
+        assertTrue(baseFallback.entryName().endsWith("default.png"));
+
+        assertNull(catalog.defaultPreview("synth_coupe"));
     }
 
     private static void add(ZipOutputStream zip, String path) throws IOException {

@@ -1,3 +1,23 @@
 {
-  "key.tawami.physics_trace_toggle": "Start/stop physics trace"
+  "key.tawami.physics_trace_toggle": "Start/stop physics trace",
+  "item.tawami.vehicle_spawner": "Tawami Vehicle",
+  "item.tawami.vehicle_spawner.empty": "Pick a vehicle in the Tawami creative tab",
+  "item.tawami.vehicle_spawner.config": "Config: %s",
+  "item.tawami.vehicle_spawner.paint": "Paint: %s",
+  "item.tawami.vehicle_spawner.use_hint": "Right-click ground to place",
+  "gui.tawami.vehicles.tab": "Tawami Vehicles",
+  "gui.tawami.vehicles.title": "Tawami Vehicles",
+  "gui.tawami.vehicles.search": "Search vehicles...",
+  "gui.tawami.vehicles.back": "< Back",
+  "gui.tawami.vehicles.back_to_inventory": "Back to Inventory",
+  "gui.tawami.vehicles.configs": "Configuration",
+  "gui.tawami.vehicles.default_config": "Default",
+  "gui.tawami.vehicles.paint": "Paint Color",
+  "gui.tawami.vehicles.paint_default": "Default",
+  "gui.tawami.vehicles.paint_placeholder": "#RRGGBB or name",
+  "gui.tawami.vehicles.paint_invalid": "Invalid color",
+  "gui.tawami.vehicles.take_item": "Take Vehicle",
+  "gui.tawami.vehicles.empty": "No vehicles found in configured folders",
+  "gui.tawami.vehicles.config_count": "%s configs",
+  "gui.tawami.vehicles.no_preview": "No Preview"
 }
