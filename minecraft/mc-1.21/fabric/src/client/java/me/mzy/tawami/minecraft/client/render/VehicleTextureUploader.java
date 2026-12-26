@@ -170,9 +170,10 @@ public final class VehicleTextureUploader {
         return opaque && transparentBlack;
     }
 
-    static boolean isTransparentBlack(byte[] rgba) {
-        for (byte channel : rgba) {
-            if (channel != 0) return false;
+    static boolean isTransparentBlack(ByteBuffer rgba) {
+        // Absolute reads leave the cursor ready for the native upload copy.
+        for (int i = rgba.position(); i < rgba.limit(); i++) {
+            if (rgba.get(i) != 0) return false;
         }
         return true;
     }
@@ -200,7 +201,7 @@ public final class VehicleTextureUploader {
             int textureId;
             boolean transparentBlack;
             try {
-                byte[] data = image.copyPixelData();
+                ByteBuffer data = image.readOnlyPixels();
                 transparentBlack = isTransparentBlack(data);
                 textureId = upload(image, data);
             } finally {
@@ -283,14 +284,8 @@ public final class VehicleTextureUploader {
                     + (diffuse == null ? "(flat colour)" : diffuse.describe()) + " + " + opacity.describe(), decodeStart);
 
             long uploadStart = LoadTiming.start();
-            int textureId;
-            try {
-                textureId = upload(image, image.copyPixelData());
-            } finally {
-                // composeDiffuseAndOpacity releases its internal acquires and
-                // returns a caller-owned, uncached image; after upload there is
-                // nothing left to pin or release. Only the GL texture is cached.
-            }
+            // Composition already released its source images. Only the GL texture is cached.
+            int textureId = upload(image, image.readOnlyPixels());
             LoadTiming.logSlowFile("  [texture] upload (composed) "
                     + (diffuse == null ? opacity.describe() : diffuse.describe()), uploadStart);
             String diffOwn = MaterialLibrary.resolveTextureOwnership(diffuse, namespace);
@@ -419,16 +414,13 @@ public final class VehicleTextureUploader {
         }
     }
 
-    private int upload(DecodedImage image, byte[] data) {
+    private int upload(DecodedImage image, ByteBuffer data) {
         int textureId = GL11.glGenTextures();
         int internalFormat = image.isSrgb() ? GL30.GL_SRGB8_ALPHA8 : GL11.GL_RGBA8;
         try {
             bindTextureAndRestore(textureId, () -> {
-                // The upload buffer is sized from the image's own pixel array so
-                // no width*height*4 arithmetic (with its unchecked overflow
-                // risk) decides the allocation.
-
-                ByteBuffer pixels = MemoryUtil.memAlloc(data.length);
+                // Copy directly from the immutable image view into native memory.
+                ByteBuffer pixels = MemoryUtil.memAlloc(data.remaining());
                 try {
                     pixels.put(data);
                     pixels.flip();

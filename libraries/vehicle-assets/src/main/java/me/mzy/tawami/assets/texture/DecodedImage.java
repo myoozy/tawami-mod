@@ -1,5 +1,6 @@
 package me.mzy.tawami.assets.texture;
 
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Objects;
 
@@ -9,7 +10,7 @@ import java.util.Objects;
  * <p>This is the currency of the texture decode/cache layer. It deliberately
  * depends on nothing but the Java standard library: no OpenGL, no Vulkan, no
  * Minecraft {@code NativeImage}, no LWJGL GL APIs. A later renderer backend
- * copies the pixels out with {@link #copyPixelData} and uploads them its own
+ * can read the pixels with {@link #readOnlyPixels()} and upload them its own
  * way.
  *
  * <p><b>Layout contract</b> (documented once, relied on by every consumer):
@@ -29,7 +30,7 @@ import java.util.Objects;
  * </ul>
  *
  * <p>The backing array is private and never exposed directly; external callers
- * get a defensive copy via {@link #copyPixelData()}. Instances are immutable
+ * get a read-only view or a defensive copy. Instances are immutable
  * and safe to share across threads.
  */
 public final class DecodedImage {
@@ -110,6 +111,11 @@ public final class DecodedImage {
      */
     public boolean isSrgb() {
         return srgb;
+    }
+
+    /** A fresh cursor over the packed RGBA bytes, without copying the underlying image. */
+    public ByteBuffer readOnlyPixels() {
+        return ByteBuffer.wrap(rgba).asReadOnlyBuffer();
     }
 
     /**
