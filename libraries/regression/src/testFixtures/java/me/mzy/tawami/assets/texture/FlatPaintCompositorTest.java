@@ -36,6 +36,35 @@ class FlatPaintCompositorTest {
     }
 
     @Test
+    void repeatWrapFiltersBothAxesAndPreservesLayerOrder() {
+        DecodedImage black = DecodedImage.of(4, 4, new byte[4 * 4 * 4], false);
+        byte[] data = new byte[2 * 2 * 4];
+        data[0] = (byte) 255;
+        DecodedImage mask = DecodedImage.of(2, 2, data, false);
+        DecodedImage result = compose(black, mask, true);
+        // The upper left mask texel contributes 3/4 or 1/4 along each axis.
+        assertEquals(143, result.getPixelRgba(0, 0) & 255);
+        assertEquals(48, result.getPixelRgba(3, 0) & 255);
+        assertEquals(48, result.getPixelRgba(0, 3) & 255);
+        assertEquals(16, result.getPixelRgba(3, 3) & 255);
+        assertEquals(0xffffffff, compose(black, mask, false).getPixelRgba(0, 0));
+    }
+
+    @Test
+    void oddWidthUsesFilteredMaskTimesTrimAlphaWhenPaintIsUnderneath() {
+        byte[] data = new byte[3 * 4];
+        data[3] = data[7] = data[11] = (byte) 128;
+        DecodedImage trim = DecodedImage.of(3, 1, data, false);
+        DecodedImage mask = pixels(true, 0, 255);
+        DecodedImage result = compose(trim, mask, false);
+
+        // Repeat wrapping gives coverage 1/6, 1/2, 5/6 before applying trim alpha.
+        assertEquals(0xffeaeaea, result.getPixelRgba(0, 0));
+        assertEquals(0xffbfbfbf, result.getPixelRgba(1, 0));
+        assertEquals(0xff949494, result.getPixelRgba(2, 0));
+    }
+
+    @Test
     void lowerResolutionMaskUsesNormalizedUvAndLinearFiltering() {
         DecodedImage result = compose(pixels(false, 0, 0, 0, 0), pixels(false, 0, 255), true);
         assertEquals(64, result.getPixelRgba(0, 0) & 255);
