@@ -31,10 +31,8 @@ import org.lwjgl.opengl.GL14;
 
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.function.IntSupplier;
 
@@ -50,13 +48,17 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
     private static final Set<String> WARNED_UNRESOLVED_TEXTURES = new HashSet<>();
     private static final Set<String> WARNED_MISSING_OPACITY = new HashSet<>();
 
-    /**
-     * One opaque/cutout or translucent draw: the range, its resolved plan, and
-     * the resolved {@link MaterialDefinition} it was planned from. The material
-     * is retained because the translucent culling decision consults resolved
-     * material provenance (see {@link #isDoubleSidedTranslucentGlass}).
-     */
-    private record RangeDraw(SubMeshRange range, MaterialRenderPlan plan, MaterialDefinition material) {
+    /** Capture the current view depth once and keep the per-range state together during sorting. */
+    record TranslucentDraw(SubMeshRange range, MaterialRenderPlan plan, MaterialDefinition material,
+                           int light, float depth) {
+        TranslucentDraw(SubMeshRange range, MaterialRenderPlan plan, MaterialDefinition material,
+                        int light, Matrix4f modelView) {
+            this(range, plan, material, light, ComputeSkinningPipeline.viewSpaceDepth(modelView, range));
+        }
+
+        static void sortBackToFront(List<TranslucentDraw> draws) {
+            draws.sort((a, b) -> Float.compare(a.depth, b.depth));
+        }
     }
 
     public PhysicsVehicleRenderer(EntityRendererFactory.Context context) {
@@ -90,7 +92,8 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
             return;
         }
 
-        if (!FlexbodyGpuStore.pipelineFor(flex).hasValidOutput()) {
+        ComputeSkinningPipeline pipeline = FlexbodyGpuStore.pipelineFor(flex);
+        if (!pipeline.hasValidOutput()) {
             return;
         }
 
@@ -133,9 +136,9 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
             modelView.mul(vehicleTransform);
             Matrix4f projection = RenderSystem.getProjectionMatrix();
 
-            if (!FlexbodyGpuStore.pipelineFor(flex).getSubMeshRanges().isEmpty()) {
+            if (!pipeline.getSubMeshRanges().isEmpty()) {
                 RgbaColor paintOverride = VehiclePaintColor.parse(entity.getPaintColor());
-                renderSubMeshes(vehicle, flex, modelView, projection, packedLight, paintOverride);
+                renderSubMeshes(vehicle, flex, pipeline, modelView, projection, packedLight, paintOverride);
             } else {
                 // No per-material ranges computed: draw the whole mesh against the
                 // shared white fallback texture, which is always a valid Sampler0.
@@ -146,7 +149,7 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
                 try {
                     RenderSystem.setShaderTexture(0, VehicleTextureUploader.INSTANCE.getWhiteTexture());
                     RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-                    FlexbodyGpuStore.pipelineFor(flex).draw(modelView, projection, RenderSystem.getShader(), packedLight);
+                    pipeline.draw(modelView, projection, RenderSystem.getShader(), packedLight);
                 } finally {
                     RenderSystem.setShaderColor(prevR, prevG, prevB, prevA);
                     RenderSystem.setShaderTexture(0, previousTexture0);
@@ -197,43 +200,33 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
      * index order, with depth writes on) and a translucent pass (drawn last,
      * back-to-front, blended). Only cutout ranges discard low-alpha texels.
      */
-    private void renderSubMeshes(SoftBodyVehicle vehicle, FlexbodyContainer flex, Matrix4f modelView,
-                                 Matrix4f projection, int packedLight, RgbaColor paintOverride) {
-        List<RangeDraw> opaqueCutout = new ArrayList<>();
-        List<RangeDraw> translucent = new ArrayList<>();
-        for (SubMeshRange range : FlexbodyGpuStore.pipelineFor(flex).getSubMeshRanges()) {
+    private void renderSubMeshes(SoftBodyVehicle vehicle, FlexbodyContainer flex, ComputeSkinningPipeline pipeline,
+                                 Matrix4f modelView, Matrix4f projection, int packedLight,
+                                 RgbaColor paintOverride) {
+        List<TranslucentDraw> translucent = new ArrayList<>();
+        boolean cutout = false;
+        for (SubMeshRange range : pipeline.getSubMeshRanges()) {
             MaterialDefinition material = resolveMaterial(vehicle, flex, range);
             MaterialRenderPlan plan = VehiclePaintColor.applyTo(MaterialRenderPlanner.plan(material), paintOverride);
             if (plan.mode() == MaterialRenderPlan.RenderMode.TRANSLUCENT) {
-                translucent.add(new RangeDraw(range, plan, material));
-            } else {
-                opaqueCutout.add(new RangeDraw(range, plan, material));
+                translucent.add(new TranslucentDraw(range, plan, material, packedLight, modelView));
+                continue;
             }
-        }
 
-        // The pass enabled culling for everything; a declared double-sided shell has to
-        // relax it for its own range, or a grille is invisible from one side.
-        Set<String> meshMaterialNames = collectMeshMaterialNames(flex);
-        boolean cutout = false;
-        for (RangeDraw draw : opaqueCutout) {
-            // Opaque diffuse alpha may encode a layer mask. Keep the original texture
-            // available to other ranges that genuinely need transparency.
-            if (cutout != draw.plan().alphaTested()) {
-                cutout = draw.plan().alphaTested();
+            // Opaque and cutout ranges already arrive in draw order.
+            if (cutout != plan.alphaTested()) {
+                cutout = plan.alphaTested();
                 if (cutout) RenderSystem.setShader(GameRenderer::getRenderTypeEntityCutoutProgram);
                 else RenderSystem.setShader(GameRenderer::getRenderTypeEntitySolidProgram);
             }
-            boolean doubleSided = isDoubleSided(draw.range().materialName, meshMaterialNames, draw.material());
-            if (doubleSided) {
-                RenderSystem.disableCull();
-            }
-            drawRangeWithPlan(flex, draw, modelView, projection, packedLight);
-            if (doubleSided) {
-                RenderSystem.enableCull();
-            }
+            boolean doubleSided = isDoubleSided(range.materialName, pipeline.meshMaterialNames(), material);
+            if (doubleSided) RenderSystem.disableCull();
+            int textureId = resolveSampler0TextureId(flex, range, plan);
+            pipeline.drawRange(range, textureId, plan, modelView, projection, RenderSystem.getShader(), packedLight);
+            if (doubleSided) RenderSystem.enableCull();
         }
         if (!translucent.isEmpty()) {
-            drawTranslucentRanges(flex, translucent, modelView, projection, packedLight);
+            drawTranslucentRanges(flex, pipeline, translucent, modelView, projection);
         }
     }
 
@@ -264,19 +257,11 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
      * of back-to-front sort order. Every piece of GL state is read back first
      * and restored afterwards, even on failure.
      */
-    private void drawTranslucentRanges(FlexbodyContainer flex, List<RangeDraw> draws,
-                                       Matrix4f modelView,
-                                       Matrix4f projection, int packedLight) {
-        List<SubMeshRange> ranges = new ArrayList<>(draws.size());
-        Map<SubMeshRange, MaterialRenderPlan> planByRange = new IdentityHashMap<>();
-        Map<SubMeshRange, MaterialDefinition> materialByRange = new IdentityHashMap<>();
-        for (RangeDraw draw : draws) {
-            ranges.add(draw.range);
-            planByRange.put(draw.range, draw.plan);
-            materialByRange.put(draw.range, draw.material);
-        }
-        List<SubMeshRange> sorted = ComputeSkinningPipeline.sortTranslucentBackToFront(ranges, modelView);
-        Set<String> meshMaterialNames = collectMeshMaterialNames(flex);
+    private void drawTranslucentRanges(FlexbodyContainer flex, ComputeSkinningPipeline pipeline,
+                                       List<TranslucentDraw> draws, Matrix4f modelView,
+                                       Matrix4f projection) {
+        TranslucentDraw.sortBackToFront(draws);
+        Set<String> meshMaterialNames = pipeline.meshMaterialNames();
 
         boolean previousBlend = GL11.glIsEnabled(GL11.GL_BLEND);
         boolean previousDepthWrite = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
@@ -293,12 +278,10 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
             RenderSystem.enableBlend();
             RenderSystem.depthMask(false);
             RenderSystem.enableCull();
-            for (SubMeshRange range : sorted) {
-                MaterialRenderPlan plan = planByRange.get(range);
-                if (plan == null) {
-                    continue;
-                }
-                MaterialDefinition material = materialByRange.get(range);
+            for (TranslucentDraw draw : draws) {
+                SubMeshRange range = draw.range;
+                MaterialRenderPlan plan = draw.plan;
+                MaterialDefinition material = draw.material;
                 boolean doubleSided = isDoubleSided(
                         range.materialName, meshMaterialNames, material);
                 if (doubleSided) {
@@ -322,8 +305,8 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
                     RenderSystem.blendFunc(blend[0], blend[1]);
                 }
                 int textureId = resolveSampler0TextureId(flex, range, plan);
-                FlexbodyGpuStore.pipelineFor(flex).drawRange(range, textureId, plan, modelView, projection,
-                        RenderSystem.getShader(), packedLight);
+                pipeline.drawRange(range, textureId, plan, modelView, projection,
+                        RenderSystem.getShader(), draw.light);
             }
         } finally {
             RenderSystem.depthMask(previousDepthWrite);
@@ -344,13 +327,6 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
                 RenderSystem.setShader(() -> previousShader);
             }
         }
-    }
-
-    private void drawRangeWithPlan(FlexbodyContainer flex, RangeDraw draw, Matrix4f modelView,
-                                   Matrix4f projection, int packedLight) {
-        int textureId = resolveSampler0TextureId(flex, draw.range, draw.plan);
-        FlexbodyGpuStore.pipelineFor(flex).drawRange(draw.range, textureId, draw.plan, modelView, projection,
-                RenderSystem.getShader(), packedLight);
     }
 
     /**
@@ -484,23 +460,6 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
             return true;
         }
         return isDoubleSidedTranslucentGlass(rawMaterialName, meshMaterialNames, resolvedMaterial);
-    }
-
-    /**
-     * Lowercased set of every raw DAE material name present in the vehicle's
-     * sub-mesh ranges. This is the culling-decision provenance: the decision must
-     * key on what meshes actually exist, not on a name guess about whether a
-     * paired opposite shell exists. Null names are skipped (they can never match
-     * a pairing).
-     */
-    private static Set<String> collectMeshMaterialNames(FlexbodyContainer flex) {
-        Set<String> names = new HashSet<>();
-        for (SubMeshRange range : FlexbodyGpuStore.pipelineFor(flex).getSubMeshRanges()) {
-            if (range.materialName != null) {
-                names.add(range.materialName.toLowerCase(Locale.ROOT));
-            }
-        }
-        return names;
     }
 
     /**

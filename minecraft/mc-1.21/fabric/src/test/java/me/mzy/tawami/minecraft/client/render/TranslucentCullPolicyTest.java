@@ -2,13 +2,21 @@ package me.mzy.tawami.minecraft.client.render;
 
 import com.google.gson.JsonParser;
 import me.mzy.tawami.assets.material.MaterialDefinition;
+import me.mzy.tawami.assets.material.MaterialRenderPlanner;
+import me.mzy.tawami.minecraft.client.render.ComputeSkinningPipeline.SubMeshRange;
+import me.mzy.tawami.minecraft.client.render.PhysicsVehicleRenderer.TranslucentDraw;
+import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -24,6 +32,41 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * no GL, no Minecraft renderer.
  */
 class TranslucentCullPolicyTest {
+
+    @Test
+    void depthSortKeepsResolvedMaterialsAndLightWithEachRange() {
+        Matrix4f view = new Matrix4f().translate(0, 0, -10).rotateY((float) Math.PI);
+        SubMeshRange near = new SubMeshRange("prism_near", 0, 3);
+        SubMeshRange far = new SubMeshRange("prism_far", 3, 3);
+        SubMeshRange tied = new SubMeshRange("prism_tie", 6, 3);
+        SubMeshRange unknown = new SubMeshRange(null, 9, 3);
+        near.hasCentroid = far.hasCentroid = tied.hasCentroid = true;
+        far.centerZ = tied.centerZ = 5;
+        List<SubMeshRange> ranges = List.of(near, far, unknown, tied);
+        List<TranslucentDraw> draws = new ArrayList<>();
+        for (SubMeshRange range : ranges) {
+            MaterialDefinition material = range == unknown ? null : def(range.materialName);
+            draws.add(new TranslucentDraw(range, MaterialRenderPlanner.plan(material), material,
+                    range == far ? 42 : 7, view));
+        }
+        var farPlan = draws.get(1).plan();
+        TranslucentDraw.sortBackToFront(draws);
+        assertEquals(List.of(unknown, far, tied, near), draws.stream().map(TranslucentDraw::range).toList());
+        assertEquals(42, draws.get(1).light());
+        assertEquals("prism_far", draws.get(1).material().name);
+        assertSame(farPlan, draws.get(1).plan());
+    }
+
+    @Test
+    void pairedShellNamesComeFromThisMeshOnlyAndIgnoreCaseAndNullNames() {
+        var outer = new SubMeshRange("Prism_Glass", 0, 3);
+        var inner = new SubMeshRange("PRISM_Glass_INT", 3, 3);
+        var unnamed = new SubMeshRange(null, 6, 3);
+        var pair = ComputeSkinningPipeline.collectMeshMaterialNames(List.of(outer, inner, unnamed));
+        var single = ComputeSkinningPipeline.collectMeshMaterialNames(List.of(outer));
+        assertFalse(PhysicsVehicleRenderer.isDoubleSidedTranslucentGlass(outer.materialName, pair, null));
+        assertTrue(PhysicsVehicleRenderer.isDoubleSidedTranslucentGlass(outer.materialName, single, null));
+    }
 
     private static Set<String> mesh(String... names) {
         Set<String> set = new HashSet<>();
