@@ -60,6 +60,12 @@ read local originals in place without copying or extracting them to disk.
 
 ## AI-Assisted Code
 
+Optional planning questions for contributors / 给贡献者的可选问题
+
+- What single problem do I want to solve? / 这次想解决哪一个问题？
+- What scope has been agreed, if applicable? / 如果已有讨论，约定的范围是什么？
+- How will I know it works? / 怎样验证改动有效？
+
 AI tools are welcome for both writing and reviewing code. You remain responsible for what you submit. Be ready to explain the design, its impact and how you tested it, and to address review feedback. If AI contributed substantially, describe what it did and how you checked the result.
 
 ## Review Expectations

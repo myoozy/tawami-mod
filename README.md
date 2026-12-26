@@ -5,6 +5,8 @@ vehicle simulation.
 
 [Report a bug or propose a feature](https://github.com/myoozy/tawami-mod/issues/new/choose) · [Contributing / 贡献指南](CONTRIBUTING.md)
 
+AI agents: read [AGENTS.md](AGENTS.md) before editing.
+
 For development and research, start with the [documentation index](docs/README.md).
 Build layout, independent Java-library builds and old-data migration are described
 in [module documentation](docs/MODULES.md).
