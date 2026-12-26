@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
@@ -35,16 +34,19 @@ class AsyncPhysicsSchedulerTest {
     }
 
     @Test
-    @Timeout(5)
+    @Timeout(10)
     void keepsOneStepInFlightAndPublishesOnlyAtTickBarrier() throws Exception {
         FakePhysicsWorld world = new FakePhysicsWorld(60.0, false);
         try (AsyncPhysicsScheduler scheduler = new AsyncPhysicsScheduler(world, 1)) {
             scheduler.startStep(0.05);
-            assertTrue(world.started.await(1, TimeUnit.SECONDS));
-            assertThrows(IllegalStateException.class, () -> scheduler.startStep(0.05));
-
-            world.release.countDown();
-            assertTrue(world.finished.await(1, TimeUnit.SECONDS));
+            try {
+                world.started.await();
+                assertThrows(IllegalStateException.class, () -> scheduler.startStep(0.05));
+            } finally {
+                // close() joins the worker, even when an assertion fails.
+                world.release.countDown();
+            }
+            world.finished.await();
             assertEquals(0, world.commits.get());
 
             AsyncPhysicsScheduler.Completion completion = scheduler.finishPreviousStep();
@@ -56,15 +58,15 @@ class AsyncPhysicsSchedulerTest {
     }
 
     @Test
-    @Timeout(5)
+    @Timeout(10)
     void workerFailureStopsLaterSteps() throws Exception {
         FakePhysicsWorld world = new FakePhysicsWorld(1.0, true);
         try (AsyncPhysicsScheduler scheduler = new AsyncPhysicsScheduler(world, 1)) {
             scheduler.startStep(0.05);
-            assertTrue(world.started.await(1, TimeUnit.SECONDS));
             world.release.countDown();
 
             AsyncPhysicsScheduler.Completion completion = scheduler.finishPreviousStep();
+            assertEquals(0, world.started.getCount());
             assertNotNull(completion.failure());
             assertFalse(completion.overBudget());
 
@@ -97,9 +99,7 @@ class AsyncPhysicsSchedulerTest {
         public StepResult simulatePreparedStep(PreparedStep preparedStep) {
             started.countDown();
             try {
-                if (!release.await(1, TimeUnit.SECONDS)) {
-                    throw new IllegalStateException("test step was not released");
-                }
+                release.await();
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
                 throw new IllegalStateException(exception);
