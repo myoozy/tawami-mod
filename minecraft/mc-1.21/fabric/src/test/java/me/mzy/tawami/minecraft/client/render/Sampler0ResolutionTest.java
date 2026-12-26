@@ -45,7 +45,7 @@ class Sampler0ResolutionTest {
     @Test
     void texturedPlanStillNeedsItsDiffuseToCompose() {
         MaterialRenderPlan plan = MaterialRenderPlan.translucent(
-                "/vehicles/pickup/glass_d.png", "/vehicles/pickup/glass_o.png", RgbaColor.WHITE, null);
+                "/vehicles/mocktruck/glass_d.png", "/vehicles/mocktruck/glass_o.png", RgbaColor.WHITE, null);
 
         assertFalse(PhysicsVehicleRenderer.composedAvailable(plan, false, true),
                 "a missing diffuse must keep falling back rather than sample the mask as colour");
@@ -54,7 +54,7 @@ class Sampler0ResolutionTest {
     @Test
     void composedTextureUsedWhenDiffuseAndOpacityBothResolved() {
         MaterialRenderPlan plan = MaterialRenderPlan.translucent(
-                "/vehicles/pickup/glass_d.png", "/vehicles/pickup/glass_o.png", RgbaColor.WHITE, null);
+                "/vehicles/mocktruck/glass_d.png", "/vehicles/mocktruck/glass_o.png", RgbaColor.WHITE, null);
         AtomicInteger composed = new AtomicInteger();
         AtomicInteger diffuse = new AtomicInteger();
         AtomicInteger white = new AtomicInteger();
@@ -85,7 +85,7 @@ class Sampler0ResolutionTest {
         // Opacity map referenced but unresolved: deterministic fallback to the
         // diffuse texture alone — never the white texture, never a vanished mesh.
         MaterialRenderPlan plan = MaterialRenderPlan.translucent(
-                "/vehicles/pickup/glass_d.png", "/vehicles/pickup/glass_o.png", RgbaColor.WHITE, null);
+                "/vehicles/mocktruck/glass_d.png", "/vehicles/mocktruck/glass_o.png", RgbaColor.WHITE, null);
         AtomicInteger composed = new AtomicInteger();
 
         int id = PhysicsVehicleRenderer.resolveSampler0Texture(
@@ -104,7 +104,7 @@ class Sampler0ResolutionTest {
     @Test
     void noOpacityMeansDiffuseOnlyPath() {
         MaterialRenderPlan plan = MaterialRenderPlan.textured(
-                "/vehicles/pickup/body_d.png", RgbaColor.WHITE);
+                "/vehicles/mocktruck/body_d.png", RgbaColor.WHITE);
 
         int id = PhysicsVehicleRenderer.resolveSampler0Texture(
                 plan, true, true,
@@ -116,7 +116,7 @@ class Sampler0ResolutionTest {
     @Test
     void unresolvedDiffuseStillFallsBackToWhite() {
         MaterialRenderPlan plan = MaterialRenderPlan.translucent(
-                "/vehicles/pickup/glass_d.png", "/vehicles/pickup/glass_o.png", RgbaColor.WHITE, null);
+                "/vehicles/mocktruck/glass_d.png", "/vehicles/mocktruck/glass_o.png", RgbaColor.WHITE, null);
 
         int id = PhysicsVehicleRenderer.resolveSampler0Texture(
                 plan, false, false,

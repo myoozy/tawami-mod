@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Tests the {@code alphaRef} scale: BeamNG writes it as a byte (the stock grille
- * material uses 127, the ETK800 interior glass 235, most materials 0 for "no
+ * material uses 127, the DEMO_SEDAN interior glass 235, most materials 0 for "no
  * cutout"), while the render threshold here is a 0-1 fraction. Reading the raw number
  * as a fraction made every value above 1 nonsense — 22 instead of 0.09 — which is
  * harmless only while nothing downstream consumes it.

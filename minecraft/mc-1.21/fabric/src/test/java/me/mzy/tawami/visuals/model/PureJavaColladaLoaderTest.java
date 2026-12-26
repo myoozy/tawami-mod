@@ -14,8 +14,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class PureJavaColladaLoaderTest {
     @Test
     void resolvesDecimalDimensionsDirectlyFromNodeName(@TempDir Path tempDir) throws Exception {
-        String dae = SAMPLE_DAE.replace("bx_hood.001", "ring_12x4.5_26")
-                .replace("bx_hood", "ring_12x4_5_26");
+        String dae = SAMPLE_DAE.replace("zzq_canopy.001", "ring_12x4.5_26")
+                .replace("zzq_canopy", "ring_12x4_5_26");
         Path file = Files.writeString(tempDir.resolve("ring.dae"), dae);
         DaeMeshLoader.MESH_CACHE.clear();
         DaeMeshLoader.loadMeshUsingPureJava(file, "decimal_ns");
@@ -47,10 +47,10 @@ class PureJavaColladaLoaderTest {
                 </effect>
               </library_effects>
               <library_materials>
-                <material id="mat_paint-material" name="bx_main">
+                <material id="mat_paint-material" name="zzq_surface">
                   <instance_effect url="#mat_paint-effect"/>
                 </material>
-                <material id="mat_glass-material" name="bx_glass">
+                <material id="mat_glass-material" name="zzq_clear">
                   <instance_effect url="#mat_glass-effect"/>
                 </material>
               </library_materials>
@@ -113,7 +113,7 @@ class PureJavaColladaLoaderTest {
                 <visual_scene id="Scene" name="Scene">
                   <node id="Root" name="Root" type="NODE">
                     <translate>1 2 3</translate>
-                    <node id="bx_hood" name="bx_hood.001" type="NODE">
+                    <node id="zzq_canopy" name="zzq_canopy.001" type="NODE">
                       <matrix>
                         0 -1 0 10
                         1  0 0 20
@@ -144,15 +144,15 @@ class PureJavaColladaLoaderTest {
         Files.writeString(daeFile, SAMPLE_DAE, StandardCharsets.UTF_8);
 
         Map<String, DaeMeshLoader.RawGeometry> pureMap = PureJavaColladaLoader.parse(daeFile, "pure_ns");
-        DaeMeshLoader.RawGeometry actual = pureMap.get("pure_ns:bx_hood");
-        assertNotNull(actual, "PureJavaColladaLoader should load bx_hood");
-        assertSame(actual, pureMap.get("pure_ns:bx_hood.001"), "Raw node name alias should also be registered");
+        DaeMeshLoader.RawGeometry actual = pureMap.get("pure_ns:zzq_canopy");
+        assertNotNull(actual, "PureJavaColladaLoader should load zzq_canopy");
+        assertSame(actual, pureMap.get("pure_ns:zzq_canopy.001"), "Raw node name alias should also be registered");
 
         assertEquals(9, actual.indexCount, "Triangle + quad polylist should triangulate to 3 triangles (9 indices)");
         assertEquals(2, actual.subMeshes.size(), "SubMesh count should match");
-        assertEquals("bx_main", actual.subMeshes.get(0).materialName);
+        assertEquals("zzq_surface", actual.subMeshes.get(0).materialName);
         assertEquals(3, actual.subMeshes.get(0).indexCount);
-        assertEquals("bx_glass", actual.subMeshes.get(1).materialName);
+        assertEquals("zzq_clear", actual.subMeshes.get(1).materialName);
         assertEquals(6, actual.subMeshes.get(1).indexCount);
 
         // Root translate(1,2,3) * node translate(10,20,30) + rotateZ(+90 deg)
@@ -260,9 +260,9 @@ class PureJavaColladaLoaderTest {
 
     @Test
     void deduplicatesVerticesByAttributeValuesAndPreservesDecimalDimensions() throws Exception {
-        assertEquals("tire_02a_315_22.5", DaeMeshLoader.cleanIdentifier("tire_02a_315_22.5"));
-        assertEquals("wheel_19x9.25", DaeMeshLoader.cleanIdentifier("wheel_19x9.25"));
-        assertEquals("bx_hood", DaeMeshLoader.cleanIdentifier("bx_hood.001"));
+        assertEquals("orbital_07q_246_18.5", DaeMeshLoader.cleanIdentifier("orbital_07q_246_18.5"));
+        assertEquals("halo_14x6.25", DaeMeshLoader.cleanIdentifier("halo_14x6.25"));
+        assertEquals("zzq_canopy", DaeMeshLoader.cleanIdentifier("zzq_canopy.001"));
 
         String dae = """
                 <?xml version="1.0" encoding="utf-8"?>
@@ -299,7 +299,7 @@ class PureJavaColladaLoaderTest {
                   </library_geometries>
                   <library_visual_scenes>
                     <visual_scene id="Scene">
-                      <node id="tire_02a_315_22_5" name="tire_02a_315_22.5">
+                      <node id="orbital_07q_246_18_5" name="orbital_07q_246_18.5">
                         <instance_geometry url="#split-mesh"/>
                       </node>
                     </visual_scene>
@@ -312,9 +312,9 @@ class PureJavaColladaLoaderTest {
 
         Map<String, DaeMeshLoader.RawGeometry> parsed = PureJavaColladaLoader.parse(
                 new ByteArrayInputStream(dae.getBytes(StandardCharsets.UTF_8)), "dedup_ns");
-        DaeMeshLoader.RawGeometry geom = parsed.get("dedup_ns:tire_02a_315_22.5");
-        assertNotNull(geom, "Decimal tire dimension name must be preserved");
-        assertFalse(parsed.containsKey("dedup_ns:tire_02a_315_22"),
+        DaeMeshLoader.RawGeometry geom = parsed.get("dedup_ns:orbital_07q_246_18.5");
+        assertNotNull(geom, "Decimal dimension name must be preserved");
+        assertFalse(parsed.containsKey("dedup_ns:orbital_07q_246_18"),
                 "Decimal dimension suffix must not be stripped as a Blender duplicate suffix");
         assertEquals(6, geom.indexCount);
         assertEquals(4, geom.vertexCount,

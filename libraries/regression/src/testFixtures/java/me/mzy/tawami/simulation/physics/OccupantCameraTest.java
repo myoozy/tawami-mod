@@ -61,26 +61,7 @@ class OccupantCameraTest {
         }
     }
 
-    @Test
-    void installedArdenteUsesSeatCameraWithoutAnyOccupantGeometry() {
-        String path = System.getenv("TAWAMI_OCCUPANT_CORPUS");
-        Assumptions.assumeTrue(path != null && new File(path).isDirectory());
-        Map<String, JsonObject> registry = new HashMap<>();
-        Map<String, String> config = new HashMap<>();
-        assertTrue(JBeamLoader.loadVehicle(new File(path), "vivace", "ardente_S_410Q_DCT.pc", registry, config));
-        SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
-        assertTrue(new JBeamAssembler(List.of(new File(path))).assembleVehicle("vivace", config, registry, vehicle));
-        assertNotNull(vehicle.cameras.seatDriver());
-        assertTrue(vehicle.nodes.nameToIndex.keySet().stream().noneMatch(name -> name.startsWith("ocp") || name.contains("$seatID")));
-        for (int mesh = 0; mesh < vehicle.flexbodies.meshCount; mesh++) {
-            assertFalse(vehicle.flexbodies.meshName[mesh].startsWith("character_"));
-        }
-        float[] eye = new float[3];
-        assertTrue(vehicle.resolveRiderAnchor(eye));
-        assertTrue(eye[0] > 0.2 && eye[0] < 0.6, "driver's side");
-        assertTrue(eye[1] > 0.9 && eye[1] < 1.3, "cabin eye height");
-        System.out.println("Ardente occupant-free driver eye: " + java.util.Arrays.toString(eye));
-    }
+
 
     private static SoftBodyVehicle assemble(boolean supports, boolean occupant) {
         JsonObject root = json("""
@@ -137,26 +118,7 @@ class OccupantCameraTest {
         }
     }
 
-    @Test
-    void installedSunburstSeatsResolveIndependently() {
-        String paths = System.getenv("TAWAMI_SUNBURST_ROOTS");
-        Assumptions.assumeTrue(paths != null);
-        var roots = java.util.Arrays.stream(paths.split(File.pathSeparator)).map(File::new).toList();
-        for (String pc : List.of("sport_RS_DCT.pc", "slightly_tuned_rs.pc")) {
-            Map<String, JsonObject> registry = new HashMap<>();
-            var config = JBeamLoader.loadConfiguration(roots, "sunburst2", pc, registry);
-            SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
-            assertTrue(new JBeamAssembler(roots).assembleVehicle("sunburst2", config, registry, vehicle));
-            if (pc.startsWith("slightly")) {
-                for (String side : List.of("FL", "FR")) {
-                    assertTrue(vehicle.nodes.nameToIndex.containsKey("seatGeneric1r_" + side), side);
-                    assertTrue(java.util.Arrays.asList(vehicle.flexbodies.targetGroups).contains(List.of("seat_race_" + side)));
-                }
-            }
-            assertNotNull(vehicle.cameras.seatDriver(), pc);
-            assertTrue(vehicle.resolveRiderAnchor(new float[3]), pc);
-        }
-    }
+
 
     private static JsonObject json(String text) { return JsonParser.parseString(text).getAsJsonObject(); }
 }

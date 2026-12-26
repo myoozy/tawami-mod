@@ -67,26 +67,26 @@ class MaterialLibraryResolveTest {
     @Test
     void aliasTargetResolvedInVehicleNamespace() {
         Map<String, MaterialDefinition> vehicle = new HashMap<>();
-        vehicle.put("pickup_lightglass", material("pickup_lightglass"));
+        vehicle.put("mocktruck_lightglass", material("mocktruck_lightglass"));
         Map<String, String> aliases = new HashMap<>();
-        aliases.put("pickup_lowbeamglass", "pickup_lightglass");
+        aliases.put("mocktruck_lowbeamglass", "mocktruck_lightglass");
 
-        MaterialDefinition resolved = MaterialLibrary.resolveMaterial(vehicle, aliases, null, "pickup_lowbeamglass");
+        MaterialDefinition resolved = MaterialLibrary.resolveMaterial(vehicle, aliases, null, "mocktruck_lowbeamglass");
 
-        assertEquals("pickup_lightglass", resolved.mapTo);
+        assertEquals("mocktruck_lightglass", resolved.mapTo);
     }
 
     @Test
     void aliasTargetResolvedFromCommonWhenNotInVehicle() {
         Map<String, MaterialDefinition> vehicle = new HashMap<>(); // empty vehicle index
         Map<String, String> aliases = new HashMap<>();
-        aliases.put("pickup_lowbeamglass", "pickup_lightglass");
+        aliases.put("mocktruck_lowbeamglass", "mocktruck_lightglass");
         Map<String, MaterialDefinition> common = new HashMap<>();
-        common.put("pickup_lightglass", material("pickup_lightglass"));
+        common.put("mocktruck_lightglass", material("mocktruck_lightglass"));
 
-        MaterialDefinition resolved = MaterialLibrary.resolveMaterial(vehicle, aliases, common, "pickup_lowbeamglass");
+        MaterialDefinition resolved = MaterialLibrary.resolveMaterial(vehicle, aliases, common, "mocktruck_lowbeamglass");
 
-        assertEquals("pickup_lightglass", resolved.mapTo, "the alias target in common must resolve");
+        assertEquals("mocktruck_lightglass", resolved.mapTo, "the alias target in common must resolve");
     }
 
     @Test
@@ -94,11 +94,11 @@ class MaterialLibraryResolveTest {
         Map<String, MaterialDefinition> vehicle = new HashMap<>();
         Map<String, String> aliases = new HashMap<>();
         Map<String, MaterialDefinition> common = new HashMap<>();
-        common.put("pickup_taillightglass_r", material("pickup_taillightglass_r"));
+        common.put("mocktruck_taillightglass_r", material("mocktruck_taillightglass_r"));
 
-        MaterialDefinition resolved = MaterialLibrary.resolveMaterial(vehicle, aliases, common, "pickup_taillightglass_r");
+        MaterialDefinition resolved = MaterialLibrary.resolveMaterial(vehicle, aliases, common, "mocktruck_taillightglass_r");
 
-        assertEquals("pickup_taillightglass_r", resolved.mapTo, "existing common fallback must still work");
+        assertEquals("mocktruck_taillightglass_r", resolved.mapTo, "existing common fallback must still work");
     }
 
     @Test
@@ -136,14 +136,14 @@ class MaterialLibraryResolveTest {
         // lights-off material rather than the common definition of the key.
         Map<String, MaterialDefinition> vehicle = new HashMap<>();
         Map<String, String> aliases = new HashMap<>();
-        aliases.put("pickup_headlightglass", "pickup_lightglass");
+        aliases.put("mocktruck_headlightglass", "mocktruck_lightglass");
         Map<String, MaterialDefinition> common = new HashMap<>();
-        common.put("pickup_headlightglass", material("pickup_headlightglass")); // the raw key exists in common
-        common.put("pickup_lightglass", material("pickup_lightglass"));
+        common.put("mocktruck_headlightglass", material("mocktruck_headlightglass")); // the raw key exists in common
+        common.put("mocktruck_lightglass", material("mocktruck_lightglass"));
 
-        MaterialDefinition resolved = MaterialLibrary.resolveMaterial(vehicle, aliases, common, "pickup_headlightglass");
+        MaterialDefinition resolved = MaterialLibrary.resolveMaterial(vehicle, aliases, common, "mocktruck_headlightglass");
 
-        assertEquals("pickup_lightglass", resolved.mapTo, "the alias target must win over the raw-key common hit");
+        assertEquals("mocktruck_lightglass", resolved.mapTo, "the alias target must win over the raw-key common hit");
     }
 
     @Test

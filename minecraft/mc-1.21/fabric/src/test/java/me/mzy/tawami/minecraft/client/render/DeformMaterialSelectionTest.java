@@ -18,12 +18,12 @@ class DeformMaterialSelectionTest {
     @Test
     void triggeredGroupSelectsDamagedMaterialOnlyForOwningFlexbody() {
         FlexbodyContainer flex = flexbody(
-                "windshield_break", "bx_glass", "bx_windshield_dmg");
+                "windshield_break", "mockbox_glass", "mockbox_windshield_dmg");
 
-        assertEquals("bx_windshield_dmg", PhysicsVehicleRenderer.selectDeformMaterialName(
-                flex, 0, "bx_glass", material("bx_glass", "bx_glass"), true));
-        assertEquals("bx_glass", PhysicsVehicleRenderer.selectDeformMaterialName(
-                flex, 0, "bx_glass", material("bx_glass", "bx_glass"), false));
+        assertEquals("mockbox_windshield_dmg", PhysicsVehicleRenderer.selectDeformMaterialName(
+                flex, 0, "mockbox_glass", material("mockbox_glass", "mockbox_glass"), true));
+        assertEquals("mockbox_glass", PhysicsVehicleRenderer.selectDeformMaterialName(
+                flex, 0, "mockbox_glass", material("mockbox_glass", "mockbox_glass"), false));
         assertEquals("body", PhysicsVehicleRenderer.selectDeformMaterialName(
                 flex, 0, "body", material("body", "body"), true));
     }
@@ -31,15 +31,15 @@ class DeformMaterialSelectionTest {
     @Test
     void resolvedMapToCanMatchBaseBehindADaeAlias() {
         FlexbodyContainer flex = flexbody(
-                "lamp_break", "bx_lights", "bx_lights_dmg");
-        MaterialDefinition resolvedAlias = material("bx_lights", "bx_lights");
+                "lamp_break", "mockbox_lights", "mockbox_lights_dmg");
+        MaterialDefinition resolvedAlias = material("mockbox_lights", "mockbox_lights");
 
-        assertEquals("bx_lights_dmg", PhysicsVehicleRenderer.selectDeformMaterialName(
-                flex, 0, "bx_lowbeam", resolvedAlias, true));
+        assertEquals("mockbox_lights_dmg", PhysicsVehicleRenderer.selectDeformMaterialName(
+                flex, 0, "mockbox_lowbeam", resolvedAlias, true));
     }
 
     @Test
-    void bxDynamicCrackOverlayStaysInvisibleWithoutCubemapSupport() {
+    void mockboxDynamicCrackOverlayStaysInvisibleWithoutCubemapSupport() {
         MaterialDefinition invisible = MaterialDefinition.fromJson(
                 "glass_invisible", JsonParser.parseString("""
                         {
@@ -57,14 +57,14 @@ class DeformMaterialSelectionTest {
         assertEquals(MaterialRenderPlan.RenderMode.TRANSLUCENT, invisiblePlan.mode());
         assertEquals(0.0f, invisiblePlan.colorFactor().a(), 0.0f);
         assertFalse(PhysicsVehicleRenderer.shouldKeepInvisibleGlassFallback(
-                "bx_glass_dmg", invisible));
+                "mockbox_glass_dmg", invisible));
         assertFalse(PhysicsVehicleRenderer.shouldKeepInvisibleGlassFallback(
                 "glass_mirror", material("mirror", "mirror")));
     }
 
     private static FlexbodyContainer flexbody(String group, String base, String damaged) {
         FlexbodyContainer flex = new FlexbodyContainer();
-        flex.registerFlexbody("mesh", "bx", List.of("body"),
+        flex.registerFlexbody("mesh", "mockbox", List.of("body"),
                 group, base, damaged,
                 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, null);
         return flex;

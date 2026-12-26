@@ -11,7 +11,8 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-class TurboPressureRuntimeTest {
+class TurboPressurePreparedTest {
+    private static void clearForces(SoftBodyVehicle v) { java.util.Arrays.fill(v.nodes.forceX,0); java.util.Arrays.fill(v.nodes.forceY,0); java.util.Arrays.fill(v.nodes.forceZ,0); }
     static final double DT=(double)(float).0005;
     private static ProjectTurboPreparedDriver driver(NaturallyAspiratedEngineSolver.State e) {
         var n=new NaturallyAspiratedEngineSolver.Parameters(.3,800,6000,5,.01,80,1200,200,new double[]{0,6000},new double[]{200,200});
@@ -46,52 +47,6 @@ class TurboPressureRuntimeTest {
         for(int i=0;i<1000;i++){e.running=false;e.angularVelocity=0;d.step(DT,0,false,0,1,1,false);}
         assertEquals(0,d.pressurePSI());assertEquals(0,e.combustionTorque);
         d.clear();assertTrue(Double.isNaN(d.pressurePSI()));
-    }
-    @Test void ownedVivaceAndSbrCloseFastAndReopenWithoutInstantRetainedBoost() {
-        String location=System.getenv("TAWAMI_TEST_VEHICLES");
-        assumeTrue(location!=null&&Files.isDirectory(Path.of(location)),"local owned corpus required");
-        for(String[] selected:new String[][]{{"vivace","vivace_S_410q_DCT.pc"},{"sbr","TT_RWD_S_DCT.pc"}}) {
-            var roots=List.of(Path.of(location).toFile());var registry=new LinkedHashMap<String,JsonObject>();var config=new LinkedHashMap<String,String>();
-            assertTrue(JBeamLoader.loadVehicle(roots,selected[0],selected[1],registry,config));registry.values().forEach(p->p.remove("props"));
-            var v=new SoftBodyVehicle(null);assertTrue(new JBeamAssembler(roots).assembleVehicle(selected[0],config,registry,v));
-            assertEquals(1,v.powertrain.driveCount());assertTrue(v.powertrain.turboObservationActive(0));
-            v.powertrain.setControls(1,0);
-            double minPressure=0,minGain=1;
-            for(int i=0;i<20000;i++) {
-                hold(v);
-                minPressure=Math.min(minPressure,v.powertrain.debugTurboPressurePSI());
-                minGain=Math.min(minGain,v.powertrain.debugTurboTorqueGain());
-            }
-            assertTrue(minPressure<0&&minGain>0&&minGain<1,"owned fixture must traverse sub-unit gain before boost");
-            System.out.printf(Locale.ROOT,"SIGNED %s minPressure=%.6f minGain=%.6f%n",selected[0],minPressure,minGain);
-            double initial=v.powertrain.debugTurboPressurePSI(),capacity=v.powertrain.debugClutchNominalCapacity();
-            assertTrue(initial>5);assertEquals(v.powertrain.debugTurboPressureTargetPSI(),initial,.1);
-            v.powertrain.setControls(0,0);double to1=Double.NaN,to01=Double.NaN;
-            for(int i=1;i<=2000;i++) {
-                hold(v);double p=v.powertrain.debugTurboPressurePSI();
-                assertEquals(0,v.powertrain.debugCombustionTorque());assertEquals(capacity,v.powertrain.debugClutchNominalCapacity());
-                if(Double.isNaN(to1)&&p<=1)to1=i*DT;if(Double.isNaN(to01)&&p<=.1)to01=i*DT;
-                if(p==0)break; // Reopen while both fixtures still have retained shaft speed.
-            }
-            assertEquals((initial-1)/150,to1,.001);assertEquals((initial-.1)/150,to01,.001);
-            assertEquals(0,v.powertrain.debugTurboPressurePSI());assertTrue(v.powertrain.debugTurboPressureTargetPSI()>1,"shaft retains Q while pressure vents");
-            v.powertrain.setControls(1,0);hold(v);assertEquals(1,v.powertrain.debugTurboTorqueGain());
-            assertTrue(v.powertrain.debugTurboPressurePSI()>0&&v.powertrain.debugTurboPressurePSI()<.03);
-            for(int i=0;i<2000;i++)hold(v);assertTrue(v.powertrain.debugTurboPressurePSI()>5);
-            System.out.printf(Locale.ROOT,"RELEASE %s peak=%.6f to1=%.6f to01=%.6f reopened=%.6f capacity=%.6f%n",selected[0],initial,to1,to01,v.powertrain.debugTurboPressurePSI(),capacity);
-            double tinyInitial=v.powertrain.debugTurboPressurePSI();
-            v.powertrain.setControls(.01f,0);double tinyTo01=Double.NaN;
-            for(int i=1;i<=400;i++) {
-                hold(v);
-                if(Double.isNaN(tinyTo01)&&v.powertrain.debugTurboPressurePSI()<=.1)tinyTo01=i*DT;
-            }
-            assertEquals(0,v.powertrain.debugTurboPressurePSI());
-            assertTrue(tinyTo01<=.2,"near-closed demand must not retain boost for seconds");
-            assertEquals(1,v.powertrain.debugTurboTorqueGain(),1e-10);
-            assertEquals(capacity,v.powertrain.debugClutchNominalCapacity());
-            System.out.printf(Locale.ROOT,"NEAR_CLOSED %s peak=%.6f to01=%.6f%n",selected[0],tinyInitial,tinyTo01);
-            v.powertrain.reset();assertEquals(0,v.powertrain.debugTurboPressurePSI());v.powertrain.clear();assertTrue(Float.isNaN(v.powertrain.debugTurboPressurePSI()));v.clear();
-        }
     }
     @Test void freelyEvolvingEnginePressureAndCombustionConvergeAcrossReleaseAndReopen() {
         var a=new NaturallyAspiratedEngineSolver.State();var b=new NaturallyAspiratedEngineSolver.State();
@@ -145,10 +100,5 @@ class TurboPressureRuntimeTest {
             }
             if(i>=3400&&i<4000)assertEquals(0,coarse.pressurePSI());
         }
-    }
-    private static void hold(SoftBodyVehicle v) {
-        v.powertrain.engineState(0).angularVelocity=3000*Math.PI/30;
-        SplitPowertrainRuntimeTest.clearForces(v);v.powertrain.solve((float)DT);
-        assertTrue(v.powertrain.turboObservationActive(0),v.powertrain.turboObservationDiagnostic(0));
     }
 }

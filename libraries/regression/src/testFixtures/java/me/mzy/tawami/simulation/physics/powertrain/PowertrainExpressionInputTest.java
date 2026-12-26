@@ -82,19 +82,4 @@ class PowertrainExpressionInputTest {
         assertFalse(issues.contains("gearRatios requires"),issues);
         assertFalse(issues.contains("expression at"),issues);
     }
-    @Test void userSuppliedSunburstRatiosAndViscousCenterCompile() {
-        String directory=System.getenv("TAWAMI_POWERTRAIN_CORPUS");
-        org.junit.jupiter.api.Assumptions.assumeTrue(directory!=null && new java.io.File(directory).isDirectory());
-        var parts=new java.util.HashMap<String,com.google.gson.JsonObject>();
-        var selection=new java.util.HashMap<String,String>();
-        assertTrue(me.mzy.tawami.assets.jbeam.JBeamLoader.loadVehicle(
-                List.of(new java.io.File(directory)),"sunburst2","comfort_M.pc",parts,selection));
-        var v=new SoftBodyVehicle(null);
-        assertTrue(new JBeamAssembler().assembleVehicle("sunburst2",selection,parts,v));
-        String issues=v.powertrain.configurationDiagnostics().toString();
-        assertEquals(1,v.powertrain.driveCount(),issues);
-        assertTrue(issues.contains("weighted central differential"),issues);
-        assertFalse(issues.contains("gearRatios requires"),issues);
-        assertFalse(issues.contains("expression at"),issues);
-    }
 }

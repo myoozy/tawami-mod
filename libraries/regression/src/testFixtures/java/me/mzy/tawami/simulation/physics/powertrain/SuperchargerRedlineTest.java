@@ -97,31 +97,4 @@ class SuperchargerRedlineTest {
         }
     }
 
-    @Test void bluebuckDragKeepsPressureAcrossRedline() { actual("bluebuck"); }
-    @Test void burnsideDragKeepsPressureAcrossRedline() { actual("burnside"); }
-    @Test void hopperDragKeepsPressureAcrossRedline() { actual("hopper"); }
-    private static void actual(String name) {
-        String directory=System.getenv("TAWAMI_TEST_VEHICLES");
-        assumeTrue(directory!=null&&Files.isDirectory(Path.of(directory)));
-        var roots=List.of(Path.of(directory).toFile());var registry=new LinkedHashMap<String,JsonObject>();
-        var selection=new LinkedHashMap<String,String>();
-        assertTrue(JBeamLoader.loadVehicle(roots,name,"drag.pc",registry,selection));
-        registry.values().forEach(part->part.remove("props")); // Headless fixture only; no physical/selection changes.
-        var v=new SoftBodyVehicle(null);assertTrue(new JBeamAssembler(roots).assembleVehicle(name,selection,registry,v));
-        assertEquals(1,v.powertrain.driveCount());assertTrue(v.powertrain.superchargerActive(0));
-        var p=v.powertrain.inputDevices().stream().filter(d->d.type().equals("combustionEngine")).findFirst().orElseThrow().parameters();
-        double redline=((Number)p.get("maxRPM")).doubleValue();double minimum=Double.POSITIVE_INFINITY,maximum=0;
-        int outside=0;v.powertrain.setControls(1,0,false);
-        for(int i=0;i<4000;i++) {
-            v.powertrain.engineState(0).angularVelocity=(redline+(i%2==0?-.05:.05))*C;
-            v.powertrain.engineState(0).running=true;v.powertrain.solve(.0005f);
-            if(i>=3000) {
-                minimum=Math.min(minimum,v.powertrain.superchargerPressurePSI(0));maximum=Math.max(maximum,v.powertrain.superchargerPressurePSI(0));
-                if(v.powertrain.superchargerDiagnostic(0).contains("Outside pressure speed domain"))outside++;
-            }
-        }
-        System.out.println("[actual-redline] "+name+" engineMaxRPM="+redline+" minPressure="+minimum+" maxPressure="+maximum+" outsideSteps="+outside);
-        assertTrue(minimum>1,"ordinary redline crossings must not dump accumulated pressure: "+name+" min="+minimum);
-        assertEquals(0,outside);v.powertrain.clear();
-    }
 }

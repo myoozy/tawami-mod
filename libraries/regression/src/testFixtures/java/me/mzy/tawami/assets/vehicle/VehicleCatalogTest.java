@@ -22,23 +22,23 @@ class VehicleCatalogTest {
     @Test
     void indexesFolderAndZipContainersWithoutParsingTheirContents() throws IOException {
         Path folderContainer = tempDir.resolve("folder-mod");
-        write(folderContainer.resolve("vehicles/Pickup/pickup.jbeam"));
-        write(folderContainer.resolve("vehicles/Pickup/D15.pc"));
-        write(folderContainer.resolve("vehicles/Pickup/offroad.PC"));
+        write(folderContainer.resolve("vehicles/Mocktruck/mocktruck.jbeam"));
+        write(folderContainer.resolve("vehicles/Mocktruck/Alpha.pc"));
+        write(folderContainer.resolve("vehicles/Mocktruck/offroad.PC"));
         write(folderContainer.resolve("vehicles/common/shared.jbeam"));
         write(folderContainer.resolve("vehicles/mesh_only/model.dae"));
 
         Path zipContainer = tempDir.resolve("wrapped-mod.zip");
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(zipContainer))) {
-            add(zip, "wrapped/vehicles/covet/covet.jbeam");
-            add(zip, "wrapped/vehicles/covet/DX.pc");
+            add(zip, "wrapped/vehicles/democar/democar.jbeam");
+            add(zip, "wrapped/vehicles/democar/Beta.pc");
         }
 
         VehicleCatalog catalog = VehicleCatalog.scan(List.of(tempDir.toFile()));
 
-        assertEquals(List.of("covet", "pickup"), catalog.vehicleNames());
-        assertEquals(List.of("DX.pc"), catalog.pcFiles("COVET"));
-        assertEquals(List.of("D15.pc", "offroad.PC"), catalog.pcFiles("pickup"));
+        assertEquals(List.of("democar", "mocktruck"), catalog.vehicleNames());
+        assertEquals(List.of("Beta.pc"), catalog.pcFiles("DEMOCAR"));
+        assertEquals(List.of("Alpha.pc", "offroad.PC"), catalog.pcFiles("mocktruck"));
         assertEquals(List.of(), catalog.pcFiles("common"));
         assertEquals(List.of(), catalog.pcFiles("mesh_only"));
     }

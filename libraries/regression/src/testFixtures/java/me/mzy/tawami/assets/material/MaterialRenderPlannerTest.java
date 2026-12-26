@@ -48,14 +48,14 @@ class MaterialRenderPlannerTest {
                 {
                   "mapTo": "body",
                   "Stages": [
-                    { "baseColorMap": "/vehicles/pickup/body_d.png", "baseColorFactor": [0.5, 0.6, 0.7, 1.0] },
-                    { "baseColorMap": "/vehicles/pickup/body_d2.png" }
+                    { "baseColorMap": "/vehicles/mocktruck/body_d.png", "baseColorFactor": [0.5, 0.6, 0.7, 1.0] },
+                    { "baseColorMap": "/vehicles/mocktruck/body_d2.png" }
                   ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
         assertTrue(plan.hasTexture());
-        assertEquals("/vehicles/pickup/body_d.png", plan.diffusePath());
+        assertEquals("/vehicles/mocktruck/body_d.png", plan.diffusePath());
         assertEquals(new RgbaColor(0.5f, 0.6f, 0.7f, 1.0f), plan.colorFactor());
     }
 
@@ -64,12 +64,12 @@ class MaterialRenderPlannerTest {
         MaterialDefinition def = def("""
                 {
                   "mapTo": "body",
-                  "Stages": [ { "colorMap": "/vehicles/pickup/body_d.png" } ]
+                  "Stages": [ { "colorMap": "/vehicles/mocktruck/body_d.png" } ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
         assertTrue(plan.hasTexture());
-        assertEquals("/vehicles/pickup/body_d.png", plan.diffusePath());
+        assertEquals("/vehicles/mocktruck/body_d.png", plan.diffusePath());
         assertEquals(RgbaColor.WHITE, plan.colorFactor());
     }
 
@@ -81,13 +81,13 @@ class MaterialRenderPlannerTest {
                   "activeLayers": 2,
                   "Stages": [
                     { },
-                    { "baseColorMap": "/vehicles/pickup/glass_d.png", "baseColorFactor": [0.1, 0.2, 0.3, 0.9] }
+                    { "baseColorMap": "/vehicles/mocktruck/glass_d.png", "baseColorFactor": [0.1, 0.2, 0.3, 0.9] }
                   ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
         assertTrue(plan.hasTexture());
-        assertEquals("/vehicles/pickup/glass_d.png", plan.diffusePath());
+        assertEquals("/vehicles/mocktruck/glass_d.png", plan.diffusePath());
         assertEquals(new RgbaColor(0.1f, 0.2f, 0.3f, 0.9f), plan.colorFactor());
     }
 
@@ -101,7 +101,7 @@ class MaterialRenderPlannerTest {
                   "activeLayers": 1,
                   "Stages": [
                     { },
-                    { "baseColorMap": "/vehicles/pickup/body_d.png" }
+                    { "baseColorMap": "/vehicles/mocktruck/body_d.png" }
                   ]
                 }
                 """);
@@ -115,7 +115,7 @@ class MaterialRenderPlannerTest {
                 {
                   "mapTo": "body",
                   "baseColorFactor": [1.0, 0.5, 0.25, 1.0],
-                  "Stages": [ { "baseColorMap": "/vehicles/pickup/body_d.png" } ]
+                  "Stages": [ { "baseColorMap": "/vehicles/mocktruck/body_d.png" } ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
@@ -157,7 +157,7 @@ class MaterialRenderPlannerTest {
                 {
                   "mapTo": "body",
                   "activeLayers": 0,
-                  "Stages": [ { "baseColorMap": "/vehicles/pickup/body_d.png" } ]
+                  "Stages": [ { "baseColorMap": "/vehicles/mocktruck/body_d.png" } ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
@@ -172,7 +172,7 @@ class MaterialRenderPlannerTest {
                   "mapTo": "body",
                   "activeLayers": -1,
                   "baseColorFactor": [0.9, 0.8, 0.7, 1.0],
-                  "Stages": [ { "baseColorMap": "/vehicles/pickup/body_d.png" } ]
+                  "Stages": [ { "baseColorMap": "/vehicles/mocktruck/body_d.png" } ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
@@ -191,14 +191,14 @@ class MaterialRenderPlannerTest {
                   "mapTo": "glass",
                   "translucent": true,
                   "translucentBlendOp": "Additive",
-                  "Stages": [ { "baseColorMap": "/vehicles/pickup/glass_d.png", "opacityMap": "/vehicles/pickup/glass_o.png" } ]
+                  "Stages": [ { "baseColorMap": "/vehicles/mocktruck/glass_d.png", "opacityMap": "/vehicles/mocktruck/glass_o.png" } ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
         assertEquals(MaterialRenderPlan.RenderMode.TRANSLUCENT, plan.mode());
         assertTrue(plan.hasTexture());
         assertTrue(plan.hasOpacity());
-        assertEquals("/vehicles/pickup/glass_o.png", plan.opacityPath());
+        assertEquals("/vehicles/mocktruck/glass_o.png", plan.opacityPath());
         assertEquals("Additive", plan.blendOp());
     }
 
@@ -208,14 +208,14 @@ class MaterialRenderPlannerTest {
                 {
                   "mapTo": "window",
                   "alphaRef": 0.5,
-                  "Stages": [ { "baseColorMap": "/vehicles/pickup/window_d.png", "opacityMap": "/vehicles/pickup/window_o.png" } ]
+                  "Stages": [ { "baseColorMap": "/vehicles/mocktruck/window_d.png", "opacityMap": "/vehicles/mocktruck/window_o.png" } ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
         assertEquals(MaterialRenderPlan.RenderMode.CUTOUT, plan.mode());
         assertEquals(0.5f, plan.alphaRef());
         assertTrue(plan.hasOpacity());
-        assertEquals("/vehicles/pickup/window_o.png", plan.opacityPath());
+        assertEquals("/vehicles/mocktruck/window_o.png", plan.opacityPath());
     }
 
     @Test
@@ -223,13 +223,13 @@ class MaterialRenderPlannerTest {
         // A colour map and an opacity map with no translucent flag and no alphaRef. The
         // mask is deliberately NOT treated as coverage: BeamNG does not declare it as
         // such, and the same _o.data slot holds maps that are not coverage at all. The
-        // Sunburst2 body's mask is 25% zero / 47% low / 28% full with no clean
+        // SolaraTest2 body's mask is 25% zero / 47% low / 28% full with no clean
         // separation, so reading it as alpha hid three quarters of the body.
         MaterialDefinition def = def("""
                 {
-                  "mapTo": "sunburst2_main",
-                  "Stages": [ { "baseColorMap": "/vehicles/sunburst2/sunburst2_main_b.color.png",
-                                "opacityMap": "/vehicles/sunburst2/sunburst2_main_o.data.png" } ]
+                  "mapTo": "solaratest2_main",
+                  "Stages": [ { "baseColorMap": "/vehicles/solaratest2/solaratest2_main_b.color.png",
+                                "opacityMap": "/vehicles/solaratest2/solaratest2_main_o.data.png" } ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
@@ -374,7 +374,7 @@ class MaterialRenderPlannerTest {
                   "mapTo": "paint",
                   "alphaRef": 0.5,
                   "baseColorFactor": [0.9, 0.8, 0.7, 1.0],
-                  "Stages": [ { "baseColorMap": "/vehicles/pickup/body_d.png" } ]
+                  "Stages": [ { "baseColorMap": "/vehicles/mocktruck/body_d.png" } ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
@@ -391,7 +391,7 @@ class MaterialRenderPlannerTest {
                   "mapTo": "glass",
                   "translucent": true,
                   "alphaRef": 0.5,
-                  "Stages": [ { "baseColorMap": "/vehicles/pickup/glass_d.png" } ]
+                  "Stages": [ { "baseColorMap": "/vehicles/mocktruck/glass_d.png" } ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
@@ -407,7 +407,7 @@ class MaterialRenderPlannerTest {
                 {
                   "mapTo": "glass",
                   "diffuseColor": [0.5, 0.6, 0.7, 0.4],
-                  "Stages": [ { "baseColorMap": "/vehicles/pickup/glass_d.png" } ]
+                  "Stages": [ { "baseColorMap": "/vehicles/mocktruck/glass_d.png" } ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
@@ -422,7 +422,7 @@ class MaterialRenderPlannerTest {
         MaterialDefinition def = def("""
                 {
                   "mapTo": "paint",
-                  "Stages": [ { "baseColorMap": "/vehicles/pickup/body_d.png" } ]
+                  "Stages": [ { "baseColorMap": "/vehicles/mocktruck/body_d.png" } ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
@@ -473,14 +473,14 @@ class MaterialRenderPlannerTest {
                   "translucent": true,
                   "activeLayers": 2,
                   "Stages": [
-                    { "baseColorMap": "/vehicles/pickup/glass_d.png", "opacityMap": "/vehicles/pickup/glass_o.png" },
-                    { "baseColorMap": "/vehicles/pickup/glass_d2.png", "opacityMap": "/vehicles/pickup/glass_o2.png" }
+                    { "baseColorMap": "/vehicles/mocktruck/glass_d.png", "opacityMap": "/vehicles/mocktruck/glass_o.png" },
+                    { "baseColorMap": "/vehicles/mocktruck/glass_d2.png", "opacityMap": "/vehicles/mocktruck/glass_o2.png" }
                   ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
-        assertEquals("/vehicles/pickup/glass_d.png", plan.diffusePath());
-        assertEquals("/vehicles/pickup/glass_o.png", plan.opacityPath());
+        assertEquals("/vehicles/mocktruck/glass_d.png", plan.diffusePath());
+        assertEquals("/vehicles/mocktruck/glass_o.png", plan.opacityPath());
     }
 
     // ------------------------------------------------------------------
@@ -581,14 +581,14 @@ class MaterialRenderPlannerTest {
 
     @Test
     void interiorGlassWithDedicatedInteriorOpacityMapGetsNoFallback() {
-        // pickup_glass_int declares a dedicated interior opacity map and no
+        // mocktruck_glass_int declares a dedicated interior opacity map and no
         // opacityFactor; the fallback must NOT apply, leaving the factor opaque
-        // (current pickup behaviour is correct and must be preserved).
+        // (current mocktruck behaviour is correct and must be preserved).
         MaterialDefinition def = def("""
                 {
-                  "mapTo": "pickup_glass_int",
-                  "Stages": [ { "baseColorMap": "/vehicles/pickup/pickup_glass_int_d.png",
-                                "opacityMap": "/vehicles/pickup/pickup_glass_int_o.png" } ]
+                  "mapTo": "mocktruck_glass_int",
+                  "Stages": [ { "baseColorMap": "/vehicles/mocktruck/mocktruck_glass_int_d.png",
+                                "opacityMap": "/vehicles/mocktruck/mocktruck_glass_int_o.png" } ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
@@ -602,13 +602,13 @@ class MaterialRenderPlannerTest {
 
     @Test
     void interiorGlassWithoutFactorAndSharedOpacityMapGetsFallback() {
-        // sunburst2_glass_int reuses the exterior opacity map and declares no
+        // solaratest2_glass_int reuses the exterior opacity map and declares no
         // opacityFactor; the 0.1 fallback applies and makes it translucent.
         MaterialDefinition def = def("""
                 {
-                  "mapTo": "sunburst2_glass_int",
-                  "Stages": [ { "baseColorMap": "/vehicles/sunburst2/sunburst2_glass_int_d.png",
-                                "opacityMap": "/vehicles/sunburst2/sunburst2_glass_o.png" } ]
+                  "mapTo": "solaratest2_glass_int",
+                  "Stages": [ { "baseColorMap": "/vehicles/solaratest2/solaratest2_glass_int_d.png",
+                                "opacityMap": "/vehicles/solaratest2/solaratest2_glass_o.png" } ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
@@ -623,10 +623,10 @@ class MaterialRenderPlannerTest {
         // compatibility default.
         MaterialDefinition def = def("""
                 {
-                  "mapTo": "sunburst2_glass_int",
+                  "mapTo": "solaratest2_glass_int",
                   "opacityFactor": 0.5,
-                  "Stages": [ { "baseColorMap": "/vehicles/sunburst2/sunburst2_glass_int_d.png",
-                                "opacityMap": "/vehicles/sunburst2/sunburst2_glass_o.png" } ]
+                  "Stages": [ { "baseColorMap": "/vehicles/solaratest2/solaratest2_glass_int_d.png",
+                                "opacityMap": "/vehicles/solaratest2/solaratest2_glass_o.png" } ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
@@ -640,8 +640,8 @@ class MaterialRenderPlannerTest {
         // so the fallback must not touch them.
         MaterialDefinition glass = def("""
                 {
-                  "mapTo": "sunburst2_glass",
-                  "Stages": [ { "baseColorMap": "/vehicles/sunburst2/sunburst2_glass_d.png" } ]
+                  "mapTo": "solaratest2_glass",
+                  "Stages": [ { "baseColorMap": "/vehicles/solaratest2/solaratest2_glass_d.png" } ]
                 }
                 """);
         MaterialRenderPlan glassPlan = MaterialRenderPlanner.plan(glass);
@@ -651,7 +651,7 @@ class MaterialRenderPlannerTest {
         MaterialDefinition paint = def("""
                 {
                   "mapTo": "body",
-                  "Stages": [ { "baseColorMap": "/vehicles/sunburst2/body_d.png" } ]
+                  "Stages": [ { "baseColorMap": "/vehicles/solaratest2/body_d.png" } ]
                 }
                 """);
         MaterialRenderPlan paintPlan = MaterialRenderPlanner.plan(paint);
@@ -665,14 +665,14 @@ class MaterialRenderPlannerTest {
 
     @Test
     void opacityFactorZeroOnOpaqueInteriorDoesNotDemoteToTranslucent() {
-        // THE Sunburst regression: sunburst2_interior declares opacityFactor 0 on
+        // THE SolaraTest regression: solaratest2_interior declares opacityFactor 0 on
         // its diffuse stage but is not glass and not translucent. BeamNG (and the
         // pre-opacityFactor renderer) draws the interior shell opaque; honouring
         // the zero makes every interior sub-mesh vanish.
         MaterialDefinition def = def("""
                 {
-                  "mapTo": "sunburst2_interior",
-                  "Stages": [ { "baseColorMap": "/vehicles/sunburst2/sunburst2_interior_b.color.png",
+                  "mapTo": "solaratest2_interior",
+                  "Stages": [ { "baseColorMap": "/vehicles/solaratest2/solaratest2_interior_b.color.png",
                                 "opacityFactor": 0.0 } ]
                 }
                 """);
@@ -691,7 +691,7 @@ class MaterialRenderPlannerTest {
                 {
                   "mapTo": "body",
                   "opacityFactor": 0.3,
-                  "Stages": [ { "baseColorMap": "/vehicles/sunburst2/body_d.png" } ]
+                  "Stages": [ { "baseColorMap": "/vehicles/solaratest2/body_d.png" } ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
@@ -705,10 +705,10 @@ class MaterialRenderPlannerTest {
         // alpha by opacityFactor (the "on"-state lamp/emissive family).
         MaterialDefinition def = def("""
                 {
-                  "mapTo": "sunburst2_lights_on",
+                  "mapTo": "solaratest2_lights_on",
                   "translucent": true,
                   "opacityFactor": 0.5,
-                  "Stages": [ { "baseColorMap": "/vehicles/sunburst2/sunburst2_lights_on_d.png" } ]
+                  "Stages": [ { "baseColorMap": "/vehicles/solaratest2/solaratest2_lights_on_d.png" } ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
@@ -721,13 +721,13 @@ class MaterialRenderPlannerTest {
         // Pins the gate itself: glass names and explicit translucent flags are
         // honoured; opaque non-glass materials are not.
         assertFalse(MaterialRenderPlanner.honorsOpacityFactor(def("""
-                {"mapTo": "sunburst2_interior", "Stages": [ {"baseColorMap": "/x/d.png", "opacityFactor": 0.0} ]}
+                {"mapTo": "solaratest2_interior", "Stages": [ {"baseColorMap": "/x/d.png", "opacityFactor": 0.0} ]}
                 """)));
         assertTrue(MaterialRenderPlanner.honorsOpacityFactor(def("""
-                {"mapTo": "sunburst2_glass", "Stages": [ {"baseColorMap": "/x/d.png"} ]}
+                {"mapTo": "solaratest2_glass", "Stages": [ {"baseColorMap": "/x/d.png"} ]}
                 """)));
         assertTrue(MaterialRenderPlanner.honorsOpacityFactor(def("""
-                {"mapTo": "sunburst2_glass_int", "Stages": [ {"baseColorMap": "/x/d.png"} ]}
+                {"mapTo": "solaratest2_glass_int", "Stages": [ {"baseColorMap": "/x/d.png"} ]}
                 """)));
         assertTrue(MaterialRenderPlanner.honorsOpacityFactor(def("""
                 {"mapTo": "lights_on", "translucent": true, "Stages": [ {"baseColorMap": "/x/d.png"} ]}
@@ -813,10 +813,10 @@ class MaterialRenderPlannerTest {
                 """)));
         // Window glass and lamp covers are not mirrors and must be untouched.
         assertFalse(MaterialRenderPlanner.isMirrorMaterial(def("""
-                {"mapTo": "sunburst2_glass", "Stages": []}
+                {"mapTo": "solaratest2_glass", "Stages": []}
                 """)));
         assertFalse(MaterialRenderPlanner.isMirrorMaterial(def("""
-                {"mapTo": "sunburst2_headlightglass", "Stages": []}
+                {"mapTo": "solaratest2_headlightglass", "Stages": []}
                 """)));
         assertFalse(MaterialRenderPlanner.isMirrorMaterial(null));
     }
@@ -826,18 +826,18 @@ class MaterialRenderPlannerTest {
     // ------------------------------------------------------------------
 
     @Test
-    void covetLightsHousingIsEffectivelyOpaqueAndClassifiesOpaque() {
-        // THE Covet/BX regression: covet_lights/bx_lights are translucent:true
+    void democarLightsHousingIsEffectivelyOpaqueAndClassifiesOpaque() {
+        // THE DemoCar/Mockbox regression: democar_lights/mockbox_lights are translucent:true
         // with blendOp "None" and no opacity map, so their alpha comes from the
         // opaque diffuse and is 1. In the translucent pass they could sort after
         // (over) the coplanar lamp lens and paint it away; as OPAQUE they write
         // depth in the opaque pass and the coplanar lens (LEQUAL) draws over.
         MaterialDefinition def = def("""
                 {
-                  "mapTo": "covet_lights",
+                  "mapTo": "democar_lights",
                   "translucent": true,
                   "translucentBlendOp": "None",
-                  "Stages": [ { "baseColorMap": "/vehicles/covet/covet_lights_b.color.png" } ]
+                  "Stages": [ { "baseColorMap": "/vehicles/democar/democar_lights_b.color.png" } ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
@@ -851,8 +851,8 @@ class MaterialRenderPlannerTest {
     void everyFleetHousingClassifiesOpaque() {
         // The shared housing pattern across the fleet (verified in the bundled
         // archives): translucent:true, blendOp "None", no opacity map.
-        for (String mapTo : new String[]{"bx_lights", "pickup_lights", "etki_lights",
-                "gavril_lights", "utility_lights", "semi_lights", "tsfb_lights"}) {
+        for (String mapTo : new String[]{"mockbox_lights", "mocktruck_lights", "mockcoupe_lights",
+                "mockbrand_lights", "utility_lights", "semi_lights", "tsfb_lights"}) {
             MaterialDefinition def = def("""
                     {
                       "mapTo": "%s",
@@ -868,16 +868,16 @@ class MaterialRenderPlannerTest {
 
     @Test
     void lampLensGlassStaysTranslucent() {
-        // The covet/bx lamp LENS resolves to the window-glass material
-        // (covet_glass/bx_glass): translucent:true, PreMulAlpha, WITH an opacity
+        // The democar/mockbox lamp LENS resolves to the window-glass material
+        // (democar_glass/mockbox_glass): translucent:true, PreMulAlpha, WITH an opacity
         // map. It must stay in the translucent pass.
         MaterialDefinition def = def("""
                 {
-                  "mapTo": "covet_glass",
+                  "mapTo": "democar_glass",
                   "translucent": true,
                   "translucentBlendOp": "PreMulAlpha",
-                  "Stages": [ { "baseColorMap": "/vehicles/covet/covet_glass_b.color.png",
-                                "opacityMap": "/vehicles/covet/covet_glass_o.data.png" } ]
+                  "Stages": [ { "baseColorMap": "/vehicles/democar/democar_glass_b.color.png",
+                                "opacityMap": "/vehicles/democar/democar_glass_o.data.png" } ]
                 }
                 """);
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(def);
@@ -955,13 +955,13 @@ class MaterialRenderPlannerTest {
     @Test
     void isEffectivelyOpaqueTranslucentGatesCorrectly() {
         assertTrue(MaterialRenderPlanner.isEffectivelyOpaqueTranslucent(def("""
-                {"mapTo":"covet_lights","translucent":true,"translucentBlendOp":"None",
+                {"mapTo":"democar_lights","translucent":true,"translucentBlendOp":"None",
                  "Stages":[{"baseColorMap":"/x/d.png"}]}"""), null, RgbaColor.WHITE));
         assertTrue(MaterialRenderPlanner.isEffectivelyOpaqueTranslucent(def("""
-                {"mapTo":"bx_lights","translucent":true,"translucentBlendOp":"None",
+                {"mapTo":"mockbox_lights","translucent":true,"translucentBlendOp":"None",
                  "Stages":[{"baseColorMap":"/x/d.png"}]}"""), null, RgbaColor.WHITE));
         assertFalse(MaterialRenderPlanner.isEffectivelyOpaqueTranslucent(def("""
-                {"mapTo":"covet_glass","translucent":true,"translucentBlendOp":"PreMulAlpha",
+                {"mapTo":"democar_glass","translucent":true,"translucentBlendOp":"PreMulAlpha",
                  "Stages":[{"baseColorMap":"/x/d.png","opacityMap":"/x/o.png"}]}"""),
                 "/x/o.png", RgbaColor.WHITE));
         assertFalse(MaterialRenderPlanner.isEffectivelyOpaqueTranslucent(def("""
@@ -1009,10 +1009,10 @@ class MaterialRenderPlannerTest {
 
     @Test
     void lampHousingsAreNotSeeThroughLampCovers() {
-        // The proven Covet/BX housings and their fleet siblings carry none of the
+        // The proven DemoCar/Mockbox housings and their fleet siblings carry none of the
         // see-through lens markers, so the opaque promotion still applies.
-        for (String mapTo : new String[]{"covet_lights", "bx_lights", "etki_lights",
-                "pickup_lights", "gavril_lights", "roundlight", "squarelight"}) {
+        for (String mapTo : new String[]{"democar_lights", "mockbox_lights", "mockcoupe_lights",
+                "mocktruck_lights", "mockbrand_lights", "roundlight", "squarelight"}) {
             MaterialDefinition def = def("""
                     {"mapTo": "%s", "translucent": true, "translucentBlendOp": "None",
                      "Stages": [ {"baseColorMap": "/vehicles/x/%s_b.color.png"} ]}
@@ -1033,10 +1033,10 @@ class MaterialRenderPlannerTest {
         // they still classify translucent when the asset says so.
         MaterialDefinition window = def("""
                 {
-                  "mapTo": "sunburst2_glass",
+                  "mapTo": "solaratest2_glass",
                   "translucent": true,
-                  "Stages": [ { "baseColorMap": "/vehicles/sunburst2/sunburst2_glass_b.color.png",
-                                "opacityMap": "/vehicles/sunburst2/sunburst2_glass_op.data.png" } ]
+                  "Stages": [ { "baseColorMap": "/vehicles/solaratest2/solaratest2_glass_b.color.png",
+                                "opacityMap": "/vehicles/solaratest2/solaratest2_glass_op.data.png" } ]
                 }
                 """);
         MaterialRenderPlan windowPlan = MaterialRenderPlanner.plan(window);
@@ -1044,9 +1044,9 @@ class MaterialRenderPlannerTest {
 
         MaterialDefinition lamp = def("""
                 {
-                  "mapTo": "pickup_lightglass",
+                  "mapTo": "mocktruck_lightglass",
                   "translucent": true,
-                  "Stages": [ { "baseColorMap": "/vehicles/pickup/pickup_lightglass_b.color.png" } ]
+                  "Stages": [ { "baseColorMap": "/vehicles/mocktruck/mocktruck_lightglass_b.color.png" } ]
                 }
                 """);
         MaterialRenderPlan lampPlan = MaterialRenderPlanner.plan(lamp);

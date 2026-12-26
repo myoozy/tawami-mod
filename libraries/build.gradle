@@ -72,8 +72,6 @@ project(':regression') {
         }
     }
     tasks.named('test', Test) {
-        inputs.property('colladaCorpus', providers.environmentVariable('TAWAMI_COLLADA_CORPUS').orElse(''))
-        outputs.upToDateWhen { !System.getenv('TAWAMI_COLLADA_CORPUS') }
         // Existing regressions also supply package-local rigs used by loader
         // integration and optional research. Export one development-only suite.
         testClassesDirs = sourceSets.testFixtures.output.classesDirs

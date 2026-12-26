@@ -15,8 +15,7 @@ class DirectionalStabilityLimiterTest {
      *
      * <p>Both simpler policies are wrong in opposite directions. Cutting only the
      * largest starves dampers — a damper's {@code k + 2c/dt} is always the largest on
-     * its node, so it paid the whole overage (the ETK800 rear shock came back at 55% of
-     * its authored rebound coefficient). Scaling everything by one common factor wrecks
+     * its node, so it paid the whole overage. Scaling everything by one common factor wrecks
      * whatever merely shares the node: the suspension spring's {@code q = k} is 0.03%
      * of its node's budget, so shrinking it relieves nothing while it carries the
      * corner.
@@ -40,9 +39,7 @@ class DirectionalStabilityLimiterTest {
      * A constraint too small to fill the node is left essentially untouched, however
      * far over the node is — with no threshold deciding that, only its own share.
      *
-     * <p>This is the regression guard for the suspension springs. On the ETK800 the
-     * front spring was 0.03% of its node's budget, yet an unqualified shared factor
-     * took it from 30000 to 11774 and dropped the car onto the ground.
+     * <p>This is the regression guard for the suspension springs.
      */
     @Test
     void leavesConstraintsWhoseShareCannotRelieveTheBudgetAlone() {

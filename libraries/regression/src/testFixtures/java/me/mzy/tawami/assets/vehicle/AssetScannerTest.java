@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Unit tests for the unified {@link AssetScanner}: segment-boundary namespace
- * matching (a {@code vehicles/sunburst2/} path never matches {@code sunburst}),
+ * matching (a {@code vehicles/solaratest2/} path never matches {@code solaratest}),
  * outer container names being irrelevant, all three conflict strategies, the
  * legacy {@code common}/{@code common.zip} all-entries fallback, canonical-path
  * container dedupe, and the one-time chat notification gate.
@@ -58,28 +58,28 @@ class AssetScannerTest {
 
     @Test
     void segmentBoundaryDoesNotMatchSiblingNamespace() throws IOException {
-        write(root.resolve("sunburst2/vehicles/sunburst2/body.jbeam"), "{}");
+        write(root.resolve("solaratest2/vehicles/solaratest2/body.jbeam"), "{}");
 
-        NamespaceScan forSunburst = scan("sunburst", ConflictStrategy.LATER_ROOT);
-        assertTrue(forSunburst.entries().isEmpty(),
-                "vehicles/sunburst2/ must not satisfy namespace sunburst");
+        NamespaceScan forSolaraTest = scan("solaratest", ConflictStrategy.LATER_ROOT);
+        assertTrue(forSolaraTest.entries().isEmpty(),
+                "vehicles/solaratest2/ must not satisfy namespace solaratest");
 
-        NamespaceScan forSunburst2 = scan("sunburst2", ConflictStrategy.LATER_ROOT);
-        assertEquals(1, forSunburst2.entries().size());
+        NamespaceScan forSolaraTest2 = scan("solaratest2", ConflictStrategy.LATER_ROOT);
+        assertEquals(1, forSolaraTest2.entries().size());
     }
 
     @Test
     void outerContainerNameIsIrrelevant() throws IOException {
-        write(root.resolve("arbitrary_container/vehicles/pickup/body.jbeam"), "{}");
-        assertEquals(1, scan("pickup", ConflictStrategy.LATER_ROOT).entries().size());
+        write(root.resolve("arbitrary_container/vehicles/mocktruck/body.jbeam"), "{}");
+        assertEquals(1, scan("mocktruck", ConflictStrategy.LATER_ROOT).entries().size());
     }
 
     @Test
     void laterRootWins() throws IOException {
         Path r1 = root.resolve("r1");
         Path r2 = root.resolve("r2");
-        write(r1.resolve("a/vehicles/pickup/body.jbeam"), "A");
-        write(r2.resolve("b/vehicles/pickup/body.jbeam"), "B");
+        write(r1.resolve("a/vehicles/mocktruck/body.jbeam"), "A");
+        write(r2.resolve("b/vehicles/mocktruck/body.jbeam"), "B");
         assertEquals("B", content(scanAcross(List.of(r1, r2), ConflictStrategy.LATER_ROOT)));
     }
 
@@ -87,8 +87,8 @@ class AssetScannerTest {
     void earlierRootWins() throws IOException {
         Path r1 = root.resolve("r1");
         Path r2 = root.resolve("r2");
-        write(r1.resolve("a/vehicles/pickup/body.jbeam"), "A");
-        write(r2.resolve("b/vehicles/pickup/body.jbeam"), "B");
+        write(r1.resolve("a/vehicles/mocktruck/body.jbeam"), "A");
+        write(r2.resolve("b/vehicles/mocktruck/body.jbeam"), "B");
         assertEquals("A", content(scanAcross(List.of(r1, r2), ConflictStrategy.EARLIER_ROOT)));
     }
 
@@ -96,8 +96,8 @@ class AssetScannerTest {
     void newerFileWins() throws IOException {
         Path r1 = root.resolve("r1");
         Path r2 = root.resolve("r2");
-        Path oldFile = r1.resolve("a/vehicles/pickup/body.jbeam");
-        Path newFile = r2.resolve("b/vehicles/pickup/body.jbeam");
+        Path oldFile = r1.resolve("a/vehicles/mocktruck/body.jbeam");
+        Path newFile = r2.resolve("b/vehicles/mocktruck/body.jbeam");
         write(oldFile, "old");
         write(newFile, "new");
         Files.setLastModifiedTime(oldFile, FileTime.fromMillis(1_000));
@@ -111,8 +111,8 @@ class AssetScannerTest {
         Path r2 = root.resolve("r2");
         Files.createDirectories(r1);
         Files.createDirectories(r2);
-        writeZip(r1.resolve("a.zip"), Map.of("vehicles/pickup/body.jbeam", "A"));
-        writeZip(r2.resolve("b.zip"), Map.of("vehicles/pickup/body.jbeam", "B"));
+        writeZip(r1.resolve("a.zip"), Map.of("vehicles/mocktruck/body.jbeam", "A"));
+        writeZip(r2.resolve("b.zip"), Map.of("vehicles/mocktruck/body.jbeam", "B"));
         assertEquals("B", content(scanAcross(List.of(r1, r2), ConflictStrategy.LATER_ROOT)));
     }
 
@@ -126,9 +126,9 @@ class AssetScannerTest {
     @Test
     void sameCanonicalContainerViaTwoRootsCountsOnce() throws IOException {
         Path veh = root.resolve("veh");
-        write(veh.resolve("pickup/vehicles/pickup/body.jbeam"), "{}");
+        write(veh.resolve("mocktruck/vehicles/mocktruck/body.jbeam"), "{}");
         List<File> roots = List.of(veh.toFile(), veh.toFile());
-        NamespaceScan scan = AssetScanner.INSTANCE.scan(roots, "pickup",
+        NamespaceScan scan = AssetScanner.INSTANCE.scan(roots, "mocktruck",
                 new ConflictPolicy(ConflictStrategy.LATER_ROOT, false));
         assertEquals(1, scan.entries().size());
         assertEquals(1, scan.sources().size());
@@ -138,14 +138,14 @@ class AssetScannerTest {
     void conflictChatNotificationIsDeduplicatedPerLogicalPath() throws IOException {
         Path r1 = root.resolve("r1");
         Path r2 = root.resolve("r2");
-        write(r1.resolve("a/vehicles/pickup/body.jbeam"), "A");
-        write(r2.resolve("b/vehicles/pickup/body.jbeam"), "B");
+        write(r1.resolve("a/vehicles/mocktruck/body.jbeam"), "A");
+        write(r2.resolve("b/vehicles/mocktruck/body.jbeam"), "B");
         List<String> chats = new CopyOnWriteArrayList<>();
         ConflictReporter.INSTANCE.setChatSink(chats::add);
         ConflictPolicy notifyPolicy = new ConflictPolicy(ConflictStrategy.LATER_ROOT, true);
 
-        AssetScanner.INSTANCE.scan(List.of(r1.toFile(), r2.toFile()), "pickup", notifyPolicy);
-        AssetScanner.INSTANCE.scan(List.of(r1.toFile(), r2.toFile()), "pickup", notifyPolicy);
+        AssetScanner.INSTANCE.scan(List.of(r1.toFile(), r2.toFile()), "mocktruck", notifyPolicy);
+        AssetScanner.INSTANCE.scan(List.of(r1.toFile(), r2.toFile()), "mocktruck", notifyPolicy);
 
         assertEquals(1, chats.size(), "the same conflict path must be notified once");
     }
@@ -201,7 +201,7 @@ class AssetScannerTest {
     }
 
     private NamespaceScan scanAcross(List<Path> roots, ConflictStrategy strategy) {
-        return AssetScanner.INSTANCE.scan(roots.stream().map(p -> p.toFile()).toList(), "pickup",
+        return AssetScanner.INSTANCE.scan(roots.stream().map(p -> p.toFile()).toList(), "mocktruck",
                 new ConflictPolicy(strategy, false));
     }
 }

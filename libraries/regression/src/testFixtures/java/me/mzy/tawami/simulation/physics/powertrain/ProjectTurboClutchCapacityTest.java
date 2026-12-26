@@ -6,16 +6,15 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ProjectTurboClutchCapacityTest {
     @Test void gateEnvelopeUsesAllGearsAndClampsToAuthoredCurve(){
-        assertEquals(372,ProjectTurboClutchCapacity.baseDefault(248));
+        assertEquals(360,ProjectTurboClutchCapacity.baseDefault(240));
         assertEquals(300,ProjectTurboClutchCapacity.baseDefault(200));
         var gates=ProjectTurboGateSchedule.from(Map.of("wastegateStart",List.of(4,10,6),"wastegateLimit",List.of(5,11,7)),45,new ArrayList<>());
         assertEquals(5,gates.limitForGear(0));assertEquals(11,gates.maximumLimit());
-        assertEquals(1.5*248*ProjectTurboTorqueGain.fromSignedCurvePSI(11),ProjectTurboClutchCapacity.derive(248,45,gates.maximumLimit()),1e-10);
-        assertEquals(1.5*248*ProjectTurboTorqueGain.fromSignedCurvePSI(8),ProjectTurboClutchCapacity.derive(248,8,11),1e-10);
-        assertEquals(372,ProjectTurboClutchCapacity.derive(248,45,0));
+        assertEquals(1.5*240*ProjectTurboTorqueGain.fromSignedCurvePSI(11),ProjectTurboClutchCapacity.derive(240,45,gates.maximumLimit()),1e-10);
+        assertEquals(1.5*240*ProjectTurboTorqueGain.fromSignedCurvePSI(8),ProjectTurboClutchCapacity.derive(240,8,11),1e-10);
+        assertEquals(360,ProjectTurboClutchCapacity.derive(240,45,0));
         assertThrows(IllegalArgumentException.class,()->ProjectTurboClutchCapacity.derive(1e308,45,11));
         assertThrows(IllegalArgumentException.class,()->ProjectTurboClutchCapacity.derive(200,Double.NaN,11));
-        System.out.printf(Locale.ROOT,"capacity SBR known peak248/gate11 envelope=%.9f%n",ProjectTurboClutchCapacity.derive(248,45,11));
     }
     @Test void referenceSelectionAndProductionResetChooseBaseOrBoostForManualAndDCT(){
         for(boolean manual:new boolean[]{false,true}){

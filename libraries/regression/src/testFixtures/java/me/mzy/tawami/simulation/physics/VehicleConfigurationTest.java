@@ -106,22 +106,5 @@ class VehicleConfigurationTest {
         assertTrue(defaults.parts().isEmpty()); assertTrue(defaults.variables().isEmpty());
     }
 
-    @Test void localTrackAttackActuallyPassesPcSplitAndLsdTuningIntoPowertrain() {
-        String directory = System.getenv("TAWAMI_TEST_VEHICLES");
-        assumeTrue(directory != null && Files.isDirectory(Path.of(directory)));
-        var roots = List.of(Path.of(directory).toFile());
-        var parts = new HashMap<String,JsonObject>();
-        var configuration = JBeamLoader.loadConfiguration(roots,"sunburst2","track_attack.pc",parts);
-        assertNotNull(configuration);
-        assertEquals(0.5,configuration.variables().get("difftorquesplit_C"));
-        parts.values().forEach(part -> part.remove("props"));
-        var vehicle = new SoftBodyVehicle(null);
-        assertTrue(new JBeamAssembler(roots).assembleVehicle("sunburst2",configuration,parts,vehicle));
-        var center = vehicle.powertrain.inputDevices().stream().filter(d -> d.name().equals("transfercase")).findFirst().orElseThrow();
-        assertEquals(0.5,center.parameters().get("diffTorqueSplit"));
-        assertEquals(20.0,center.parameters().get("lsdPreload"));
-        assertEquals(0.15,center.parameters().get("lsdLockCoef"));
-        assertEquals(1,vehicle.powertrain.driveCount(),vehicle.powertrain.configurationDiagnostics().toString());
-        assertTrue(vehicle.powertrain.configurationDiagnostics().stream().noneMatch(s -> s.contains("LSD subset supports only symmetric")));
-    }
+
 }

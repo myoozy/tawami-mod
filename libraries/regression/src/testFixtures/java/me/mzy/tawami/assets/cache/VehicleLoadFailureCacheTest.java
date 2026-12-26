@@ -14,22 +14,22 @@ class VehicleLoadFailureCacheTest {
         VehicleLoadFailureCache cache = new VehicleLoadFailureCache();
         UUID entityUuid = UUID.randomUUID();
 
-        assertTrue(cache.shouldAttempt(6, entityUuid, "etk800", "846x_ttsport_plus_DCT.pc"));
-        cache.recordFailure(6, entityUuid, "etk800", "846x_ttsport_plus_DCT.pc");
+        assertTrue(cache.shouldAttempt(6, entityUuid, "demo_sedan", "sample_trim.pc"));
+        cache.recordFailure(6, entityUuid, "demo_sedan", "sample_trim.pc");
 
-        assertFalse(cache.shouldAttempt(6, entityUuid, "etk800", "846x_ttsport_plus_DCT.pc"));
-        assertTrue(cache.shouldAttempt(6, entityUuid, "etk800", "another.pc"));
-        assertTrue(cache.shouldAttempt(6, UUID.randomUUID(), "etk800", "846x_ttsport_plus_DCT.pc"));
+        assertFalse(cache.shouldAttempt(6, entityUuid, "demo_sedan", "sample_trim.pc"));
+        assertTrue(cache.shouldAttempt(6, entityUuid, "demo_sedan", "another.pc"));
+        assertTrue(cache.shouldAttempt(6, UUID.randomUUID(), "demo_sedan", "sample_trim.pc"));
     }
 
     @Test
     void clearingWorldAllowsRetry() {
         VehicleLoadFailureCache cache = new VehicleLoadFailureCache();
         UUID entityUuid = UUID.randomUUID();
-        cache.recordFailure(6, entityUuid, "etk800", "broken.pc");
+        cache.recordFailure(6, entityUuid, "demo_sedan", "broken.pc");
 
         cache.clear();
 
-        assertTrue(cache.shouldAttempt(6, entityUuid, "etk800", "broken.pc"));
+        assertTrue(cache.shouldAttempt(6, entityUuid, "demo_sedan", "broken.pc"));
     }
 }

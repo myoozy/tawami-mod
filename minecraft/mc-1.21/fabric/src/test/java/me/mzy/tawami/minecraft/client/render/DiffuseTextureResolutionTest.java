@@ -23,7 +23,7 @@ class DiffuseTextureResolutionTest {
     void texturedAndResolvedUsesTheUploadedTexture() {
         AtomicInteger uploadCalls = new AtomicInteger();
         AtomicInteger whiteCalls = new AtomicInteger();
-        MaterialRenderPlan plan = MaterialRenderPlan.textured("/vehicles/pickup/body_d.png", RgbaColor.WHITE);
+        MaterialRenderPlan plan = MaterialRenderPlan.textured("/vehicles/mocktruck/body_d.png", RgbaColor.WHITE);
 
         int textureId = PhysicsVehicleRenderer.resolveDiffuseTexture(
                 plan, true,
@@ -44,7 +44,7 @@ class DiffuseTextureResolutionTest {
     @Test
     void texturedButUnresolvedFallsBackToWhite() {
         AtomicInteger uploadCalls = new AtomicInteger();
-        MaterialRenderPlan plan = MaterialRenderPlan.textured("/vehicles/pickup/body_d.png", RgbaColor.WHITE);
+        MaterialRenderPlan plan = MaterialRenderPlan.textured("/vehicles/mocktruck/body_d.png", RgbaColor.WHITE);
 
         int textureId = PhysicsVehicleRenderer.resolveDiffuseTexture(
                 plan, false,

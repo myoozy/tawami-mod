@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JBeamTorsionHydroTest {
     @Test
-    void parsesEtkiStyleTorsionHydrosAsDrivenTorsionBars() {
+    void parsesMockCoupeStyleTorsionHydrosAsDrivenTorsionBars() {
         SoftBodyVehicle vehicle = vehicleWithTorsionNodes();
         JsonArray section = JsonParser.parseString("""
                 [

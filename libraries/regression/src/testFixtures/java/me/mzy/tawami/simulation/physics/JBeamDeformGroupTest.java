@@ -51,18 +51,18 @@ class JBeamDeformGroupTest {
                 [
                   ["mesh", "[group]:", "nonFlexMaterials"],
                   {"deformGroup":"windshield", "deformMaterialBase":"glass", "deformMaterialDamaged":"glass_dmg"},
-                  ["bx_windshield", ["windshield"]],
-                  ["bx_door_glass", ["door"], [], {
+                  ["mockbox_windshield", ["windshield"]],
+                  ["mockbox_door_glass", ["door"], [], {
                     "deformGroup":"sideglass",
                     "deformMaterialBase":"sideglass_base",
                     "deformMaterialDamaged":"sideglass_dmg"
                   }],
                   {"deformGroup":"", "deformMaterialBase":"", "deformMaterialDamaged":""},
-                  ["bx_body", ["body"]]
+                  ["mockbox_body", ["body"]]
                 ]
                 """).getAsJsonArray();
 
-        JBeamParser.parseFlexbodies(flexbodies, vehicle, "bx", partEntry(Map.of()));
+        JBeamParser.parseFlexbodies(flexbodies, vehicle, "mockbox", partEntry(Map.of()));
 
         FlexbodyContainer parsed = vehicle.flexbodies;
         assertEquals(3, parsed.meshCount);
