@@ -96,6 +96,43 @@ class VehicleCatalogTest {
         assertNull(catalog.defaultPreview("synth_coupe"));
     }
 
+    @Test
+    void resolvesDefaultPcFromInfoJsonWithTolerantFallback() throws IOException {
+        Path pack = tempDir.resolve("default-pc-pack");
+
+        // 1. Standard info.json with default_pc (spaces, case-insensitive, no .pc suffix)
+        write(pack.resolve("vehicles/synth_rally/synth_rally.jbeam"));
+        write(pack.resolve("vehicles/synth_rally/alpha.pc"));
+        write(pack.resolve("vehicles/synth_rally/Rally Special.pc"));
+        Files.writeString(pack.resolve("vehicles/synth_rally/info.json"),
+                "{\"Name\": \"Synth Rally\", \"default_pc\": \"rally special\"}");
+
+        // 2. Malformed info.json with comments and stray trailing brace
+        write(pack.resolve("vehicles/synth_sedan/synth_sedan.jbeam"));
+        write(pack.resolve("vehicles/synth_sedan/alpha.pc"));
+        write(pack.resolve("vehicles/synth_sedan/Touring.pc"));
+        Files.writeString(pack.resolve("vehicles/synth_sedan/info.json"),
+                "{\n  // comment\n  \"default_pc\": \"Touring\",\n  \"paints\": {}\n  }\n}\n");
+
+        // 3. Missing info.json or unmatched default_pc falls back to first .pc
+        write(pack.resolve("vehicles/synth_fallback/synth_fallback.jbeam"));
+        write(pack.resolve("vehicles/synth_fallback/base.pc"));
+        write(pack.resolve("vehicles/synth_fallback/sport.pc"));
+        Files.writeString(pack.resolve("vehicles/synth_fallback/info.json"),
+                "{\"default_pc\": \"does_not_exist\"}");
+
+        // 4. Vehicle with no .pc files returns null
+        write(pack.resolve("vehicles/synth_nopc/synth_nopc.jbeam"));
+
+        VehicleCatalog catalog = VehicleCatalog.scan(List.of(tempDir.toFile()));
+
+        assertEquals("Rally Special.pc", catalog.defaultPc("synth_rally"));
+        assertEquals("Touring.pc", catalog.defaultPc("SYNTH_SEDAN"));
+        assertEquals("base.pc", catalog.defaultPc("synth_fallback"));
+        assertNull(catalog.defaultPc("synth_nopc"));
+        assertNull(catalog.defaultPc("unknown_vehicle"));
+    }
+
     private static void add(ZipOutputStream zip, String path) throws IOException {
         zip.putNextEntry(new ZipEntry(path));
         zip.write("not parsed".getBytes());

@@ -1,28 +1,43 @@
 package me.mzy.tawami.assets.vehicle;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import me.mzy.tawami.assets.material.RelaxedJson;
+
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * Lightweight client-side index used by command completion.
+ * Lightweight client-side index used by command completion and the vehicle picker.
  *
- * <p>Only path names are inspected; JBeam and PC contents are not parsed. The
- * result is immutable and intended to be built once after asset roots have been
- * configured, rather than rescanning folders and archives for every Tab press.
+ * <p>Only path names are inspected during {@link #scan(List)}; JBeam and PC
+ * contents are not parsed. Top-level {@code info.json} entries are indexed by
+ * path and read lazily on demand when {@link #defaultPc(String)} is queried.
  */
 public final class VehicleCatalog {
+    private static final Pattern DEFAULT_PC_PATTERN =
+            Pattern.compile("\"default_pc\"\\s*:\\s*\"([^\"\\\\]*(?:\\\\.[^\"\\\\]*)*)\"");
+
     private final Map<String, List<String>> pcFilesByVehicle;
     private final Map<String, Map<String, ResolvedEntry>> previewsByVehicle;
+    private final Map<String, ResolvedEntry> infoJsonByVehicle;
+    private final Map<String, String> defaultPcCache = new ConcurrentHashMap<>();
 
     private VehicleCatalog(Map<String, List<String>> pcFilesByVehicle,
-                           Map<String, Map<String, ResolvedEntry>> previewsByVehicle) {
+                           Map<String, Map<String, ResolvedEntry>> previewsByVehicle,
+                           Map<String, ResolvedEntry> infoJsonByVehicle) {
         this.pcFilesByVehicle = pcFilesByVehicle;
         this.previewsByVehicle = previewsByVehicle;
+        this.infoJsonByVehicle = infoJsonByVehicle;
     }
 
     public static VehicleCatalog scan(List<File> roots) {
@@ -31,16 +46,21 @@ public final class VehicleCatalog {
 
         Map<String, List<String>> result = new LinkedHashMap<>();
         Map<String, Map<String, ResolvedEntry>> previews = new LinkedHashMap<>();
+        Map<String, ResolvedEntry> infoJsons = new LinkedHashMap<>();
         for (Map.Entry<String, MutableVehicle> entry : discovered.entrySet()) {
             MutableVehicle vehicle = entry.getValue();
             if (vehicle.hasJbeam) {
                 result.put(entry.getKey(), List.copyOf(vehicle.pcFiles.values()));
                 previews.put(entry.getKey(), Collections.unmodifiableMap(new LinkedHashMap<>(vehicle.previews)));
+                if (vehicle.infoJson != null) {
+                    infoJsons.put(entry.getKey(), vehicle.infoJson);
+                }
             }
         }
         return new VehicleCatalog(
                 Collections.unmodifiableMap(new LinkedHashMap<>(result)),
-                Collections.unmodifiableMap(previews));
+                Collections.unmodifiableMap(previews),
+                Collections.unmodifiableMap(infoJsons));
     }
 
     public List<String> vehicleNames() {
@@ -57,6 +77,97 @@ public final class VehicleCatalog {
             }
         }
         return List.of();
+    }
+
+    /**
+     * Resolves the default {@code .pc} configuration for a vehicle: the entry
+     * named by {@code default_pc} in top-level {@code info.json} when it matches
+     * an indexed {@code .pc} file, otherwise the first available {@code .pc}
+     * file. Returns {@code null} when the vehicle ships no {@code .pc} files.
+     */
+    public String defaultPc(String vehicleName) {
+        String key = canonicalVehicleKey(vehicleName);
+        if (key == null) {
+            return null;
+        }
+        String cached = defaultPcCache.computeIfAbsent(key, this::resolveDefaultPc);
+        return cached.isEmpty() ? null : cached;
+    }
+
+    private String canonicalVehicleKey(String vehicleName) {
+        if (vehicleName == null) {
+            return null;
+        }
+        for (String key : pcFilesByVehicle.keySet()) {
+            if (key.equalsIgnoreCase(vehicleName)) {
+                return key;
+            }
+        }
+        return null;
+    }
+
+    private String resolveDefaultPc(String key) {
+        List<String> pcs = pcFilesByVehicle.get(key);
+        if (pcs == null || pcs.isEmpty()) {
+            return "";
+        }
+        ResolvedEntry infoEntry = infoJsonByVehicle.get(key);
+        if (infoEntry != null) {
+            String declared = readDefaultPcFromInfo(infoEntry);
+            String matched = matchPcFile(pcs, declared);
+            if (matched != null) {
+                return matched;
+            }
+        }
+        return pcs.get(0);
+    }
+
+    private static String readDefaultPcFromInfo(ResolvedEntry infoEntry) {
+        try {
+            String raw = new String(infoEntry.readBytes(), StandardCharsets.UTF_8);
+            try {
+                JsonObject json = RelaxedJson.parse(raw);
+                JsonElement element = json.get("default_pc");
+                if (element != null && element.isJsonPrimitive() && element.getAsJsonPrimitive().isString()) {
+                    String value = element.getAsString().trim();
+                    if (!value.isEmpty()) {
+                        return value;
+                    }
+                }
+            } catch (Exception ignored) {
+                // Some third-party info.json files have stray trailing braces;
+                // fall back to a direct field match for default_pc.
+            }
+            Matcher matcher = DEFAULT_PC_PATTERN.matcher(raw);
+            if (matcher.find()) {
+                String value = matcher.group(1).trim();
+                if (!value.isEmpty()) {
+                    return value;
+                }
+            }
+        } catch (Exception ignored) {
+            return null;
+        }
+        return null;
+    }
+
+    private static String matchPcFile(List<String> pcs, String requested) {
+        if (requested == null || requested.isBlank()) {
+            return null;
+        }
+        String trimmed = requested.trim();
+        String withSuffix = trimmed.toLowerCase(Locale.ROOT).endsWith(".pc") ? trimmed : trimmed + ".pc";
+        for (String candidate : pcs) {
+            if (candidate.equals(withSuffix)) {
+                return candidate;
+            }
+        }
+        for (String candidate : pcs) {
+            if (candidate.equalsIgnoreCase(withSuffix)) {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     /**
@@ -136,11 +247,17 @@ public final class VehicleCatalog {
             } else if (lowerFileName.endsWith(".pc")) {
                 vehicle.pcFiles.putIfAbsent(lowerFileName, fileName);
             } else if (i + 3 == segments.length) {
-                // Only inspect top-level images inside vehicles/<namespace>/ so
-                // sub-folder material textures are never mistaken for thumbnails.
-                String previewStem = previewStem(lowerFileName);
-                if (previewStem != null) {
-                    vehicle.previews.putIfAbsent(previewStem, entry);
+                if (lowerFileName.equals("info.json")) {
+                    if (vehicle.infoJson == null) {
+                        vehicle.infoJson = entry;
+                    }
+                } else {
+                    // Only inspect top-level images inside vehicles/<namespace>/ so
+                    // sub-folder material textures are never mistaken for thumbnails.
+                    String previewStem = previewStem(lowerFileName);
+                    if (previewStem != null) {
+                        vehicle.previews.putIfAbsent(previewStem, entry);
+                    }
                 }
             }
             return;
@@ -164,6 +281,7 @@ public final class VehicleCatalog {
 
     private static final class MutableVehicle {
         private boolean hasJbeam;
+        private ResolvedEntry infoJson;
         private final Map<String, String> pcFiles = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         private final Map<String, ResolvedEntry> previews = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     }

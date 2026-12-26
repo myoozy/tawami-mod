@@ -203,12 +203,16 @@ public class VehiclePickerScreen extends Screen {
 
     private void openVehicleDetail(String vehicleName) {
         this.selectedVehicle = vehicleName;
-        this.selectedPc = "";
-        this.configScroll = 0;
+        String defaultPc = catalog.defaultPc(vehicleName);
+        this.selectedPc = defaultPc != null ? defaultPc : "";
         List<String> entries = new ArrayList<>();
         entries.add(""); // Default configuration
         entries.addAll(catalog.pcFiles(vehicleName));
         this.configEntries = entries;
+        int selectedIndex = entries.indexOf(this.selectedPc);
+        this.configScroll = selectedIndex > 0
+                ? MathHelper.clamp(selectedIndex * 14.0, 0.0, maxConfigScroll())
+                : 0.0;
         init();
     }
 

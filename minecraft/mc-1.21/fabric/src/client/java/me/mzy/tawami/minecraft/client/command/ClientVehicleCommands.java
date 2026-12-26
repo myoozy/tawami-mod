@@ -48,7 +48,11 @@ public final class ClientVehicleCommands {
             var nameArgument = ClientCommandManager.argument("name", StringArgumentType.string())
                     .suggests((context, builder) ->
                             suggestNames(catalog.vehicleNames(), builder))
-                    .executes(context -> requestSpawn(context, "", ""))
+                    .executes(context -> {
+                        String vehicleName = StringArgumentType.getString(context, "name");
+                        String defaultPc = catalog.defaultPc(vehicleName);
+                        return requestSpawn(context, defaultPc != null ? defaultPc : "", "");
+                    })
                     .then(pcArgument);
             dispatcher.register(ClientCommandManager.literal("spawnvehicle").then(nameArgument));
             dispatcher.register(ClientCommandManager.literal("tawami")
