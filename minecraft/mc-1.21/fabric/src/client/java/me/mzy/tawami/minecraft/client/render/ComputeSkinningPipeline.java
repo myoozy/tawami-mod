@@ -37,7 +37,10 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * GPU-only soft-body skinning for Minecraft's OpenGL renderer.
@@ -167,7 +170,7 @@ public class ComputeSkinningPipeline {
         return out;
     }
 
-    private static float viewSpaceDepth(Matrix4f modelView, SubMeshRange range) {
+    static float viewSpaceDepth(Matrix4f modelView, SubMeshRange range) {
         if (!range.hasCentroid) {
             return Float.NEGATIVE_INFINITY;
         }
@@ -212,6 +215,8 @@ public class ComputeSkinningPipeline {
     private int maxNodeCount;
     private int lightAttributeIndex = -1;
     private final List<SubMeshRange> subMeshRanges = new ArrayList<>();
+    private final List<SubMeshRange> rangeView = Collections.unmodifiableList(subMeshRanges);
+    private Set<String> meshMaterialNames = Set.of();
     private ByteBuffer nodeUploadBuffer;
 
     private int requiredNodes;
@@ -354,7 +359,20 @@ public class ComputeSkinningPipeline {
      * Unmodifiable view: callers may iterate but never mutate the internal list.
      */
     public List<SubMeshRange> getSubMeshRanges() {
-        return Collections.unmodifiableList(subMeshRanges);
+        return rangeView;
+    }
+
+    /** Raw mesh names used for shell pairing are fixed until the index buffer is rebuilt. */
+    Set<String> meshMaterialNames() {
+        return meshMaterialNames;
+    }
+
+    static Set<String> collectMeshMaterialNames(List<SubMeshRange> ranges) {
+        Set<String> names = new HashSet<>();
+        for (SubMeshRange range : ranges) {
+            if (range.materialName != null) names.add(range.materialName.toLowerCase(Locale.ROOT));
+        }
+        return Set.copyOf(names);
     }
 
     private void validateCapabilities() {
@@ -753,6 +771,7 @@ public class ComputeSkinningPipeline {
         }
         this.totalIndexCount = combined.length;
         computeRangeCentroids(flex, combined);
+        meshMaterialNames = collectMeshMaterialNames(subMeshRanges);
         return combined;
     }
 
