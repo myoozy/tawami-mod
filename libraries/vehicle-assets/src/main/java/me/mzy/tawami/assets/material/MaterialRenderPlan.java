@@ -66,6 +66,12 @@ public final class MaterialRenderPlan {
         return flatPaint;
     }
 
+    /** Returns a copy of this plan with a replaced flat-paint descriptor. */
+    public MaterialRenderPlan withFlatPaint(FlatPaint paint) {
+        return new MaterialRenderPlan(mode, hasTexture, diffusePath, opacityPath,
+                colorFactor, alphaRef, blendOp, paint);
+    }
+
     public static MaterialRenderPlan painted(String diffusePath, FlatPaint paint) {
         return new MaterialRenderPlan(RenderMode.OPAQUE, true, diffusePath, null,
                 RgbaColor.WHITE, 0f, null, paint);

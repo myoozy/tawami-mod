@@ -26,6 +26,7 @@ public class PhysicsVehicleEntity extends Entity {
     // 自动在双端同步的通道
     private static final TrackedData<String> ROOT_PART_NAME = DataTracker.registerData(PhysicsVehicleEntity.class, TrackedDataHandlerRegistry.STRING);
     private static final TrackedData<String> PC_FILE_NAME = DataTracker.registerData(PhysicsVehicleEntity.class, TrackedDataHandlerRegistry.STRING);
+    private static final TrackedData<String> PAINT_COLOR = DataTracker.registerData(PhysicsVehicleEntity.class, TrackedDataHandlerRegistry.STRING);
     private static final TrackedData<Float> RIDER_ANCHOR_X = DataTracker.registerData(PhysicsVehicleEntity.class, TrackedDataHandlerRegistry.FLOAT);
     private static final TrackedData<Float> RIDER_ANCHOR_Y = DataTracker.registerData(PhysicsVehicleEntity.class, TrackedDataHandlerRegistry.FLOAT);
     private static final TrackedData<Float> RIDER_ANCHOR_Z = DataTracker.registerData(PhysicsVehicleEntity.class, TrackedDataHandlerRegistry.FLOAT);
@@ -60,6 +61,7 @@ public class PhysicsVehicleEntity extends Entity {
     protected void initDataTracker(DataTracker.Builder builder) {
         builder.add(ROOT_PART_NAME, "");
         builder.add(PC_FILE_NAME, "");
+        builder.add(PAINT_COLOR, "");
         builder.add(RIDER_ANCHOR_X, 0.0f);
         builder.add(RIDER_ANCHOR_Y, 0.0f);
         builder.add(RIDER_ANCHOR_Z, 0.0f);
@@ -71,12 +73,18 @@ public class PhysicsVehicleEntity extends Entity {
 
     // 当在游戏里用代码/物品生成车时，服务端仅需调用此方法下发配置指令
     public void setSetupConfig(String rootPartName, String pcFileName) {
+        setSetupConfig(rootPartName, pcFileName, "");
+    }
+
+    public void setSetupConfig(String rootPartName, String pcFileName, String paintColor) {
         this.dataTracker.set(ROOT_PART_NAME, rootPartName == null ? "" : rootPartName);
         this.dataTracker.set(PC_FILE_NAME, pcFileName == null ? "" : pcFileName);
+        this.dataTracker.set(PAINT_COLOR, paintColor == null ? "" : paintColor);
     }
 
     public String getRootPartName() { return this.dataTracker.get(ROOT_PART_NAME); }
     public String getPcFileName() { return this.dataTracker.get(PC_FILE_NAME); }
+    public String getPaintColor() { return this.dataTracker.get(PAINT_COLOR); }
 
     public int getDamageWobbleTicks() { return this.dataTracker.get(DAMAGE_WOBBLE_TICKS); }
     public int getDamageWobbleSide() { return this.dataTracker.get(DAMAGE_WOBBLE_SIDE); }
@@ -129,12 +137,14 @@ public class PhysicsVehicleEntity extends Entity {
     protected void writeCustomDataToNbt(NbtCompound nbt) {
         nbt.putString("RootPartName", getRootPartName());
         nbt.putString("PcFileName", getPcFileName());
+        nbt.putString("PaintColor", getPaintColor());
     }
 
     @Override
     protected void readCustomDataFromNbt(NbtCompound nbt) {
         if (nbt.contains("RootPartName")) this.dataTracker.set(ROOT_PART_NAME, nbt.getString("RootPartName"));
         if (nbt.contains("PcFileName")) this.dataTracker.set(PC_FILE_NAME, nbt.getString("PcFileName"));
+        if (nbt.contains("PaintColor")) this.dataTracker.set(PAINT_COLOR, nbt.getString("PaintColor"));
     }
 
     @Override

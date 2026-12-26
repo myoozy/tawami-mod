@@ -6,6 +6,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
+import me.mzy.tawami.assets.material.VehiclePaintColor;
 import me.mzy.tawami.assets.vehicle.VehicleCatalog;
 import me.mzy.tawami.minecraft.client.input.VehicleInputHandler;
 import me.mzy.tawami.simulation.physics.electrics.ElectricSignals;
@@ -31,15 +32,23 @@ public final class ClientVehicleCommands {
 
     public static void register(VehicleCatalog catalog) {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
+            var colorArgument = ClientCommandManager.argument("color", StringArgumentType.string())
+                    .suggests((context, builder) -> suggestNames(
+                            VehiclePaintColor.colorNames(), builder))
+                    .executes(context -> requestSpawn(
+                            context,
+                            StringArgumentType.getString(context, "pcFile"),
+                            StringArgumentType.getString(context, "color")));
             var pcArgument = ClientCommandManager.argument("pcFile", StringArgumentType.string())
                     .suggests((context, builder) -> suggestNames(
                             catalog.pcFiles(StringArgumentType.getString(context, "name")), builder))
                     .executes(context -> requestSpawn(
-                            context, StringArgumentType.getString(context, "pcFile")));
+                            context, StringArgumentType.getString(context, "pcFile"), ""))
+                    .then(colorArgument);
             var nameArgument = ClientCommandManager.argument("name", StringArgumentType.string())
                     .suggests((context, builder) ->
                             suggestNames(catalog.vehicleNames(), builder))
-                    .executes(context -> requestSpawn(context, ""))
+                    .executes(context -> requestSpawn(context, "", ""))
                     .then(pcArgument);
             dispatcher.register(ClientCommandManager.literal("spawnvehicle").then(nameArgument));
             dispatcher.register(ClientCommandManager.literal("tawami")
@@ -107,13 +116,19 @@ public final class ClientVehicleCommands {
                 : "Door handle hitboxes hidden."));
         return 1;
     }
-    private static int requestSpawn(CommandContext<FabricClientCommandSource> context, String pcFile) {
+    private static int requestSpawn(CommandContext<FabricClientCommandSource> context, String pcFile, String color) {
         if (!ClientPlayNetworking.canSend(VehicleSpawnPayload.ID)) {
             context.getSource().sendError(Text.literal("The server does not support Tawami vehicle spawning"));
             return 0;
         }
+        String canonicalColor = VehiclePaintColor.canonical(color);
+        if (canonicalColor == null) {
+            context.getSource().sendError(Text.literal("Invalid paint color '" + color
+                    + "'. Use a color name or #RRGGBB."));
+            return 0;
+        }
         String vehicleName = StringArgumentType.getString(context, "name");
-        ClientPlayNetworking.send(new VehicleSpawnPayload(vehicleName, pcFile));
+        ClientPlayNetworking.send(new VehicleSpawnPayload(vehicleName, pcFile, canonicalColor));
         return 1;
     }
 }

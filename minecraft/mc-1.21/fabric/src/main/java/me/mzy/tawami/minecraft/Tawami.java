@@ -1,5 +1,6 @@
 package me.mzy.tawami.minecraft;
 
+import me.mzy.tawami.assets.material.VehiclePaintColor;
 import me.mzy.tawami.minecraft.entity.PhysicsVehicleEntity;
 import me.mzy.tawami.minecraft.network.VehicleSyncPayload;
 import me.mzy.tawami.minecraft.network.VehicleRidePayload;
@@ -119,13 +120,21 @@ public class Tawami implements ModInitializer {
 			return;
 		}
 
+		String canonicalColor = VehiclePaintColor.canonical(payload.paintColor());
+		if (canonicalColor == null) {
+			player.sendMessage(Text.literal("Invalid paint color '" + payload.paintColor()
+					+ "'. Use a color name or #RRGGBB."), false);
+			return;
+		}
+
 		PhysicsVehicleEntity vehicle = new PhysicsVehicleEntity(PHYSICS_VEHICLE_ENTITY, player.getWorld());
-		vehicle.setSetupConfig(rootName, pcFile);
+		vehicle.setSetupConfig(rootName, pcFile, canonicalColor);
 		vehicle.refreshPositionAndAngles(
 				player.getX(), player.getY() + 1, player.getZ(), player.getYaw(), player.getPitch());
 		player.getWorld().spawnEntity(vehicle);
 		String configMessage = pcFile.isEmpty() ? "default parts" : "Config: " + pcFile;
-		player.sendMessage(Text.literal("🚗 Vehicle spawned: " + rootName + " (" + configMessage + ")"), false);
+		String colorMessage = canonicalColor.isEmpty() ? "" : ", Paint: " + canonicalColor;
+		player.sendMessage(Text.literal("🚗 Vehicle spawned: " + rootName + " (" + configMessage + colorMessage + ")"), false);
 	}
 
 	private static boolean isSafeAssetName(String value, int maxLength) {
