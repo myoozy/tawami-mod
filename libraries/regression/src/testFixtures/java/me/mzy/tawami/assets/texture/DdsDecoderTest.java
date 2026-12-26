@@ -52,6 +52,22 @@ class DdsDecoderTest {
     }
 
     @Test
+    void rgbaCopySkipsRowPadding() throws Exception {
+        byte[] surface = {1, 2, 3, 4, 99, 99, 99, 99, 5, 6, 7, 8, 99, 99, 99, 99};
+        byte[] dds = DdsFixtures.legacyDds(1, 2, "", DDPF_RGB | DDPF_ALPHAPIXELS, 32,
+                0xff, 0xff00, 0xff0000, 0xff000000, surface);
+        DdsFixtures.writeInt(dds, 20, 8);
+        assertArrayEquals(new byte[]{1, 2, 3, 4, 5, 6, 7, 8}, DdsDecoder.decode(dds).copyPixelData());
+    }
+
+    @Test
+    void packedRgbaCopyStopsAtTheFirstSurface() throws Exception {
+        byte[] surface = {1, 2, 3, 4, 5, 6, 7, 8, 99, 99, 99, 99};
+        byte[] dds = DdsFixtures.dx10Dds(2, 1, 28, surface);
+        assertArrayEquals(new byte[]{1, 2, 3, 4, 5, 6, 7, 8}, DdsDecoder.decode(dds).copyPixelData());
+    }
+
+    @Test
     void forcesOpaqueForX8WithoutAlphaChannel() throws Exception {
         // X8R8G8B8: alpha mask 0, alpha byte is padding garbage.
         byte[] surface = {0x10, 0x20, 0x30, 0x55};
@@ -143,14 +159,27 @@ class DdsDecoderTest {
     }
 
     @Test
+    void bc1OverwritesTheFourthPaletteEntryWhenSwitchingModes() throws Exception {
+        byte[] surface = new byte[16];
+        System.arraycopy(DdsFixtures.bc1Block(0xffff, 0, -1), 0, surface, 0, 8);
+        System.arraycopy(DdsFixtures.bc1Block(0, 0xffff, -1), 0, surface, 8, 8);
+        DecodedImage image = DdsDecoder.decode(DdsFixtures.dx10Dds(7, 3, 71, surface));
+        assertEquals(0xff555555, image.getPixelRgba(3, 2));
+        assertEquals(0, image.getPixelRgba(6, 2));
+    }
+
+    @Test
     void decodesBc1PartialEdgeBlocks() throws Exception {
         // 3x3 uses a single 4x4 block; texels past the edge must be skipped.
-        byte[] block = DdsFixtures.bc1Block(0xFFFF, 0x0000, 0); // all index 0 -> white
+        // Each clipped row still consumes four indices. Rows start at 0, 3 and 1.
+        byte[] block = DdsFixtures.bc1Block(0xFFFF, 0x0000, 0x00551BE4);
         DecodedImage img = DdsDecoder.decode(DdsFixtures.legacyDds(3, 3, "DXT1", DDPF_FOURCC, 0, 0, 0, 0, 0, block));
         assertEquals(3, img.width());
         assertEquals(3, img.height());
         assertEquals(0xFFFFFFFF, img.getPixelRgba(0, 0));
-        assertEquals(0xFFFFFFFF, img.getPixelRgba(2, 2));
+        assertEquals(0xFFAAAAAA, img.getPixelRgba(2, 0));
+        assertEquals(0xFF555555, img.getPixelRgba(0, 1));
+        assertEquals(0xFF000000, img.getPixelRgba(2, 2));
     }
 
     // ------------------------------------------------------------------
