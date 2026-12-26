@@ -1,6 +1,8 @@
 package me.mzy.tawami.minecraft.client;
 
 import me.mzy.tawami.minecraft.Tawami;
+import me.mzy.tawami.assets.material.RgbaColor;
+import me.mzy.tawami.assets.material.VehiclePaintColor;
 import me.mzy.tawami.assets.vehicle.AssetScanner;
 import me.mzy.tawami.assets.vehicle.VehicleCatalog;
 import me.mzy.tawami.minecraft.client.command.ClientVehicleCommands;
@@ -15,12 +17,14 @@ import me.mzy.tawami.minecraft.client.render.LatchDebugRenderer;
 import me.mzy.tawami.minecraft.client.render.PhysicsVehicleRenderer;
 import me.mzy.tawami.minecraft.client.render.VehicleTextureUploader;
 import me.mzy.tawami.minecraft.client.ui.VehicleThumbnailCache;
+import me.mzy.tawami.minecraft.item.VehicleSpawnerItem;
 import me.mzy.tawami.simulation.physics.AsyncPhysicsScheduler;
 import me.mzy.tawami.simulation.physics.PhysicsWorld;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.ColorProviderRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
@@ -73,6 +77,19 @@ public class TawamiClient implements ClientModInitializer {
 
 		ClientVehicleManager.initRenderHooks(); // 初始化渲染
 		EntityRendererRegistry.register(Tawami.PHYSICS_VEHICLE_ENTITY, PhysicsVehicleRenderer::new);
+		ColorProviderRegistry.ITEM.register((stack, tintIndex) -> {
+			if (tintIndex != 0) {
+				return 0xFFFFFFFF;
+			}
+			RgbaColor paint = VehiclePaintColor.parse(VehicleSpawnerItem.getPaintColor(stack));
+			if (paint == null) {
+				return 0xFFD63A34;
+			}
+			int r = Math.max(0, Math.min(255, Math.round(paint.r() * 255.0f)));
+			int g = Math.max(0, Math.min(255, Math.round(paint.g() * 255.0f)));
+			int b = Math.max(0, Math.min(255, Math.round(paint.b() * 255.0f)));
+			return 0xFF000000 | (r << 16) | (g << 8) | b;
+		}, Tawami.VEHICLE_SPAWNER_ITEM);
 
 		// Stop CPU physics before closing render-thread-owned resources.
 		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {

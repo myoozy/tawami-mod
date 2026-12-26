@@ -1,9 +1,11 @@
 package me.mzy.tawami.minecraft.client.ui;
 
+import me.mzy.tawami.assets.config.TawamiConfig;
 import me.mzy.tawami.assets.material.RgbaColor;
 import me.mzy.tawami.assets.material.VehiclePaintColor;
 import me.mzy.tawami.assets.vehicle.ResolvedEntry;
 import me.mzy.tawami.assets.vehicle.VehicleCatalog;
+import me.mzy.tawami.minecraft.client.config.TawamiConfigManager;
 import me.mzy.tawami.minecraft.network.VehicleItemGrantPayload;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.MinecraftClient;
@@ -37,8 +39,6 @@ public class VehiclePickerScreen extends Screen {
     // Exact vanilla CreativeInventoryScreen dimensions
     private static final int VANILLA_W = 195;
     private static final int VANILLA_H = 136;
-    private static final int SIDE_TAB_W = 26;
-    private static final int SIDE_TAB_H = 26;
 
     private static final int COLOR_BG = 0xFFC6C6C6;
     private static final int COLOR_LIGHT = 0xFFFFFFFF;
@@ -114,8 +114,10 @@ public class VehiclePickerScreen extends Screen {
 
     @Override
     protected void init() {
-        this.panelW = targetWidth;
-        this.panelH = targetHeight;
+        TawamiConfig.VehiclePicker pickerCfg = TawamiConfigManager.get().vehiclePicker;
+        double scale = pickerCfg != null ? pickerCfg.scale : 1.0;
+        this.panelW = Math.min(this.width - 64, (int) Math.round(targetWidth * scale));
+        this.panelH = Math.min(this.height - 24, (int) Math.round(targetHeight * scale));
         this.panelX = (this.width - this.panelW) / 2;
         this.panelY = (this.height - this.panelH) / 2;
 
@@ -267,50 +269,48 @@ public class VehiclePickerScreen extends Screen {
         }
     }
 
-    private int returnTabX() {
-        return panelX + panelW - 2;
+    private int gridColumns() {
+        TawamiConfig.VehiclePicker pickerCfg = TawamiConfigManager.get().vehiclePicker;
+        return pickerCfg != null ? pickerCfg.columns : 2;
     }
 
-    private int returnTabY() {
-        return panelY + 6;
+    private int cardHeight() {
+        int cols = gridColumns();
+        int cardW = (gridW() - 6 - 4 * (cols - 1)) / cols;
+        return MathHelper.clamp((int) Math.round(cardW * 0.58), 42, 76);
     }
 
     private boolean isOverReturnTab(double mouseX, double mouseY) {
-        return isInside(mouseX, mouseY, returnTabX(), returnTabY(), SIDE_TAB_W, SIDE_TAB_H);
+        return InventoryVehicleTabHelper.isOverTab(mouseX, mouseY, panelX, panelY, panelW);
     }
 
     private void drawReturnTab(DrawContext context, int mouseX, int mouseY) {
-        int tx = returnTabX();
-        int ty = returnTabY();
+        int tx = InventoryVehicleTabHelper.tabX(panelX, panelW);
+        int ty = InventoryVehicleTabHelper.tabY(panelY);
         boolean hovered = isOverReturnTab(mouseX, mouseY);
-        int bg = hovered ? 0xFFB6B6B6 : 0xFF9E9E9E;
-        int topBevel = hovered ? 0xFFD8D8D8 : 0xFFB8B8B8;
-
-        // Rounded vanilla-style right-edge tab (outer right corners rounded by 1px).
-        context.fill(tx, ty - 1, tx + SIDE_TAB_W, ty, COLOR_BORDER);
-        context.fill(tx, ty + SIDE_TAB_H, tx + SIDE_TAB_W, ty + SIDE_TAB_H + 1, COLOR_BORDER);
-        context.fill(tx + SIDE_TAB_W, ty, tx + SIDE_TAB_W + 1, ty + SIDE_TAB_H, COLOR_BORDER);
-        context.fill(tx, ty, tx + SIDE_TAB_W, ty + SIDE_TAB_H, bg);
-        context.fill(tx, ty, tx + SIDE_TAB_W - 1, ty + 1, topBevel);
-        context.fill(tx, ty, tx + 1, ty + SIDE_TAB_H, COLOR_DARK);
-        context.fill(tx, ty + SIDE_TAB_H - 1, tx + SIDE_TAB_W - 1, ty + SIDE_TAB_H, COLOR_DARK);
-        context.fill(tx + SIDE_TAB_W - 1, ty + 1, tx + SIDE_TAB_W, ty + SIDE_TAB_H - 1, COLOR_DARK);
-
-        drawReturnArrow(context, tx + 7, ty + 8, hovered ? 0xFF202020 : 0xFF383838);
+        InventoryVehicleTabHelper.drawRightSideTabBackground(context, tx, ty, hovered);
+        drawCurvedReturnArrow(context, tx + 7, ty + 7, hovered ? 0xFF202020 : 0xFF383838);
     }
 
-    private static void drawReturnArrow(DrawContext ctx, int x, int y, int color) {
+    /** Crisp 12x12 curved U-turn return arrow (↩). */
+    private static void drawCurvedReturnArrow(DrawContext ctx, int x, int y, int color) {
         int shadow = 0x55FFFFFF;
-        // Crisp 12x10 pixel-art left return arrow (with subtle light bottom edge)
-        ctx.fill(x + 4, y + 1, x + 5, y + 10, shadow);
-        ctx.fill(x + 4, y + 5, x + 12, y + 7, shadow);
+        // Subtle light drop edge
+        ctx.fill(x + 3, y + 4, x + 9, y + 6, shadow);
+        ctx.fill(x + 3, y + 10, x + 9, y + 12, shadow);
 
-        ctx.fill(x, y + 4, x + 1, y + 6, color);
-        ctx.fill(x + 1, y + 3, x + 2, y + 7, color);
-        ctx.fill(x + 2, y + 2, x + 3, y + 8, color);
-        ctx.fill(x + 3, y + 1, x + 4, y + 9, color);
-        ctx.fill(x + 4, y, x + 5, y + 10, color);
-        ctx.fill(x + 5, y + 4, x + 12, y + 6, color);
+        // Top-left arrowhead pointing left
+        ctx.fill(x, y + 3, x + 1, y + 4, color);
+        ctx.fill(x + 1, y + 2, x + 2, y + 5, color);
+        ctx.fill(x + 2, y + 1, x + 3, y + 6, color);
+        ctx.fill(x + 3, y, x + 4, y + 7, color);
+        // Top shaft going right
+        ctx.fill(x + 4, y + 3, x + 9, y + 5, color);
+        // Right U-turn curve going down
+        ctx.fill(x + 9, y + 4, x + 11, y + 10, color);
+        ctx.fill(x + 10, y + 5, x + 12, y + 9, color);
+        // Bottom return tail going left
+        ctx.fill(x + 3, y + 9, x + 10, y + 11, color);
     }
 
     private void renderVehicleList(DrawContext context, int mouseX, int mouseY) {
@@ -329,11 +329,11 @@ public class VehiclePickerScreen extends Screen {
             return;
         }
 
-        int cols = 2;
+        int cols = gridColumns();
         int cardGap = 4;
         int innerW = gridW - 6;
         int cardW = (innerW - cardGap * (cols - 1)) / cols;
-        int cardH = 50;
+        int cardH = cardHeight();
         int scrollPx = (int) Math.round(vehicleScroll);
 
         context.enableScissor(gridX + 1, gridY + 1, gridX + gridW - 1, gridY + gridH - 1);
@@ -496,11 +496,11 @@ public class VehiclePickerScreen extends Screen {
         if (!isInside(mouseX, mouseY, gridX + 1, gridY + 1, gridW - 2, gridH - 2)) {
             return false;
         }
-        int cols = 2;
+        int cols = gridColumns();
         int cardGap = 4;
         int innerW = gridW - 6;
         int cardW = (innerW - cardGap * (cols - 1)) / cols;
-        int cardH = 50;
+        int cardH = cardHeight();
         int scrollPx = (int) Math.round(vehicleScroll);
         for (int i = 0; i < filteredVehicles.size(); i++) {
             int col = i % cols;
@@ -642,8 +642,10 @@ public class VehiclePickerScreen extends Screen {
     }
 
     private double maxVehicleScroll() {
-        int rows = (filteredVehicles.size() + 1) / 2;
-        int totalH = rows == 0 ? 0 : 6 + rows * 50 + (rows - 1) * 4;
+        int cols = gridColumns();
+        int rows = (filteredVehicles.size() + cols - 1) / cols;
+        int cardH = cardHeight();
+        int totalH = rows == 0 ? 0 : 6 + rows * cardH + (rows - 1) * 4;
         return Math.max(0.0, totalH - gridH());
     }
 

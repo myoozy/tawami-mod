@@ -32,6 +32,7 @@ public final class TawamiConfig {
     public Input input = new Input();
     public Diagnostics diagnostics = new Diagnostics();
     public VehicleCache vehicleCache = new VehicleCache();
+    public VehiclePicker vehiclePicker = new VehiclePicker();
 
     public static final class Conflict {
         public boolean notify = false;
@@ -53,6 +54,13 @@ public final class TawamiConfig {
         public int sleepingMemoryMiB = 512;
         /** Emergency eviction starts when the JVM heap reaches this fraction. */
         public double heapHighWatermark = 0.85;
+    }
+
+    public static final class VehiclePicker {
+        /** Scale multiplier relative to the vanilla inventory panel (1.0 = exact vanilla size). */
+        public double scale = 1.0;
+        /** Number of vehicle card columns shown in the picker grid (1-6). */
+        public int columns = 2;
     }
 
     /**
@@ -219,6 +227,13 @@ public final class TawamiConfig {
         if (vehicleCache == null) {
             vehicleCache = new VehicleCache();
         }
+        if (vehiclePicker == null) {
+            vehiclePicker = new VehiclePicker();
+        }
+        if (!Double.isFinite(vehiclePicker.scale) || vehiclePicker.scale < 1.0 || vehiclePicker.scale > 2.5) {
+            vehiclePicker.scale = Math.max(1.0, Math.min(2.5, Double.isFinite(vehiclePicker.scale) ? vehiclePicker.scale : 1.0));
+        }
+        vehiclePicker.columns = Math.max(1, Math.min(6, vehiclePicker.columns));
         vehicleCache.sleepingMemoryMiB = Math.max(0, vehicleCache.sleepingMemoryMiB);
         if (!Double.isFinite(vehicleCache.heapHighWatermark)
                 || vehicleCache.heapHighWatermark < 0.5
