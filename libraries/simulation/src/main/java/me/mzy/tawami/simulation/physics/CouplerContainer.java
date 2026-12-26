@@ -46,6 +46,11 @@ public final class CouplerContainer {
     private final Map<String, List<Integer>> breakGroupToCouplers = new HashMap<>();
     private final Map<String, List<Integer>> latchGroups = new HashMap<>();
     private boolean[] attachedNodeMask = new boolean[0];
+    private int topologyVersion;
+
+    int topologyVersion() {
+        return topologyVersion;
+    }
 
     /** Derived scratch, refreshed after internal integration before each soft-contact solve. */
     void prepareSelfCollisionMask() {
@@ -178,6 +183,7 @@ public final class CouplerContainer {
                 state[index] = LATCHING;
                 manualClose[index] = assistManualClose;
             } else if (state[index] == ATTACHED || state[index] == LATCHING) {
+                if (state[index] == ATTACHED) topologyVersion++;
                 state[index] = RELEASED;
                 manualClose[index] = false;
             }
@@ -266,7 +272,10 @@ public final class CouplerContainer {
                 rvy = ny * radialVelocity;
                 rvz = nz * radialVelocity;
             } else {
-                state[i] = ATTACHED;
+                if (state[i] != ATTACHED) {
+                    state[i] = ATTACHED;
+                    topologyVersion++;
+                }
                 float seatRadius = Math.min(lockRadius[i], MANUAL_CLOSE_SEAT_RADIUS);
                 float correctionSpeed;
                 if (distance > lockRadius[i]) {
@@ -293,6 +302,7 @@ public final class CouplerContainer {
                     impulseX * impulseX + impulseY * impulseY + impulseZ * impulseZ);
             float requiredForce = impulseMagnitude * invDt;
             if (!Float.isFinite(requiredForce) || (!assisted && requiredForce > strength[i])) {
+                if (state[i] == ATTACHED) topologyVersion++;
                 state[i] = BROKEN;
                 continue;
             }
@@ -322,13 +332,17 @@ public final class CouplerContainer {
     public void breakByGroup(String group) {
         List<Integer> indices = breakGroupToCouplers.get(group);
         if (indices == null) return;
-        for (int index : indices) state[index] = BROKEN;
+        for (int index : indices) {
+            if (state[index] == ATTACHED) topologyVersion++;
+            state[index] = BROKEN;
+        }
     }
 
     public void reset() {
         for (int i = 0; i < count; i++) state[i] = LATCHING;
         Arrays.fill(manualClose, false);
         Arrays.fill(attachedNodeMask, false);
+        topologyVersion++;
     }
 
     public void clear() {
@@ -336,6 +350,7 @@ public final class CouplerContainer {
         Arrays.fill(attachedNodeMask, false);
         breakGroupToCouplers.clear();
         latchGroups.clear();
+        topologyVersion++;
     }
 
     private void ensureCapacity() {
