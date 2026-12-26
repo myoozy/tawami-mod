@@ -12,11 +12,35 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JBeamAssemblerSlotTransformTest {
+
+    @Test
+    void bulkTransformReflectsAngleAndOffsetChangesDuringAssembly() {
+        SlotTransform slot = new SlotTransform();
+        double[] result = new double[3];
+        slot.transformNode(1, 0, 0, result);
+        assertArrayEquals(new double[]{1, 0, 0}, result, 1e-12);
+
+        slot.rotZ = 90;
+        slot.transformNode(1, 0, 0, result);
+        assertArrayEquals(new double[]{0, 1, 0}, result, 1e-12);
+
+        slot.offsetX = 0.25;
+        slot.posZ = 0.2;
+        slot.transformNode(-1, 0, 0, result);
+        assertArrayEquals(new double[]{0, -1.25, 0.2}, result, 1e-12);
+
+        slot.rotX = 90;
+        assertArrayEquals(new double[]{0, 0, 1.45}, slot.transformNode(1, 0, 0), 1e-12);
+        slot.offsetX = 0;
+        slot.rotY = 90;
+        assertArrayEquals(new double[]{1, 0, 0.2}, slot.transformNode(0, 0, 1), 1e-12);
+    }
 
     @Test
     void acceptsEmptyStringNodeOffsetSentinel() {

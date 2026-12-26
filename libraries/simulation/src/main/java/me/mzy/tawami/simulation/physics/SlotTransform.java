@@ -30,24 +30,44 @@ public class SlotTransform {
         rotZ = parent.rotZ;
     }
 
+    // Slot fields are mutable while assembling parts. Cache only the rotation
+    // and refresh it when an authored angle changes, including signed zero.
+    private transient volatile Rotation rotation;
+
+    private record Rotation(double x, double y, double z, double cosX, double sinX,
+                            double cosY, double sinY, double cosZ, double sinZ) {
+        Rotation(double x, double y, double z) {
+            this(x, y, z, Math.cos(Math.toRadians(x)), Math.sin(Math.toRadians(x)),
+                    Math.cos(Math.toRadians(y)), Math.sin(Math.toRadians(y)),
+                    Math.cos(Math.toRadians(z)), Math.sin(Math.toRadians(z)));
+        }
+    }
+
     /** Applies slot offsets, accumulated Z/Y/X Euler rotation and final translation. */
     public double[] transformNode(double x, double y, double z) {
+        double[] result = new double[3];
+        transformNode(x, y, z, result);
+        return result;
+    }
+
+    /** Writes XYZ to caller-owned storage for bulk mesh binding. */
+    public void transformNode(double x, double y, double z, double[] result) {
         double appliedOffX = (x < 0.0) ? -offsetX : offsetX;
         double lx = x + appliedOffX;
         double ly = y + offsetY;
         double lz = z + offsetZ;
-        double radX = Math.toRadians(rotX);
-        double radY = Math.toRadians(rotY);
-        double radZ = Math.toRadians(rotZ);
-        double x1 = lx * Math.cos(radZ) - ly * Math.sin(radZ);
-        double y1 = lx * Math.sin(radZ) + ly * Math.cos(radZ);
-        double z1 = lz;
-        double x2 = x1 * Math.cos(radY) + z1 * Math.sin(radY);
-        double y2 = y1;
-        double z2 = -x1 * Math.sin(radY) + z1 * Math.cos(radY);
-        double x3 = x2;
-        double y3 = y2 * Math.cos(radX) - z2 * Math.sin(radX);
-        double z3 = y2 * Math.sin(radX) + z2 * Math.cos(radX);
-        return new double[]{x3 + posX, y3 + posY, z3 + posZ};
+        Rotation r = rotation;
+        if (r == null || Double.compare(r.x, rotX) != 0 || Double.compare(r.y, rotY) != 0
+                || Double.compare(r.z, rotZ) != 0) {
+            r = new Rotation(rotX, rotY, rotZ);
+            rotation = r;
+        }
+        double x1 = lx * r.cosZ - ly * r.sinZ;
+        double y1 = lx * r.sinZ + ly * r.cosZ;
+        double x2 = x1 * r.cosY + lz * r.sinY;
+        double z2 = -x1 * r.sinY + lz * r.cosY;
+        result[0] = x2 + posX;
+        result[1] = (y1 * r.cosX - z2 * r.sinX) + posY;
+        result[2] = (y1 * r.sinX + z2 * r.cosX) + posZ;
     }
 }
