@@ -196,20 +196,9 @@ final class SelfCollisionIslandIndex {
         unionCohesiveContainer(vehicle.normalBeams, partId, nodeCount);
         unionCohesiveLBeams(vehicle.lBeams, partId, nodeCount);
 
-        Arrays.fill(remap, 0, nodeCount, -1);
-        int nextId = 0;
-        for (int i = 0; i < nodeCount; i++) {
-            int root = find(dsuParent, i);
-            int id = remap[root];
-            if (id < 0) {
-                id = nextId++;
-                remap[root] = id;
-            }
-            atomicIsland[i] = id;
-        }
-        atomicIslandCount = nextId;
-        if (atomicIslandSize.length < nextId) atomicIslandSize = new int[nextId];
-        Arrays.fill(atomicIslandSize, 0, nextId, 0);
+        atomicIslandCount = assignCompressedIds(nodeCount, atomicIsland);
+        if (atomicIslandSize.length < atomicIslandCount) atomicIslandSize = new int[atomicIslandCount];
+        Arrays.fill(atomicIslandSize, 0, atomicIslandCount, 0);
         for (int i = 0; i < nodeCount; i++) {
             atomicIslandSize[atomicIsland[i]]++;
         }
@@ -270,31 +259,32 @@ final class SelfCollisionIslandIndex {
             }
         }
 
-        Arrays.fill(remap, 0, islandCount, -1);
+        superIslandCount = assignCompressedIds(islandCount, null);
+        for (int node = 0; node < nodeCount; node++) {
+            superIsland[node] = remap[find(dsuParent, atomicIsland[node])];
+        }
+    }
+
+    /** Assigns contiguous component IDs in {@code remap[root]} and optionally writes {@code output[i]}. */
+    private int assignCompressedIds(int count, int[] output) {
+        Arrays.fill(remap, 0, count, -1);
         int nextId = 0;
-        for (int i = 0; i < islandCount; i++) {
+        for (int i = 0; i < count; i++) {
             int root = find(dsuParent, i);
             int id = remap[root];
             if (id < 0) {
                 id = nextId++;
                 remap[root] = id;
             }
-            remap[i] = id;
+            if (output != null) output[i] = id;
         }
-        for (int node = 0; node < nodeCount; node++) {
-            superIsland[node] = remap[atomicIsland[node]];
-        }
-        superIslandCount = nextId;
+        return nextId;
     }
 
     private void unionCohesiveContainer(BeamContainer beams, int[] partId, int nodeCount) {
         for (int i = 0; i < beams.count; i++) {
             if (beams.broken[i] || hasBreakGroup(beams, i)) continue;
-            int a = beams.node1[i];
-            int b = beams.node2[i];
-            if (a < 0 || b < 0 || a >= nodeCount || b >= nodeCount || a == b) continue;
-            if (partId[a] != partId[b]) continue;
-            union(dsuParent, a, b);
+            unionSamePart(beams.node1[i], beams.node2[i], partId, nodeCount);
         }
     }
 
