@@ -10,13 +10,13 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.screen.ingame.CreativeInventoryScreen;
+import net.minecraft.client.gui.screen.ingame.InventoryScreen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.client.sound.PositionedSoundInstance;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.math.MathHelper;
 import org.lwjgl.glfw.GLFW;
 
@@ -52,17 +52,22 @@ public class VehiclePickerScreen extends Screen {
     private static final int COLOR_SELECTED = 0xFF5D7A9E;
     private static final int COLOR_PREVIEW_BG = 0xFF2B2B2B;
 
-    private static final int SCROLLBAR_WIDTH = 8;
+    private static final int SCROLLBAR_WIDTH = 14;
+    private static final Identifier SCROLLER_TEXTURE =
+            Identifier.ofVanilla("container/creative_inventory/scroller");
+    private static final Identifier SCROLLER_DISABLED_TEXTURE =
+            Identifier.ofVanilla("container/creative_inventory/scroller_disabled");
     private static final String[] SWATCH_COLORS = {
             "white", "silver", "black", "red",
             "orange", "yellow", "green", "blue"
     };
 
-    private static final ItemStack INVENTORY_TAB_ICON = new ItemStack(Items.CHEST);
-
     private final VehicleCatalog catalog;
     private final VehicleThumbnailCache thumbnails;
-    private final Screen parentCreativeScreen;
+    private final Screen parentInventoryScreen;
+    private final int targetWidth;
+    private final int targetHeight;
+    private final boolean creativeParent;
 
     private int panelX;
     private int panelY;
@@ -88,10 +93,18 @@ public class VehiclePickerScreen extends Screen {
     private ButtonWidget takeButton;
 
     public VehiclePickerScreen(VehicleCatalog catalog, VehicleThumbnailCache thumbnails, Screen parentCreativeScreen) {
+        this(catalog, thumbnails, parentCreativeScreen, VANILLA_W, VANILLA_H, true);
+    }
+
+    public VehiclePickerScreen(VehicleCatalog catalog, VehicleThumbnailCache thumbnails, Screen parentInventoryScreen,
+                               int targetWidth, int targetHeight, boolean creativeParent) {
         super(Text.translatable("gui.tawami.vehicles.title"));
         this.catalog = catalog;
         this.thumbnails = thumbnails;
-        this.parentCreativeScreen = parentCreativeScreen;
+        this.parentInventoryScreen = parentInventoryScreen;
+        this.targetWidth = targetWidth;
+        this.targetHeight = targetHeight;
+        this.creativeParent = creativeParent;
     }
 
     @Override
@@ -101,8 +114,8 @@ public class VehiclePickerScreen extends Screen {
 
     @Override
     protected void init() {
-        this.panelW = VANILLA_W;
-        this.panelH = VANILLA_H;
+        this.panelW = targetWidth;
+        this.panelH = targetHeight;
         this.panelX = (this.width - this.panelW) / 2;
         this.panelY = (this.height - this.panelH) / 2;
 
@@ -115,7 +128,7 @@ public class VehiclePickerScreen extends Screen {
     }
 
     private void initVehicleListWidgets() {
-        int searchW = 90;
+        int searchW = Math.min(90, panelW - 92);
         int searchX = panelX + panelW - searchW - 7;
         int searchY = panelY + 5;
         String prevQuery = searchField != null ? searchField.getText() : "";
@@ -211,15 +224,19 @@ public class VehiclePickerScreen extends Screen {
         close();
     }
 
-    private void returnToCreativeInventory() {
+    private void returnToParentInventory() {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.player != null) {
-            client.setScreen(new CreativeInventoryScreen(
-                    client.player,
-                    client.player.networkHandler.getEnabledFeatures(),
-                    client.options.getOperatorItemsTab().getValue()));
-        } else if (parentCreativeScreen != null) {
-            client.setScreen(parentCreativeScreen);
+            if (creativeParent && client.player.isCreative()) {
+                client.setScreen(new CreativeInventoryScreen(
+                        client.player,
+                        client.player.networkHandler.getEnabledFeatures(),
+                        client.options.getOperatorItemsTab().getValue()));
+            } else {
+                client.setScreen(new InventoryScreen(client.player));
+            }
+        } else if (parentInventoryScreen != null) {
+            client.setScreen(parentInventoryScreen);
         } else {
             close();
         }
@@ -246,7 +263,7 @@ public class VehiclePickerScreen extends Screen {
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         super.render(context, mouseX, mouseY, delta);
         if (isOverReturnTab(mouseX, mouseY)) {
-            context.drawTooltip(textRenderer, Text.translatable("container.inventory"), mouseX, mouseY);
+            context.drawTooltip(textRenderer, Text.translatable("gui.tawami.vehicles.back_to_inventory"), mouseX, mouseY);
         }
     }
 
@@ -269,12 +286,31 @@ public class VehiclePickerScreen extends Screen {
         int bg = hovered ? 0xFFB6B6B6 : 0xFF9E9E9E;
         int topBevel = hovered ? 0xFFD8D8D8 : 0xFFB8B8B8;
 
-        context.fill(tx, ty - 1, tx + SIDE_TAB_W + 1, ty + SIDE_TAB_H + 1, COLOR_BORDER);
+        // Rounded vanilla-style right-edge tab (outer right corners rounded by 1px).
+        context.fill(tx, ty - 1, tx + SIDE_TAB_W, ty, COLOR_BORDER);
+        context.fill(tx, ty + SIDE_TAB_H, tx + SIDE_TAB_W, ty + SIDE_TAB_H + 1, COLOR_BORDER);
+        context.fill(tx + SIDE_TAB_W, ty, tx + SIDE_TAB_W + 1, ty + SIDE_TAB_H, COLOR_BORDER);
         context.fill(tx, ty, tx + SIDE_TAB_W, ty + SIDE_TAB_H, bg);
         context.fill(tx, ty, tx + SIDE_TAB_W - 1, ty + 1, topBevel);
-        context.fill(tx, ty + SIDE_TAB_H - 1, tx + SIDE_TAB_W, ty + SIDE_TAB_H, COLOR_DARK);
-        context.fill(tx + SIDE_TAB_W - 1, ty + 1, tx + SIDE_TAB_W, ty + SIDE_TAB_H, COLOR_DARK);
-        context.drawItem(INVENTORY_TAB_ICON, tx + 5, ty + 5);
+        context.fill(tx, ty, tx + 1, ty + SIDE_TAB_H, COLOR_DARK);
+        context.fill(tx, ty + SIDE_TAB_H - 1, tx + SIDE_TAB_W - 1, ty + SIDE_TAB_H, COLOR_DARK);
+        context.fill(tx + SIDE_TAB_W - 1, ty + 1, tx + SIDE_TAB_W, ty + SIDE_TAB_H - 1, COLOR_DARK);
+
+        drawReturnArrow(context, tx + 7, ty + 8, hovered ? 0xFF202020 : 0xFF383838);
+    }
+
+    private static void drawReturnArrow(DrawContext ctx, int x, int y, int color) {
+        int shadow = 0x55FFFFFF;
+        // Crisp 12x10 pixel-art left return arrow (with subtle light bottom edge)
+        ctx.fill(x + 4, y + 1, x + 5, y + 10, shadow);
+        ctx.fill(x + 4, y + 5, x + 12, y + 7, shadow);
+
+        ctx.fill(x, y + 4, x + 1, y + 6, color);
+        ctx.fill(x + 1, y + 3, x + 2, y + 7, color);
+        ctx.fill(x + 2, y + 2, x + 3, y + 8, color);
+        ctx.fill(x + 3, y + 1, x + 4, y + 9, color);
+        ctx.fill(x + 4, y, x + 5, y + 10, color);
+        ctx.fill(x + 5, y + 4, x + 12, y + 6, color);
     }
 
     private void renderVehicleList(DrawContext context, int mouseX, int mouseY) {
@@ -361,7 +397,7 @@ public class VehiclePickerScreen extends Screen {
         }
         context.disableScissor();
 
-        drawScrollbar(context, leftX + leftW + 1, listTop, 6, listH, configScroll, maxConfigScroll());
+        drawScrollbar(context, leftX + leftW + 1, listTop, 12, listH, configScroll, maxConfigScroll());
 
         // Right section: Preview + separate Paint Color panel
         int rightX = detailRightX();
@@ -430,7 +466,7 @@ public class VehiclePickerScreen extends Screen {
         if (button == 0) {
             if (isOverReturnTab(mouseX, mouseY)) {
                 playClickSound();
-                returnToCreativeInventory();
+                returnToParentInventory();
                 return true;
             }
 
@@ -486,7 +522,7 @@ public class VehiclePickerScreen extends Screen {
         int listTop = detailListY();
         int listH = detailListH();
 
-        if (isInside(mouseX, mouseY, leftX + leftW + 1, listTop, 6, listH) && maxConfigScroll() > 0) {
+        if (isInside(mouseX, mouseY, leftX + leftW + 1, listTop, 12, listH) && maxConfigScroll() > 0) {
             draggingConfigScroll = true;
             updateConfigScrollFromMouse(mouseY);
             return true;
@@ -557,7 +593,7 @@ public class VehiclePickerScreen extends Screen {
         int leftW = detailLeftW();
         int listTop = detailListY();
         int listH = detailListH();
-        if (isInside(mouseX, mouseY, leftX, listTop, leftW + 8, listH)) {
+        if (isInside(mouseX, mouseY, leftX, listTop, leftW + 14, listH)) {
             configScroll = MathHelper.clamp(configScroll - verticalAmount * 14.0, 0.0, maxConfigScroll());
             return true;
         }
@@ -637,7 +673,7 @@ public class VehiclePickerScreen extends Screen {
     }
 
     private int detailLeftW() {
-        return 76;
+        return Math.min(72, (panelW - 28) / 2 - 4);
     }
 
     private int detailListY() {
@@ -649,7 +685,7 @@ public class VehiclePickerScreen extends Screen {
     }
 
     private int detailRightX() {
-        return detailLeftX() + detailLeftW() + 10;
+        return detailLeftX() + detailLeftW() + 16;
     }
 
     private int detailRightW() {
@@ -657,7 +693,7 @@ public class VehiclePickerScreen extends Screen {
     }
 
     private int detailPreviewH() {
-        return 44;
+        return Math.max(40, panelH - 92);
     }
 
     private int detailPaintY() {
@@ -696,12 +732,32 @@ public class VehiclePickerScreen extends Screen {
     }
 
     public static void drawVanillaPanel(DrawContext ctx, int x, int y, int w, int h) {
-        ctx.fill(x - 1, y - 1, x + w + 1, y + h + 1, COLOR_BORDER);
-        ctx.fill(x, y, x + w, y + h, COLOR_BG);
-        ctx.fill(x, y, x + w - 1, y + 2, COLOR_LIGHT);
-        ctx.fill(x, y, x + 2, y + h - 1, COLOR_LIGHT);
-        ctx.fill(x + 1, y + h - 2, x + w, y + h, COLOR_DARK);
-        ctx.fill(x + w - 2, y + 1, x + w, y + h, COLOR_DARK);
+        // Classic Minecraft 2px rounded panel corners (matches CreativeInventoryScreen silhouette)
+        ctx.fill(x + 2, y - 1, x + w - 2, y, COLOR_BORDER);
+        ctx.fill(x + 2, y + h, x + w - 2, y + h + 1, COLOR_BORDER);
+        ctx.fill(x - 1, y + 2, x, y + h - 2, COLOR_BORDER);
+        ctx.fill(x + w, y + 2, x + w + 1, y + h - 2, COLOR_BORDER);
+        // Rounded outer corner pixels
+        ctx.fill(x, y, x + 2, y + 1, COLOR_BORDER);
+        ctx.fill(x, y, x + 1, y + 2, COLOR_BORDER);
+        ctx.fill(x + w - 2, y, x + w, y + 1, COLOR_BORDER);
+        ctx.fill(x + w - 1, y, x + w, y + 2, COLOR_BORDER);
+        ctx.fill(x, y + h - 1, x + 2, y + h, COLOR_BORDER);
+        ctx.fill(x, y + h - 2, x + 1, y + h, COLOR_BORDER);
+        ctx.fill(x + w - 2, y + h - 1, x + w, y + h, COLOR_BORDER);
+        ctx.fill(x + w - 1, y + h - 2, x + w, y + h, COLOR_BORDER);
+
+        // Main panel body (clipped cleanly inside the rounded border)
+        ctx.fill(x + 1, y, x + w - 1, y + h, COLOR_BG);
+        ctx.fill(x, y + 1, x + w, y + h - 1, COLOR_BG);
+
+        // Top-left white bevel & bottom-right dark bevel
+        ctx.fill(x + 2, y, x + w - 2, y + 2, COLOR_LIGHT);
+        ctx.fill(x, y + 2, x + 2, y + h - 2, COLOR_LIGHT);
+        ctx.fill(x + 1, y + 1, x + 3, y + 3, COLOR_LIGHT);
+        ctx.fill(x + 2, y + h - 2, x + w - 2, y + h, COLOR_DARK);
+        ctx.fill(x + w - 2, y + 2, x + w, y + h - 2, COLOR_DARK);
+        ctx.fill(x + w - 3, y + h - 3, x + w - 1, y + h - 1, COLOR_DARK);
     }
 
     private static void drawSubPanel(DrawContext ctx, int x, int y, int w, int h) {
@@ -731,14 +787,12 @@ public class VehiclePickerScreen extends Screen {
 
     private static void drawScrollbar(DrawContext ctx, int x, int y, int w, int h, double scroll, double maxScroll) {
         drawRecessedWell(ctx, x, y, w, h);
-        int thumbH = maxScroll <= 0 ? h - 2 : Math.max(16, (int) Math.round((h - 2) * (h / (h + maxScroll))));
+        int thumbW = Math.min(12, w - 2);
+        int thumbH = 15;
         int trackH = Math.max(1, h - 2 - thumbH);
+        int thumbX = x + (w - thumbW) / 2;
         int thumbY = y + 1 + (maxScroll <= 0 ? 0 : (int) Math.round((scroll / maxScroll) * trackH));
-        int fill = maxScroll <= 0 ? 0xFFA8A8A8 : 0xFFC6C6C6;
-        ctx.fill(x + 1, thumbY, x + w - 1, thumbY + thumbH, fill);
-        ctx.fill(x + 1, thumbY, x + w - 1, thumbY + 1, COLOR_LIGHT);
-        ctx.fill(x + 1, thumbY, x + 2, thumbY + thumbH, COLOR_LIGHT);
-        ctx.fill(x + 1, thumbY + thumbH - 1, x + w - 1, thumbY + thumbH, COLOR_DARK);
-        ctx.fill(x + w - 2, thumbY, x + w - 1, thumbY + thumbH, COLOR_DARK);
+        Identifier sprite = maxScroll > 0 ? SCROLLER_TEXTURE : SCROLLER_DISABLED_TEXTURE;
+        ctx.drawGuiTexture(sprite, thumbX, thumbY, thumbW, thumbH);
     }
 }

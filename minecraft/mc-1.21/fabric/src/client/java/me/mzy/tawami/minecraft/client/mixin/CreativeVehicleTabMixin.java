@@ -63,12 +63,15 @@ public abstract class CreativeVehicleTabMixin extends AbstractInventoryScreen<Cr
         int bg = hovered ? 0xFFB6B6B6 : 0xFF9E9E9E;
         int topBevel = hovered ? 0xFFD8D8D8 : 0xFFB8B8B8;
 
-        context.fill(tx, ty - 1, tx + TAWAMI_TAB_W + 1, ty + TAWAMI_TAB_H + 1, 0xFF000000);
+        // Rounded vanilla-style right-edge tab (outer right corners rounded by 1px).
+        context.fill(tx, ty - 1, tx + TAWAMI_TAB_W, ty, 0xFF000000);
+        context.fill(tx, ty + TAWAMI_TAB_H, tx + TAWAMI_TAB_W, ty + TAWAMI_TAB_H + 1, 0xFF000000);
+        context.fill(tx + TAWAMI_TAB_W, ty, tx + TAWAMI_TAB_W + 1, ty + TAWAMI_TAB_H, 0xFF000000);
         context.fill(tx, ty, tx + TAWAMI_TAB_W, ty + TAWAMI_TAB_H, bg);
         context.fill(tx, ty, tx + TAWAMI_TAB_W - 1, ty + 1, topBevel);
         context.fill(tx, ty, tx + 1, ty + TAWAMI_TAB_H, 0xFF555555);
-        context.fill(tx, ty + TAWAMI_TAB_H - 1, tx + TAWAMI_TAB_W, ty + TAWAMI_TAB_H, 0xFF555555);
-        context.fill(tx + TAWAMI_TAB_W - 1, ty + 1, tx + TAWAMI_TAB_W, ty + TAWAMI_TAB_H, 0xFF555555);
+        context.fill(tx, ty + TAWAMI_TAB_H - 1, tx + TAWAMI_TAB_W - 1, ty + TAWAMI_TAB_H, 0xFF555555);
+        context.fill(tx + TAWAMI_TAB_W - 1, ty + 1, tx + TAWAMI_TAB_W, ty + TAWAMI_TAB_H - 1, 0xFF555555);
         context.drawItem(TAWAMI_TAB_ICON, tx + 5, ty + 5);
 
         if (hovered) {

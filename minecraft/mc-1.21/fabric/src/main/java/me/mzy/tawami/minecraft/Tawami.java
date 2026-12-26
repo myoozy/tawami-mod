@@ -127,9 +127,6 @@ public class Tawami implements ModInitializer {
 	}
 
 	private static void grantVehicleItem(ServerPlayerEntity player, VehicleItemGrantPayload payload) {
-		if (!player.isCreative()) {
-			return;
-		}
 		String rootName = payload.vehicleName().trim();
 		String pcFile = payload.pcFileName().trim();
 		if (!isSafeAssetName(rootName, 128) || (!pcFile.isEmpty() && !isSafeAssetName(pcFile, 256))) {

@@ -9,6 +9,7 @@
   "gui.tawami.vehicles.title": "Tawami Vehicles",
   "gui.tawami.vehicles.search": "Search vehicles...",
   "gui.tawami.vehicles.back": "< Back",
+  "gui.tawami.vehicles.back_to_inventory": "Back to Inventory",
   "gui.tawami.vehicles.configs": "Configuration",
   "gui.tawami.vehicles.default_config": "Default",
   "gui.tawami.vehicles.paint": "Paint Color",

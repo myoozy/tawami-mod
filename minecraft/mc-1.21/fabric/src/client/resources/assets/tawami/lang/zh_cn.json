@@ -9,6 +9,7 @@
   "gui.tawami.vehicles.title": "Tawami 车辆",
   "gui.tawami.vehicles.search": "搜索车型...",
   "gui.tawami.vehicles.back": "< 返回",
+  "gui.tawami.vehicles.back_to_inventory": "返回物品栏",
   "gui.tawami.vehicles.configs": "车辆配置",
   "gui.tawami.vehicles.default_config": "默认配置",
   "gui.tawami.vehicles.paint": "车漆颜色",
