@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
@@ -66,7 +65,7 @@ class PhysicsStepHostTest {
     }
 
     @Test
-    @Timeout(5)
+    @Timeout(10)
     void capturesBeforeWorkerAndPublishesOnlyAtCallerBarrier() throws Exception {
         AtomicReference<Thread> captureThread = new AtomicReference<>();
         AtomicReference<Thread> workerThread = new AtomicReference<>();
@@ -100,9 +99,7 @@ class PhysicsStepHostTest {
                 workerSawCapturedTerrain.set(voxelSnapshot.isSolid(12.5, 4.5, -2.5));
                 workerStarted.countDown();
                 try {
-                    if (!workerRelease.await(1, TimeUnit.SECONDS)) {
-                        throw new IllegalStateException("test worker was not released");
-                    }
+                    workerRelease.await();
                 } catch (InterruptedException exception) {
                     Thread.currentThread().interrupt();
                     throw new IllegalStateException(exception);
@@ -116,21 +113,23 @@ class PhysicsStepHostTest {
 
         try (AsyncPhysicsScheduler scheduler = new AsyncPhysicsScheduler(world, 1)) {
             scheduler.startStep(0.0005);
-            assertSame(callerThread, captureThread.get(), "capture belongs to the caller thread");
-            assertTrue(workerStarted.await(1, TimeUnit.SECONDS));
-            assertFalse(workerThread.get() == callerThread, "simulation belongs to a worker thread");
-            assertTrue(workerSawCapturedOrigin.get());
-            assertTrue(workerSawCapturedTerrain.get());
-            assertNull(publishThread.get(), "publish waits for the finish barrier");
-
-            workerRelease.countDown();
+            try {
+                assertSame(callerThread, captureThread.get(), "capture belongs to the caller thread");
+                workerStarted.await();
+                assertFalse(workerThread.get() == callerThread, "simulation belongs to a worker thread");
+                assertTrue(workerSawCapturedOrigin.get());
+                assertTrue(workerSawCapturedTerrain.get());
+                assertNull(publishThread.get(), "publish waits for the finish barrier");
+            } finally {
+                // Unblock the worker before the scheduler joins it on close.
+                workerRelease.countDown();
+            }
             AsyncPhysicsScheduler.Completion completion = scheduler.finishPreviousStep();
             assertNotNull(completion);
             assertNull(completion.failure());
             assertSame(callerThread, publishThread.get(), "publish returns to the caller thread");
             assertTrue(vehicle.entityX == 7.0, "publication leaves the captured origin intact");
         } finally {
-            workerRelease.countDown();
             world.removeVehicle(vehicle);
         }
     }

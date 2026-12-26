@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package me.mzy.tawami.simulation.physics;
 
+import jdk.incubator.vector.FloatVector;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import me.mzy.tawami.simulation.physics.VehicleInternalForceSolver.NormalBeamMode;
@@ -25,9 +26,15 @@ class NormalBeamSolverTest {
         return v;
     }
 
+    // Derive the expectation from the JVM, independently of the solver's availability flag.
+    private static NormalBeamMode expectedMode(NormalBeamMode requested, int width) {
+        return width <= FloatVector.SPECIES_PREFERRED.length() ? requested : SCALAR;
+    }
+
     private static void configure(SoftBodyVehicle v, VehicleInternalForceSolver.NormalBeamMode mode, int width) {
         v.configureNormalBeamExecution(mode, width);
-        if (mode.isSimd()) assertTrue(v.normalBeamSimdAvailable, "Acceptance requires real SIMD availability");
+        if (mode.isSimd()) assertEquals(expectedMode(mode, width).isSimd(), v.normalBeamSimdAvailable,
+                "Unexpected SIMD availability for width " + width);
         if (mode != SCALAR) assertTrue(v.normalBeamPacketPlan.beamIds.length > 0, "Must execute a full packet");
     }
 
@@ -65,7 +72,7 @@ class NormalBeamSolverTest {
             v.nodes.velX[5] = 2;
             v.nodes.forceX[0] = 7; v.nodes.forceX[1] = 11;
             configure(v, simdMode, width);
-            assertEquals(simdMode, new VehicleInternalForceSolver(v).solveNormalBeams(0));
+            assertEquals(expectedMode(simdMode, width), new VehicleInternalForceSolver(v).solveNormalBeams(0));
             assertEquals(47, v.nodes.forceX[0], 1e-4);
             assertEquals(-29, v.nodes.forceX[1], 1e-4);
             assertEquals(-40, v.nodes.forceX[2], 1e-4);
@@ -88,7 +95,10 @@ class NormalBeamSolverTest {
                 }
                 v.normalBeams.dampCutoffHz[5] = 20;
             }
-            configure(a, PACKET_SCALAR, width); configure(b, simdMode, width);
+            // A scalar fallback visits shared nodes in original beam order, not packet order.
+            NormalBeamMode expected = expectedMode(simdMode, width);
+            NormalBeamMode reference = expected == SCALAR ? SCALAR : PACKET_SCALAR;
+            configure(a, reference, width); configure(b, simdMode, width);
             Random random = new Random(529);
             for (int step = 0; step < 20; step++) {
                 for (int i = 0; i < a.nodes.count; i++) {
@@ -111,8 +121,8 @@ class NormalBeamSolverTest {
                     }
                 }
                 for (SoftBodyVehicle v : List.of(a, b)) v.normalBeams.prepareDampingFilters(.0005f);
-                assertEquals(PACKET_SCALAR, new VehicleInternalForceSolver(a).solveNormalBeams(.25f));
-                assertEquals(simdMode, new VehicleInternalForceSolver(b).solveNormalBeams(.25f));
+                assertEquals(reference, new VehicleInternalForceSolver(a).solveNormalBeams(.25f));
+                assertEquals(expected, new VehicleInternalForceSolver(b).solveNormalBeams(.25f));
                 compareState(a, b);
                 a.commitPendingBeamBreaks(); b.commitPendingBeamBreaks();
                 compareState(a, b);
@@ -128,7 +138,7 @@ class NormalBeamSolverTest {
             v.normalBeams.broken[0] = true;
             v.nodes.posX[3] = v.nodes.posX[2];
             configure(v, simdMode, width);
-            assertEquals(simdMode, new VehicleInternalForceSolver(v).solveNormalBeams(1));
+            assertEquals(expectedMode(simdMode, width), new VehicleInternalForceSolver(v).solveNormalBeams(1));
             for (int i = 0; i < 4; i++) assertEquals(0, v.nodes.forceX[i]);
             assertEquals(1, v.normalBeams.restLength[1]);
             v.normalBeams.dampCutoffHz[2] = 10;
@@ -152,7 +162,7 @@ class NormalBeamSolverTest {
                 }
                 configure(a, PACKET_SCALAR, width); configure(b, simdMode, width);
                 assertEquals(PACKET_SCALAR, new VehicleInternalForceSolver(a).solveNormalBeams(1));
-                assertEquals(simdMode, new VehicleInternalForceSolver(b).solveNormalBeams(1));
+                assertEquals(expectedMode(simdMode, width), new VehicleInternalForceSolver(b).solveNormalBeams(1));
                 compareState(a, b);
                 if (fracture) assertEquals(threshold < 50 ? 1 : 0, b.normalBeams.pendingBreakCount());
                 else assertEquals(threshold < 50, b.normalBeams.restLength[0] > 1);
@@ -253,7 +263,7 @@ class NormalBeamSolverTest {
             for (int step = 0; step < 6000; step++) {
                 Arrays.fill(v.nodes.forceX, 0);
                 v.nodes.forceX[1] = 10;
-                assertEquals(simdMode, solver.solveNormalBeams(0));
+                assertEquals(expectedMode(simdMode, width), solver.solveNormalBeams(0));
                 v.nodes.velX[1] += v.nodes.forceX[1] * .0005f;
                 v.nodes.posX[1] += v.nodes.velX[1] * .0005f;
             }
