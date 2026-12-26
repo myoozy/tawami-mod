@@ -14,6 +14,7 @@ import me.mzy.tawami.minecraft.client.render.BeamDebugRenderer;
 import me.mzy.tawami.minecraft.client.render.LatchDebugRenderer;
 import me.mzy.tawami.minecraft.client.render.PhysicsVehicleRenderer;
 import me.mzy.tawami.minecraft.client.render.VehicleTextureUploader;
+import me.mzy.tawami.minecraft.client.ui.VehicleThumbnailCache;
 import me.mzy.tawami.simulation.physics.AsyncPhysicsScheduler;
 import me.mzy.tawami.simulation.physics.PhysicsWorld;
 
@@ -31,6 +32,16 @@ public class TawamiClient implements ClientModInitializer {
 	public static final PhysicsWorld PHYSICS_WORLD = new PhysicsWorld(new me.mzy.tawami.minecraft.client.minecraft.MinecraftPhysicsHost());
 	public static final AsyncPhysicsScheduler PHYSICS_SCHEDULER = new AsyncPhysicsScheduler(PHYSICS_WORLD);
 	public static final File GAME_DIR = FabricLoader.getInstance().getGameDir().toFile();
+	private static VehicleCatalog vehicleCatalog = VehicleCatalog.scan(java.util.List.of());
+	private static final VehicleThumbnailCache THUMBNAIL_CACHE = new VehicleThumbnailCache();
+
+	public static VehicleCatalog vehicleCatalog() {
+		return vehicleCatalog;
+	}
+
+	public static VehicleThumbnailCache thumbnailCache() {
+		return THUMBNAIL_CACHE;
+	}
 
 	@Override
 	public void onInitializeClient() {
@@ -57,7 +68,7 @@ public class TawamiClient implements ClientModInitializer {
 		for (File root : TawamiConfigManager.assetRoots()) {
 			if (!root.exists()) root.mkdirs();
 		}
-		VehicleCatalog vehicleCatalog = VehicleCatalog.scan(TawamiConfigManager.assetRoots());
+		vehicleCatalog = VehicleCatalog.scan(TawamiConfigManager.assetRoots());
 		ClientVehicleCommands.register(vehicleCatalog);
 
 		ClientVehicleManager.initRenderHooks(); // 初始化渲染
@@ -68,6 +79,7 @@ public class TawamiClient implements ClientModInitializer {
 			PHYSICS_SCHEDULER.close();
 			PHYSICS_WORLD.closeEventTrace();
 			VehicleTextureUploader.INSTANCE.closeFromAnyThread();
+			THUMBNAIL_CACHE.close();
 		});
 
 		ClientPhysicsLoop physicsLoop = new ClientPhysicsLoop(

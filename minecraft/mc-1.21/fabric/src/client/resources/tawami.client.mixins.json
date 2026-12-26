@@ -3,6 +3,7 @@
 	"package": "me.mzy.tawami.minecraft.client.mixin",
 	"compatibilityLevel": "JAVA_21",
 	"client": [
+		"CreativeVehicleTabMixin",
 		"VehicleCameraMixin",
 		"VehicleKeyboardInputMixin",
 		"VehicleRiderRenderMixin",

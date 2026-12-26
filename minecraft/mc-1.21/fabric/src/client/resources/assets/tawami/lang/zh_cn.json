@@ -1,3 +1,22 @@
 {
-  "key.tawami.physics_trace_toggle": "开始/停止物理追踪"
+  "key.tawami.physics_trace_toggle": "开始/停止物理追踪",
+  "item.tawami.vehicle_spawner": "Tawami 车辆",
+  "item.tawami.vehicle_spawner.empty": "请在创造栏 Tawami 选项卡中选择车辆",
+  "item.tawami.vehicle_spawner.config": "配置：%s",
+  "item.tawami.vehicle_spawner.paint": "车漆：%s",
+  "item.tawami.vehicle_spawner.use_hint": "右键地面放置车辆",
+  "gui.tawami.vehicles.tab": "Tawami 车辆",
+  "gui.tawami.vehicles.title": "Tawami 车辆",
+  "gui.tawami.vehicles.search": "搜索车型...",
+  "gui.tawami.vehicles.back": "< 返回",
+  "gui.tawami.vehicles.configs": "车辆配置",
+  "gui.tawami.vehicles.default_config": "默认配置",
+  "gui.tawami.vehicles.paint": "车漆颜色",
+  "gui.tawami.vehicles.paint_default": "原车默认",
+  "gui.tawami.vehicles.paint_placeholder": "#RRGGBB 或颜色名",
+  "gui.tawami.vehicles.paint_invalid": "颜色格式无效",
+  "gui.tawami.vehicles.take_item": "获取车辆物品",
+  "gui.tawami.vehicles.empty": "未在已配置目录中找到车辆",
+  "gui.tawami.vehicles.config_count": "%s 个配置",
+  "gui.tawami.vehicles.no_preview": "无预览图"
 }

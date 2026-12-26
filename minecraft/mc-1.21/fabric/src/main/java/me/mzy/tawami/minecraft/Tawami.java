@@ -2,6 +2,8 @@ package me.mzy.tawami.minecraft;
 
 import me.mzy.tawami.assets.material.VehiclePaintColor;
 import me.mzy.tawami.minecraft.entity.PhysicsVehicleEntity;
+import me.mzy.tawami.minecraft.item.VehicleSpawnerItem;
+import me.mzy.tawami.minecraft.network.VehicleItemGrantPayload;
 import me.mzy.tawami.minecraft.network.VehicleSyncPayload;
 import me.mzy.tawami.minecraft.network.VehicleRidePayload;
 import me.mzy.tawami.minecraft.network.VehicleSpawnPayload;
@@ -11,6 +13,8 @@ import net.fabricmc.fabric.api.object.builder.v1.entity.FabricEntityTypeBuilder;
 import net.minecraft.entity.EntityDimensions;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.SpawnGroup;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.Registry;
 import net.minecraft.util.Identifier;
@@ -51,6 +55,12 @@ public class Tawami implements ModInitializer {
 							Identifier.of("beamcraft", "physics_vehicle"),
 							createPhysicsVehicleType());
 
+	public static final Item VEHICLE_SPAWNER_ITEM = Registry.register(
+			Registries.ITEM,
+			Identifier.of(MOD_ID, "vehicle_spawner"),
+			new VehicleSpawnerItem(new Item.Settings().maxCount(1))
+	);
+
 	private static EntityType<PhysicsVehicleEntity> createPhysicsVehicleType() {
 		return FabricEntityTypeBuilder.create(SpawnGroup.MISC, PhysicsVehicleEntity::new)
 				.trackRangeChunks(32)
@@ -71,6 +81,7 @@ public class Tawami implements ModInitializer {
 		PayloadTypeRegistry.playC2S().register(VehicleSyncPayload.ID, VehicleSyncPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(VehicleRidePayload.ID, VehicleRidePayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(VehicleSpawnPayload.ID, VehicleSpawnPayload.CODEC);
+		PayloadTypeRegistry.playC2S().register(VehicleItemGrantPayload.ID, VehicleItemGrantPayload.CODEC);
 
 		// 2. 注册全局服务端接收器
 		ServerPlayNetworking.registerGlobalReceiver(VehicleSyncPayload.ID, (payload, context) -> {
@@ -110,6 +121,50 @@ public class Tawami implements ModInitializer {
 
 		ServerPlayNetworking.registerGlobalReceiver(VehicleSpawnPayload.ID, (payload, context) ->
 				context.server().execute(() -> spawnVehicle(context.player(), payload)));
+
+		ServerPlayNetworking.registerGlobalReceiver(VehicleItemGrantPayload.ID, (payload, context) ->
+				context.server().execute(() -> grantVehicleItem(context.player(), payload)));
+	}
+
+	private static void grantVehicleItem(ServerPlayerEntity player, VehicleItemGrantPayload payload) {
+		if (!player.isCreative()) {
+			return;
+		}
+		String rootName = payload.vehicleName().trim();
+		String pcFile = payload.pcFileName().trim();
+		if (!isSafeAssetName(rootName, 128) || (!pcFile.isEmpty() && !isSafeAssetName(pcFile, 256))) {
+			player.sendMessage(Text.literal("Invalid vehicle or PC file name"), false);
+			return;
+		}
+		String canonicalColor = VehiclePaintColor.canonical(payload.paintColor());
+		if (canonicalColor == null) {
+			player.sendMessage(Text.literal("Invalid paint color '" + payload.paintColor()
+					+ "'. Use a color name or #RRGGBB."), false);
+			return;
+		}
+
+		ItemStack stack = VehicleSpawnerItem.createStack(rootName, pcFile, canonicalColor);
+		var inventory = player.getInventory();
+		int selected = inventory.selectedSlot;
+		ItemStack held = inventory.getStack(selected);
+		if (held.isEmpty() || held.isOf(VEHICLE_SPAWNER_ITEM)) {
+			inventory.setStack(selected, stack);
+		} else {
+			int emptyHotbar = -1;
+			for (int slot = 0; slot < 9; slot++) {
+				if (inventory.getStack(slot).isEmpty()) {
+					emptyHotbar = slot;
+					break;
+				}
+			}
+			if (emptyHotbar >= 0) {
+				inventory.setStack(emptyHotbar, stack);
+				inventory.selectedSlot = emptyHotbar;
+			} else {
+				inventory.offerOrDrop(stack);
+			}
+		}
+		player.currentScreenHandler.sendContentUpdates();
 	}
 
 	private static void spawnVehicle(ServerPlayerEntity player, VehicleSpawnPayload payload) {
@@ -137,7 +192,7 @@ public class Tawami implements ModInitializer {
 		player.sendMessage(Text.literal("🚗 Vehicle spawned: " + rootName + " (" + configMessage + colorMessage + ")"), false);
 	}
 
-	private static boolean isSafeAssetName(String value, int maxLength) {
+	public static boolean isSafeAssetName(String value, int maxLength) {
 		if (value.isEmpty() || value.length() > maxLength
 				|| value.contains("/") || value.contains("\\") || value.contains("..")) {
 			return false;

@@ -1,0 +1,744 @@
+package me.mzy.tawami.minecraft.client.ui;
+
+import me.mzy.tawami.assets.material.RgbaColor;
+import me.mzy.tawami.assets.material.VehiclePaintColor;
+import me.mzy.tawami.assets.vehicle.ResolvedEntry;
+import me.mzy.tawami.assets.vehicle.VehicleCatalog;
+import me.mzy.tawami.minecraft.network.VehicleItemGrantPayload;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.screen.ingame.CreativeInventoryScreen;
+import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.client.gui.widget.TextFieldWidget;
+import net.minecraft.client.sound.PositionedSoundInstance;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
+import net.minecraft.sound.SoundEvents;
+import net.minecraft.text.Text;
+import net.minecraft.util.math.MathHelper;
+import org.lwjgl.glfw.GLFW;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Vanilla-aligned vehicle picker opened from the Tawami tab on the Creative
+ * Inventory screen.
+ *
+ * <p>Strictly matches the vanilla {@link CreativeInventoryScreen} dimensions
+ * ({@code 195x136}) and places the return-to-inventory toggle tab at the exact
+ * same right-edge coordinate. Renders crisp vanilla panels without the 1.21
+ * menu blur pass.
+ */
+public class VehiclePickerScreen extends Screen {
+    // Exact vanilla CreativeInventoryScreen dimensions
+    private static final int VANILLA_W = 195;
+    private static final int VANILLA_H = 136;
+    private static final int SIDE_TAB_W = 26;
+    private static final int SIDE_TAB_H = 26;
+
+    private static final int COLOR_BG = 0xFFC6C6C6;
+    private static final int COLOR_LIGHT = 0xFFFFFFFF;
+    private static final int COLOR_DARK = 0xFF555555;
+    private static final int COLOR_BORDER = 0xFF000000;
+    private static final int COLOR_WELL = 0xFF8B8B8B;
+    private static final int COLOR_WELL_DARK = 0xFF373737;
+    private static final int COLOR_TEXT = 0xFF404040;
+    private static final int COLOR_CARD = 0xFFAFAFAF;
+    private static final int COLOR_CARD_HOVER = 0xFFC4C4C4;
+    private static final int COLOR_SELECTED = 0xFF5D7A9E;
+    private static final int COLOR_PREVIEW_BG = 0xFF2B2B2B;
+
+    private static final int SCROLLBAR_WIDTH = 8;
+    private static final String[] SWATCH_COLORS = {
+            "white", "silver", "black", "red",
+            "orange", "yellow", "green", "blue"
+    };
+
+    private static final ItemStack INVENTORY_TAB_ICON = new ItemStack(Items.CHEST);
+
+    private final VehicleCatalog catalog;
+    private final VehicleThumbnailCache thumbnails;
+    private final Screen parentCreativeScreen;
+
+    private int panelX;
+    private int panelY;
+    private int panelW;
+    private int panelH;
+
+    // Level 1 state
+    private TextFieldWidget searchField;
+    private List<String> filteredVehicles = List.of();
+    private double vehicleScroll;
+    private boolean draggingVehicleScroll;
+
+    // Level 2 state (null selectedVehicle means Level 1)
+    private String selectedVehicle;
+    private List<String> configEntries = List.of();
+    private String selectedPc = "";
+    private double configScroll;
+    private boolean draggingConfigScroll;
+
+    private TextFieldWidget paintField;
+    private String selectedPaint = "";
+    private ButtonWidget backButton;
+    private ButtonWidget takeButton;
+
+    public VehiclePickerScreen(VehicleCatalog catalog, VehicleThumbnailCache thumbnails, Screen parentCreativeScreen) {
+        super(Text.translatable("gui.tawami.vehicles.title"));
+        this.catalog = catalog;
+        this.thumbnails = thumbnails;
+        this.parentCreativeScreen = parentCreativeScreen;
+    }
+
+    @Override
+    public boolean shouldPause() {
+        return false;
+    }
+
+    @Override
+    protected void init() {
+        this.panelW = VANILLA_W;
+        this.panelH = VANILLA_H;
+        this.panelX = (this.width - this.panelW) / 2;
+        this.panelY = (this.height - this.panelH) / 2;
+
+        clearChildren();
+        if (selectedVehicle == null) {
+            initVehicleListWidgets();
+        } else {
+            initDetailWidgets();
+        }
+    }
+
+    private void initVehicleListWidgets() {
+        int searchW = 90;
+        int searchX = panelX + panelW - searchW - 7;
+        int searchY = panelY + 5;
+        String prevQuery = searchField != null ? searchField.getText() : "";
+        searchField = new TextFieldWidget(textRenderer, searchX, searchY, searchW, 12,
+                Text.translatable("gui.tawami.vehicles.search"));
+        searchField.setPlaceholder(Text.translatable("gui.tawami.vehicles.search"));
+        searchField.setMaxLength(48);
+        searchField.setText(prevQuery);
+        searchField.setChangedListener(text -> {
+            vehicleScroll = 0;
+            refreshFilteredVehicles();
+        });
+        addDrawableChild(searchField);
+        refreshFilteredVehicles();
+    }
+
+    private void initDetailWidgets() {
+        backButton = ButtonWidget.builder(Text.literal("<"), btn -> {
+            selectedVehicle = null;
+            selectedPc = "";
+            configScroll = 0;
+            init();
+        }).dimensions(panelX + 6, panelY + 5, 16, 14).build();
+        addDrawableChild(backButton);
+
+        int rightX = detailRightX();
+        int rightW = detailRightW();
+        int paintY = detailPaintY();
+
+        paintField = new TextFieldWidget(textRenderer, rightX + 4, paintY + 26, rightW - 8, 12,
+                Text.translatable("gui.tawami.vehicles.paint"));
+        paintField.setPlaceholder(Text.translatable("gui.tawami.vehicles.paint_placeholder"));
+        paintField.setMaxLength(24);
+        paintField.setText(selectedPaint);
+        paintField.setChangedListener(text -> {
+            selectedPaint = text;
+            updateTakeButtonState();
+        });
+        addDrawableChild(paintField);
+
+        takeButton = ButtonWidget.builder(Text.translatable("gui.tawami.vehicles.take_item"), btn -> grantSelectedVehicle())
+                .dimensions(rightX, panelY + panelH - 21, rightW, 15)
+                .build();
+        addDrawableChild(takeButton);
+        updateTakeButtonState();
+    }
+
+    private void updateTakeButtonState() {
+        if (takeButton != null) {
+            takeButton.active = VehiclePaintColor.canonical(selectedPaint) != null;
+        }
+    }
+
+    private void refreshFilteredVehicles() {
+        String query = searchField == null ? "" : searchField.getText().trim().toLowerCase(Locale.ROOT);
+        List<String> all = catalog.vehicleNames();
+        if (query.isEmpty()) {
+            filteredVehicles = all;
+        } else {
+            List<String> matches = new ArrayList<>();
+            for (String name : all) {
+                if (name.toLowerCase(Locale.ROOT).contains(query)) {
+                    matches.add(name);
+                }
+            }
+            filteredVehicles = matches;
+        }
+        vehicleScroll = MathHelper.clamp(vehicleScroll, 0.0, maxVehicleScroll());
+    }
+
+    private void openVehicleDetail(String vehicleName) {
+        this.selectedVehicle = vehicleName;
+        this.selectedPc = "";
+        this.configScroll = 0;
+        List<String> entries = new ArrayList<>();
+        entries.add(""); // Default configuration
+        entries.addAll(catalog.pcFiles(vehicleName));
+        this.configEntries = entries;
+        init();
+    }
+
+    private void grantSelectedVehicle() {
+        if (selectedVehicle == null) {
+            return;
+        }
+        String canonical = VehiclePaintColor.canonical(selectedPaint);
+        if (canonical == null) {
+            return;
+        }
+        if (ClientPlayNetworking.canSend(VehicleItemGrantPayload.ID)) {
+            ClientPlayNetworking.send(new VehicleItemGrantPayload(selectedVehicle, selectedPc, canonical));
+        }
+        close();
+    }
+
+    private void returnToCreativeInventory() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client.player != null) {
+            client.setScreen(new CreativeInventoryScreen(
+                    client.player,
+                    client.player.networkHandler.getEnabledFeatures(),
+                    client.options.getOperatorItemsTab().getValue()));
+        } else if (parentCreativeScreen != null) {
+            client.setScreen(parentCreativeScreen);
+        } else {
+            close();
+        }
+    }
+
+    /**
+     * Override 1.21's default menu blur: use the exact same crisp translucent
+     * backdrop as vanilla inventory screens, then draw our panel underneath
+     * child widgets so nothing is blurred.
+     */
+    @Override
+    public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
+        this.renderInGameBackground(context);
+        drawReturnTab(context, mouseX, mouseY);
+        drawVanillaPanel(context, panelX, panelY, panelW, panelH);
+        if (selectedVehicle == null) {
+            renderVehicleList(context, mouseX, mouseY);
+        } else {
+            renderVehicleDetail(context, mouseX, mouseY);
+        }
+    }
+
+    @Override
+    public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+        super.render(context, mouseX, mouseY, delta);
+        if (isOverReturnTab(mouseX, mouseY)) {
+            context.drawTooltip(textRenderer, Text.translatable("container.inventory"), mouseX, mouseY);
+        }
+    }
+
+    private int returnTabX() {
+        return panelX + panelW - 2;
+    }
+
+    private int returnTabY() {
+        return panelY + 6;
+    }
+
+    private boolean isOverReturnTab(double mouseX, double mouseY) {
+        return isInside(mouseX, mouseY, returnTabX(), returnTabY(), SIDE_TAB_W, SIDE_TAB_H);
+    }
+
+    private void drawReturnTab(DrawContext context, int mouseX, int mouseY) {
+        int tx = returnTabX();
+        int ty = returnTabY();
+        boolean hovered = isOverReturnTab(mouseX, mouseY);
+        int bg = hovered ? 0xFFB6B6B6 : 0xFF9E9E9E;
+        int topBevel = hovered ? 0xFFD8D8D8 : 0xFFB8B8B8;
+
+        context.fill(tx, ty - 1, tx + SIDE_TAB_W + 1, ty + SIDE_TAB_H + 1, COLOR_BORDER);
+        context.fill(tx, ty, tx + SIDE_TAB_W, ty + SIDE_TAB_H, bg);
+        context.fill(tx, ty, tx + SIDE_TAB_W - 1, ty + 1, topBevel);
+        context.fill(tx, ty + SIDE_TAB_H - 1, tx + SIDE_TAB_W, ty + SIDE_TAB_H, COLOR_DARK);
+        context.fill(tx + SIDE_TAB_W - 1, ty + 1, tx + SIDE_TAB_W, ty + SIDE_TAB_H, COLOR_DARK);
+        context.drawItem(INVENTORY_TAB_ICON, tx + 5, ty + 5);
+    }
+
+    private void renderVehicleList(DrawContext context, int mouseX, int mouseY) {
+        context.drawText(textRenderer, this.title, panelX + 7, panelY + 7, COLOR_TEXT, false);
+
+        int gridX = gridX();
+        int gridY = gridY();
+        int gridW = gridW();
+        int gridH = gridH();
+        drawRecessedWell(context, gridX, gridY, gridW, gridH);
+
+        if (filteredVehicles.isEmpty()) {
+            Text empty = Text.translatable("gui.tawami.vehicles.empty");
+            int textW = textRenderer.getWidth(empty);
+            context.drawText(textRenderer, empty, gridX + (gridW - textW) / 2, gridY + gridH / 2 - 4, 0xFFEEEEEE, true);
+            return;
+        }
+
+        int cols = 2;
+        int cardGap = 4;
+        int innerW = gridW - 6;
+        int cardW = (innerW - cardGap * (cols - 1)) / cols;
+        int cardH = 50;
+        int scrollPx = (int) Math.round(vehicleScroll);
+
+        context.enableScissor(gridX + 1, gridY + 1, gridX + gridW - 1, gridY + gridH - 1);
+        for (int i = 0; i < filteredVehicles.size(); i++) {
+            int col = i % cols;
+            int row = i / cols;
+            int cx = gridX + 3 + col * (cardW + cardGap);
+            int cy = gridY + 3 + row * (cardH + cardGap) - scrollPx;
+            if (cy + cardH < gridY || cy > gridY + gridH) {
+                continue;
+            }
+            String vehicleName = filteredVehicles.get(i);
+            boolean hovered = isInside(mouseX, mouseY, gridX + 1, gridY + 1, gridW - 2, gridH - 2)
+                    && isInside(mouseX, mouseY, cx, cy, cardW, cardH);
+
+            drawCard(context, cx, cy, cardW, cardH, hovered, false);
+            int thumbH = cardH - 14;
+            drawPreviewBox(context, cx + 2, cy + 2, cardW - 4, thumbH, catalog.defaultPreview(vehicleName));
+
+            String label = trimToWidth(vehicleName, cardW - 6);
+            context.drawText(textRenderer, label, cx + 3, cy + cardH - 10, 0xFF202020, false);
+        }
+        context.disableScissor();
+
+        drawScrollbar(context, gridX + gridW + 2, gridY, SCROLLBAR_WIDTH, gridH, vehicleScroll, maxVehicleScroll());
+    }
+
+    private void renderVehicleDetail(DrawContext context, int mouseX, int mouseY) {
+        String titleText = trimToWidth(selectedVehicle, panelW - 32);
+        context.drawText(textRenderer, titleText, panelX + 26, panelY + 8, COLOR_TEXT, false);
+
+        // Left section: Configuration list
+        int leftX = detailLeftX();
+        int leftW = detailLeftW();
+        int listTop = detailListY();
+        int listH = detailListH();
+        context.drawText(textRenderer, Text.translatable("gui.tawami.vehicles.configs"),
+                leftX, listTop - 9, COLOR_TEXT, false);
+        drawRecessedWell(context, leftX, listTop, leftW, listH);
+
+        int rowH = 14;
+        int scrollPx = (int) Math.round(configScroll);
+        context.enableScissor(leftX + 1, listTop + 1, leftX + leftW - 1, listTop + listH - 1);
+        for (int i = 0; i < configEntries.size(); i++) {
+            int ry = listTop + 2 + i * rowH - scrollPx;
+            if (ry + rowH < listTop || ry > listTop + listH) {
+                continue;
+            }
+            String pc = configEntries.get(i);
+            boolean isSelected = pc.equals(selectedPc);
+            boolean hovered = isInside(mouseX, mouseY, leftX + 1, listTop + 1, leftW - 2, listH - 2)
+                    && isInside(mouseX, mouseY, leftX + 2, ry, leftW - 4, rowH - 1);
+            int bg = isSelected ? COLOR_SELECTED : (hovered ? COLOR_CARD_HOVER : COLOR_CARD);
+            context.fill(leftX + 2, ry, leftX + leftW - 2, ry + rowH - 1, bg);
+
+            String label = pc.isEmpty()
+                    ? Text.translatable("gui.tawami.vehicles.default_config").getString()
+                    : stripPcSuffix(pc);
+            int textColor = isSelected ? 0xFFFFFFFF : 0xFF202020;
+            context.drawText(textRenderer, trimToWidth(label, leftW - 8), leftX + 4, ry + 3, textColor, isSelected);
+        }
+        context.disableScissor();
+
+        drawScrollbar(context, leftX + leftW + 1, listTop, 6, listH, configScroll, maxConfigScroll());
+
+        // Right section: Preview + separate Paint Color panel
+        int rightX = detailRightX();
+        int rightW = detailRightW();
+        int previewY = panelY + 23;
+        int previewH = detailPreviewH();
+        drawPreviewBox(context, rightX, previewY, rightW, previewH, catalog.configPreview(selectedVehicle, selectedPc));
+
+        // Distinct Paint Color sub-panel
+        int paintY = detailPaintY();
+        int paintH = 42;
+        drawSubPanel(context, rightX, paintY, rightW, paintH);
+        context.drawText(textRenderer, Text.translatable("gui.tawami.vehicles.paint"),
+                rightX + 4, paintY + 3, COLOR_TEXT, false);
+
+        RgbaColor parsed = VehiclePaintColor.parse(selectedPaint);
+        String canonical = VehiclePaintColor.canonical(selectedPaint);
+        if (parsed != null) {
+            int chipX = rightX + rightW - 16;
+            int chipY = paintY + 3;
+            context.fill(chipX - 1, chipY - 1, chipX + 13, chipY + 9, COLOR_BORDER);
+            context.fill(chipX, chipY, chipX + 12, chipY + 8, toArgb(parsed));
+        } else if (canonical == null) {
+            context.drawText(textRenderer, "!", rightX + rightW - 9, paintY + 3, 0xFFB02020, false);
+        }
+
+        // Single clean row of 8 compact swatches inside the Paint sub-panel
+        int swatchGap = 2;
+        int swatchCount = SWATCH_COLORS.length;
+        int swatchW = (rightW - 8 - swatchGap * (swatchCount - 1)) / swatchCount;
+        int swatchH = 9;
+        int swatchY = paintY + 14;
+        for (int i = 0; i < swatchCount; i++) {
+            int sx = rightX + 4 + i * (swatchW + swatchGap);
+            String colorName = SWATCH_COLORS[i];
+            RgbaColor rgba = VehiclePaintColor.parse(colorName);
+            boolean active = colorName.equalsIgnoreCase(canonical);
+            int borderColor = active ? 0xFFFFFF55 : COLOR_BORDER;
+            context.fill(sx - 1, swatchY - 1, sx + swatchW + 1, swatchY + swatchH + 1, borderColor);
+            if (rgba != null) {
+                context.fill(sx, swatchY, sx + swatchW, swatchY + swatchH, toArgb(rgba));
+            }
+        }
+    }
+
+    private void drawPreviewBox(DrawContext context, int x, int y, int w, int h, ResolvedEntry entry) {
+        context.fill(x, y, x + w, y + h, COLOR_PREVIEW_BG);
+        VehicleThumbnailCache.Thumbnail thumb = thumbnails.getOrRequest(entry);
+        if (thumb != null) {
+            double scale = Math.min((double) w / thumb.width(), (double) h / thumb.height());
+            int drawW = Math.max(1, (int) Math.round(thumb.width() * scale));
+            int drawH = Math.max(1, (int) Math.round(thumb.height() * scale));
+            int dx = x + (w - drawW) / 2;
+            int dy = y + (h - drawH) / 2;
+            context.drawTexture(thumb.textureId(), dx, dy, drawW, drawH, 0.0f, 0.0f,
+                    thumb.width(), thumb.height(), thumb.width(), thumb.height());
+        } else {
+            Text placeholder = Text.translatable("gui.tawami.vehicles.no_preview");
+            int pw = textRenderer.getWidth(placeholder);
+            context.drawText(textRenderer, placeholder, x + (w - pw) / 2, y + h / 2 - 4, 0xFF888888, false);
+        }
+    }
+
+    @Override
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (button == 0) {
+            if (isOverReturnTab(mouseX, mouseY)) {
+                playClickSound();
+                returnToCreativeInventory();
+                return true;
+            }
+
+            if (selectedVehicle == null) {
+                if (handleVehicleListClick(mouseX, mouseY)) {
+                    return true;
+                }
+            } else {
+                if (handleDetailClick(mouseX, mouseY)) {
+                    return true;
+                }
+            }
+        }
+        return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    private boolean handleVehicleListClick(double mouseX, double mouseY) {
+        int gridX = gridX();
+        int gridY = gridY();
+        int gridW = gridW();
+        int gridH = gridH();
+        if (isInside(mouseX, mouseY, gridX + gridW + 2, gridY, SCROLLBAR_WIDTH, gridH) && maxVehicleScroll() > 0) {
+            draggingVehicleScroll = true;
+            updateVehicleScrollFromMouse(mouseY);
+            return true;
+        }
+        if (!isInside(mouseX, mouseY, gridX + 1, gridY + 1, gridW - 2, gridH - 2)) {
+            return false;
+        }
+        int cols = 2;
+        int cardGap = 4;
+        int innerW = gridW - 6;
+        int cardW = (innerW - cardGap * (cols - 1)) / cols;
+        int cardH = 50;
+        int scrollPx = (int) Math.round(vehicleScroll);
+        for (int i = 0; i < filteredVehicles.size(); i++) {
+            int col = i % cols;
+            int row = i / cols;
+            int cx = gridX + 3 + col * (cardW + cardGap);
+            int cy = gridY + 3 + row * (cardH + cardGap) - scrollPx;
+            if (isInside(mouseX, mouseY, cx, cy, cardW, cardH)) {
+                playClickSound();
+                openVehicleDetail(filteredVehicles.get(i));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean handleDetailClick(double mouseX, double mouseY) {
+        int leftX = detailLeftX();
+        int leftW = detailLeftW();
+        int listTop = detailListY();
+        int listH = detailListH();
+
+        if (isInside(mouseX, mouseY, leftX + leftW + 1, listTop, 6, listH) && maxConfigScroll() > 0) {
+            draggingConfigScroll = true;
+            updateConfigScrollFromMouse(mouseY);
+            return true;
+        }
+        if (isInside(mouseX, mouseY, leftX + 1, listTop + 1, leftW - 2, listH - 2)) {
+            int rowH = 14;
+            int index = (int) ((mouseY - listTop - 2 + configScroll) / rowH);
+            if (index >= 0 && index < configEntries.size()) {
+                playClickSound();
+                selectedPc = configEntries.get(index);
+                return true;
+            }
+        }
+
+        // Paint swatches
+        int rightX = detailRightX();
+        int rightW = detailRightW();
+        int paintY = detailPaintY();
+        int swatchGap = 2;
+        int swatchCount = SWATCH_COLORS.length;
+        int swatchW = (rightW - 8 - swatchGap * (swatchCount - 1)) / swatchCount;
+        int swatchH = 9;
+        int swatchY = paintY + 14;
+        for (int i = 0; i < swatchCount; i++) {
+            int sx = rightX + 4 + i * (swatchW + swatchGap);
+            if (isInside(mouseX, mouseY, sx, swatchY, swatchW, swatchH)) {
+                playClickSound();
+                // Clicking an already-selected swatch resets to default paint.
+                String clicked = SWATCH_COLORS[i];
+                selectedPaint = clicked.equalsIgnoreCase(VehiclePaintColor.canonical(selectedPaint)) ? "" : clicked;
+                if (paintField != null) {
+                    paintField.setText(selectedPaint);
+                }
+                updateTakeButtonState();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+        if (draggingVehicleScroll) {
+            updateVehicleScrollFromMouse(mouseY);
+            return true;
+        }
+        if (draggingConfigScroll) {
+            updateConfigScrollFromMouse(mouseY);
+            return true;
+        }
+        return super.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        draggingVehicleScroll = false;
+        draggingConfigScroll = false;
+        return super.mouseReleased(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+        if (selectedVehicle == null) {
+            vehicleScroll = MathHelper.clamp(vehicleScroll - verticalAmount * 20.0, 0.0, maxVehicleScroll());
+            return true;
+        }
+        int leftX = detailLeftX();
+        int leftW = detailLeftW();
+        int listTop = detailListY();
+        int listH = detailListH();
+        if (isInside(mouseX, mouseY, leftX, listTop, leftW + 8, listH)) {
+            configScroll = MathHelper.clamp(configScroll - verticalAmount * 14.0, 0.0, maxConfigScroll());
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        boolean typing = (searchField != null && searchField.isFocused())
+                || (paintField != null && paintField.isFocused());
+        if (!typing && client != null && client.options.inventoryKey.matchesKey(keyCode, scanCode)) {
+            close();
+            return true;
+        }
+        if (keyCode == GLFW.GLFW_KEY_ESCAPE && selectedVehicle != null && !typing) {
+            selectedVehicle = null;
+            selectedPc = "";
+            init();
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    private void updateVehicleScrollFromMouse(double mouseY) {
+        double max = maxVehicleScroll();
+        if (max <= 0) {
+            vehicleScroll = 0;
+            return;
+        }
+        int gridY = gridY();
+        int gridH = gridH();
+        double ratio = MathHelper.clamp((mouseY - gridY - 10.0) / Math.max(1.0, gridH - 20.0), 0.0, 1.0);
+        vehicleScroll = ratio * max;
+    }
+
+    private void updateConfigScrollFromMouse(double mouseY) {
+        double max = maxConfigScroll();
+        if (max <= 0) {
+            configScroll = 0;
+            return;
+        }
+        int listTop = detailListY();
+        int listH = detailListH();
+        double ratio = MathHelper.clamp((mouseY - listTop - 10.0) / Math.max(1.0, listH - 20.0), 0.0, 1.0);
+        configScroll = ratio * max;
+    }
+
+    private double maxVehicleScroll() {
+        int rows = (filteredVehicles.size() + 1) / 2;
+        int totalH = rows == 0 ? 0 : 6 + rows * 50 + (rows - 1) * 4;
+        return Math.max(0.0, totalH - gridH());
+    }
+
+    private double maxConfigScroll() {
+        int totalH = 4 + configEntries.size() * 14;
+        return Math.max(0.0, totalH - detailListH());
+    }
+
+    private int gridX() {
+        return panelX + 6;
+    }
+
+    private int gridY() {
+        return panelY + 21;
+    }
+
+    private int gridW() {
+        return panelW - 12 - SCROLLBAR_WIDTH - 2;
+    }
+
+    private int gridH() {
+        return panelH - 27;
+    }
+
+    private int detailLeftX() {
+        return panelX + 6;
+    }
+
+    private int detailLeftW() {
+        return 76;
+    }
+
+    private int detailListY() {
+        return panelY + 32;
+    }
+
+    private int detailListH() {
+        return panelH - 38;
+    }
+
+    private int detailRightX() {
+        return detailLeftX() + detailLeftW() + 10;
+    }
+
+    private int detailRightW() {
+        return panelX + panelW - 6 - detailRightX();
+    }
+
+    private int detailPreviewH() {
+        return 44;
+    }
+
+    private int detailPaintY() {
+        return panelY + 23 + detailPreviewH() + 3;
+    }
+
+    private String trimToWidth(String text, int maxWidth) {
+        if (textRenderer.getWidth(text) <= maxWidth) {
+            return text;
+        }
+        String ellipsis = "...";
+        int ellipsisW = textRenderer.getWidth(ellipsis);
+        return textRenderer.trimToWidth(text, Math.max(0, maxWidth - ellipsisW)) + ellipsis;
+    }
+
+    private static String stripPcSuffix(String pcFileName) {
+        return pcFileName.toLowerCase(Locale.ROOT).endsWith(".pc")
+                ? pcFileName.substring(0, pcFileName.length() - 3)
+                : pcFileName;
+    }
+
+    private static int toArgb(RgbaColor color) {
+        int r = MathHelper.clamp(Math.round(color.r() * 255.0f), 0, 255);
+        int g = MathHelper.clamp(Math.round(color.g() * 255.0f), 0, 255);
+        int b = MathHelper.clamp(Math.round(color.b() * 255.0f), 0, 255);
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    private static boolean isInside(double mx, double my, int x, int y, int w, int h) {
+        return mx >= x && mx < x + w && my >= y && my < y + h;
+    }
+
+    private static void playClickSound() {
+        MinecraftClient.getInstance().getSoundManager().play(
+                PositionedSoundInstance.master(SoundEvents.UI_BUTTON_CLICK, 1.0f));
+    }
+
+    public static void drawVanillaPanel(DrawContext ctx, int x, int y, int w, int h) {
+        ctx.fill(x - 1, y - 1, x + w + 1, y + h + 1, COLOR_BORDER);
+        ctx.fill(x, y, x + w, y + h, COLOR_BG);
+        ctx.fill(x, y, x + w - 1, y + 2, COLOR_LIGHT);
+        ctx.fill(x, y, x + 2, y + h - 1, COLOR_LIGHT);
+        ctx.fill(x + 1, y + h - 2, x + w, y + h, COLOR_DARK);
+        ctx.fill(x + w - 2, y + 1, x + w, y + h, COLOR_DARK);
+    }
+
+    private static void drawSubPanel(DrawContext ctx, int x, int y, int w, int h) {
+        ctx.fill(x, y, x + w, y + h, 0xFFB8B8B8);
+        ctx.fill(x, y, x + w, y + 1, COLOR_DARK);
+        ctx.fill(x, y, x + 1, y + h, COLOR_DARK);
+        ctx.fill(x, y + h - 1, x + w, y + h, COLOR_LIGHT);
+        ctx.fill(x + w - 1, y, x + w, y + h, COLOR_LIGHT);
+    }
+
+    private static void drawRecessedWell(DrawContext ctx, int x, int y, int w, int h) {
+        ctx.fill(x, y, x + w, y + h, COLOR_WELL);
+        ctx.fill(x, y, x + w, y + 1, COLOR_WELL_DARK);
+        ctx.fill(x, y, x + 1, y + h, COLOR_WELL_DARK);
+        ctx.fill(x, y + h - 1, x + w, y + h, COLOR_LIGHT);
+        ctx.fill(x + w - 1, y, x + w, y + h, COLOR_LIGHT);
+    }
+
+    private static void drawCard(DrawContext ctx, int x, int y, int w, int h, boolean hovered, boolean selected) {
+        int fill = selected ? COLOR_SELECTED : (hovered ? COLOR_CARD_HOVER : COLOR_CARD);
+        ctx.fill(x, y, x + w, y + h, fill);
+        ctx.fill(x, y, x + w, y + 1, hovered ? COLOR_LIGHT : 0xFFD8D8D8);
+        ctx.fill(x, y, x + 1, y + h, hovered ? COLOR_LIGHT : 0xFFD8D8D8);
+        ctx.fill(x, y + h - 1, x + w, y + h, COLOR_DARK);
+        ctx.fill(x + w - 1, y, x + w, y + h, COLOR_DARK);
+    }
+
+    private static void drawScrollbar(DrawContext ctx, int x, int y, int w, int h, double scroll, double maxScroll) {
+        drawRecessedWell(ctx, x, y, w, h);
+        int thumbH = maxScroll <= 0 ? h - 2 : Math.max(16, (int) Math.round((h - 2) * (h / (h + maxScroll))));
+        int trackH = Math.max(1, h - 2 - thumbH);
+        int thumbY = y + 1 + (maxScroll <= 0 ? 0 : (int) Math.round((scroll / maxScroll) * trackH));
+        int fill = maxScroll <= 0 ? 0xFFA8A8A8 : 0xFFC6C6C6;
+        ctx.fill(x + 1, thumbY, x + w - 1, thumbY + thumbH, fill);
+        ctx.fill(x + 1, thumbY, x + w - 1, thumbY + 1, COLOR_LIGHT);
+        ctx.fill(x + 1, thumbY, x + 2, thumbY + thumbH, COLOR_LIGHT);
+        ctx.fill(x + 1, thumbY + thumbH - 1, x + w - 1, thumbY + thumbH, COLOR_DARK);
+        ctx.fill(x + w - 2, thumbY, x + w - 1, thumbY + thumbH, COLOR_DARK);
+    }
+}
