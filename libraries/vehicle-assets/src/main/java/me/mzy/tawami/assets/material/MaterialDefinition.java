@@ -104,6 +104,19 @@ public final class MaterialDefinition {
     public final String source;
     final boolean glowMapPlaceholder;
 
+    // Scope the plan to this immutable definition, including its namespace and reload lifetime.
+    private transient volatile MaterialRenderPlan cachedPlan;
+
+    MaterialRenderPlan renderPlan() {
+        MaterialRenderPlan plan = cachedPlan;
+        if (plan == null) {
+            // Concurrent first reads can safely build equivalent immutable plans.
+            plan = MaterialRenderPlanner.buildPlan(this);
+            cachedPlan = plan;
+        }
+        return plan;
+    }
+
     MaterialDefinition(String name, String mapTo, int activeLayers,
                        List<MaterialStage> stages, RgbaColor baseColorFactor,
                        float alphaRef, boolean translucent, boolean doubleSided, Float opacityFactor,

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -36,8 +37,50 @@ class MaterialRenderPlannerTest {
     }
 
     @Test
+    void sameNameAfterReloadUsesNewOpacityAndTexture() {
+        MaterialDefinition original = def("""
+                {"Stages":[{"baseColorMap":"synthetic/old.png"}]}
+                """);
+        MaterialRenderPlan before = MaterialRenderPlanner.plan(original);
+        MaterialDefinition replacement = def("""
+                {"translucent":true,"opacityFactor":0.4,"Stages":[{"baseColorMap":"synthetic/new.png"}]}
+                """);
+        MaterialRenderPlan after = MaterialRenderPlanner.plan(replacement);
+
+        assertSame(before, MaterialRenderPlanner.plan(original));
+        assertSame(after, MaterialRenderPlanner.plan(replacement));
+        assertEquals(MaterialRenderPlan.RenderMode.OPAQUE, before.mode());
+        assertEquals("synthetic/old.png", before.diffusePath());
+        assertEquals(MaterialRenderPlan.RenderMode.TRANSLUCENT, after.mode());
+        assertEquals("synthetic/new.png", after.diffusePath());
+        assertEquals(0.4f, after.colorFactor().a(), 1e-6f);
+    }
+
+    @Test
+    void vehiclesSharingADefinitionKeepTheirOwnPaint() {
+        MaterialDefinition shared = def("""
+                {"version":1.5,"activeLayers":2,"Stages":[
+                  {"baseColorMap":"synthetic/trim.png"},
+                  {"colorPaletteMap":"synthetic/palette.png","opacityMap":"synthetic/mask.png"}
+                ]}
+                """);
+        MaterialRenderPlan base = MaterialRenderPlanner.plan(shared);
+        RgbaColor red = new RgbaColor(1, 0, 0, 1);
+        RgbaColor blue = new RgbaColor(0, 0, 1, 1);
+        MaterialRenderPlan first = VehiclePaintColor.applyTo(base, red);
+        MaterialRenderPlan second = VehiclePaintColor.applyTo(MaterialRenderPlanner.plan(shared), blue);
+
+        assertEquals(red, first.flatPaint().paintColor());
+        assertEquals(blue, second.flatPaint().paintColor());
+        assertSame(base, MaterialRenderPlanner.plan(shared));
+        assertEquals(RgbaColor.WHITE, base.flatPaint().paintColor());
+        assertTrue(base.flatPaint().paintOnTop());
+    }
+
+    @Test
     void nullMaterialDegradesToColourOnlyWhite() {
         MaterialRenderPlan plan = MaterialRenderPlanner.plan(null);
+        assertSame(plan, MaterialRenderPlanner.plan(null));
         assertFalse(plan.hasTexture());
         assertEquals(RgbaColor.WHITE, plan.colorFactor());
     }

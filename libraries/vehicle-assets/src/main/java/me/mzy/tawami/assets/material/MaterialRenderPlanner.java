@@ -78,13 +78,18 @@ import java.util.List;
  */
 public final class MaterialRenderPlanner {
 
+    private static final MaterialRenderPlan MISSING = MaterialRenderPlan.colorOnly(RgbaColor.WHITE);
+
     private MaterialRenderPlanner() {
     }
 
     private static boolean isFlatPaint(MaterialStage stage) {
         return stage != null && (stage.baseColorMap == null || stage.baseColorMap.isEmpty())
-                && stage.colorPaletteMap != null && !stage.colorPaletteMap.isEmpty()
-                && !stage.colorPaletteMap.startsWith("@");
+                && isDirectTexture(stage.colorPaletteMap);
+    }
+
+    private static boolean isDirectTexture(String path) {
+        return path != null && !path.isEmpty() && !path.startsWith("@");
     }
 
     /**
@@ -92,34 +97,16 @@ public final class MaterialRenderPlanner {
      * @return a backend-neutral render plan; never null
      */
     public static MaterialRenderPlan plan(MaterialDefinition material) {
-        if (material == null) {
-            return MaterialRenderPlan.colorOnly(RgbaColor.WHITE);
-        }
+        return material == null ? MISSING : material.renderPlan();
+    }
+
+    static MaterialRenderPlan buildPlan(MaterialDefinition material) {
         RgbaColor fallbackFactor = material.baseColorFactor != null
                 ? material.baseColorFactor
                 : RgbaColor.WHITE;
 
-        // An opaque paint layer mask mixes trim/decal RGB with paint; it is not
-        // surface transparency. Public format: docs.beamng.com/modding/materials/materials_1.5/
-        if (material.version >= 1.5f && !material.translucent && material.alphaRef == 0f
-                && material.activeLayers == 2 && material.stages.size() >= 2) {
-            MaterialStage first = material.stages.get(0);
-            MaterialStage second = material.stages.get(1);
-            boolean paintOnTop = isFlatPaint(second);
-            MaterialStage paint = paintOnTop ? second : first;
-            MaterialStage texture = paintOnTop ? first : second;
-            if (first.index == 0 && second.index == 1 && isFlatPaint(paint)
-                    && texture.baseColorMap != null && !texture.baseColorMap.isEmpty()
-                    && second.opacityMap != null && !second.opacityMap.isEmpty()
-                    && !second.opacityMap.startsWith("@") && !texture.baseColorMap.startsWith("@")) {
-                RgbaColor paintColor = paint.baseColorFactor != null ? paint.baseColorFactor : fallbackFactor;
-                RgbaColor textureColor = texture.baseColorFactor != null ? texture.baseColorFactor : fallbackFactor;
-                if (paintColor.a() == 1f && textureColor.a() == 1f) {
-                    return MaterialRenderPlan.painted(texture.baseColorMap,
-                            new MaterialRenderPlan.FlatPaint(second.opacityMap, paintColor, textureColor, paintOnTop));
-                }
-            }
-        }
+        MaterialRenderPlan paint = flatPaintPlan(material, fallbackFactor);
+        if (paint != null) return paint;
 
         String diffusePath = null;
         String opacityPath = null;
@@ -186,6 +173,28 @@ public final class MaterialRenderPlanner {
         RgbaColor factor = applyOpacityFactor(baseFactor, opacityFactor,
                 MaterialDefinition.isPremultipliedBlend(material.translucentBlendOp));
         return classify(material, diffusePath, opacityPath, factor);
+    }
+
+    private static MaterialRenderPlan flatPaintPlan(MaterialDefinition material, RgbaColor fallbackFactor) {
+        // An opaque paint layer mask mixes trim/decal RGB with paint; it is not
+        // surface transparency. Public format: docs.beamng.com/modding/materials/materials_1.5/
+        if (!(material.version >= 1.5f) || material.translucent || material.alphaRef != 0f
+                || material.activeLayers != 2 || material.stages.size() < 2) return null;
+
+        MaterialStage first = material.stages.get(0);
+        MaterialStage second = material.stages.get(1);
+        if (first.index != 0 || second.index != 1 || !isDirectTexture(second.opacityMap)) return null;
+
+        boolean paintOnTop = isFlatPaint(second);
+        MaterialStage paint = paintOnTop ? second : first;
+        MaterialStage texture = paintOnTop ? first : second;
+        if (!isFlatPaint(paint) || !isDirectTexture(texture.baseColorMap)) return null;
+
+        RgbaColor paintColor = paint.baseColorFactor != null ? paint.baseColorFactor : fallbackFactor;
+        RgbaColor textureColor = texture.baseColorFactor != null ? texture.baseColorFactor : fallbackFactor;
+        if (paintColor.a() != 1f || textureColor.a() != 1f) return null;
+        return MaterialRenderPlan.painted(texture.baseColorMap,
+                new MaterialRenderPlan.FlatPaint(second.opacityMap, paintColor, textureColor, paintOnTop));
     }
 
     /**
