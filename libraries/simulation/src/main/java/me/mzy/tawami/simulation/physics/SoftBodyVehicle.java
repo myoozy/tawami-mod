@@ -74,6 +74,7 @@ public class SoftBodyVehicle {
     /** Invalidates persistent contact sides when this vehicle's geometry is restored. */
     long collisionResetRevision;
     final CollisionChunkIndex collisionChunks = new CollisionChunkIndex(this);
+    final SelfCollisionIslandIndex selfCollisionIslands = new SelfCollisionIslandIndex(this);
     private BeamGraph beamGraph;
     NormalBeamPacketPlan normalBeamPacketPlan;
     VehicleInternalForceSolver.NormalBeamMode normalBeamMode = VehicleInternalForceSolver.NormalBeamMode.SCALAR;
@@ -85,8 +86,6 @@ public class SoftBodyVehicle {
     private double[] partMaxX = new double[0], partMaxY = new double[0], partMaxZ = new double[0];
     private boolean[] partActive = new boolean[0];
 
-    public boolean[] nodeInPartMatrix;
-    public int matrixPartStride;
     SelfContactClearance selfContactClearance = SelfContactClearance.EMPTY;
 
     /** Adaptive damper controllers parsed during assembly; registered by {@link #finalizePhysicsSetup()}. */
@@ -646,6 +645,7 @@ public class SoftBodyVehicle {
         beamGraph = BeamGraph.from(this);
         flexbodies.compileGroupsCSR(nodes);
         triangles.buildBreakIndices();
+        selfCollisionIslands.rebuildNow();
         collisionChunks.rebuild();
 
         // Actuators address beams by their authored name, so the lookup must be
@@ -653,22 +653,6 @@ public class SoftBodyVehicle {
         boundedBeams.rebuildNameIndex();
         adaptiveDampers.registerAll(adaptiveDamperSpecs);
 
-        matrixPartStride = maxTrackedPartId + 1;
-        nodeInPartMatrix = new boolean[nodes.count * matrixPartStride];
-        for (int i = 0; i < nodes.count; i++) {
-            int originalPart = nodes.partId[i];
-            if (originalPart >= 0 && originalPart < matrixPartStride) {
-                nodeInPartMatrix[i * matrixPartStride + originalPart] = true;
-            }
-        }
-        for (int i = 0; i < triangles.count; i++) {
-            int part = triangles.partId[i];
-            if (part >= 0 && part < matrixPartStride) {
-                nodeInPartMatrix[triangles.node1[i] * matrixPartStride + part] = true;
-                nodeInPartMatrix[triangles.node2[i] * matrixPartStride + part] = true;
-                nodeInPartMatrix[triangles.node3[i] * matrixPartStride + part] = true;
-            }
-        }
         selfContactClearance = SelfContactClearance.fromAssembly(this);
 
         limitConstraintStiffnessAndDamping(PhysicsWorld.invPhysicsDT, 0.90f);
@@ -680,10 +664,9 @@ public class SoftBodyVehicle {
                 Integer.getInteger("tawami.internalForceSimdWidth", 4));
     }
 
-    boolean excludesSelfContact(int node, int a, int b, int c, int trianglePart) {
+    boolean excludesSelfContact(int node, int a, int b, int c) {
         return node == a || node == b || node == c
-                || (trianglePart >= 0 && trianglePart < matrixPartStride && nodeInPartMatrix != null
-                && nodeInPartMatrix[node * matrixPartStride + trianglePart]);
+                || selfCollisionIslands.sameSuperIsland(node, a, b, c);
     }
 
     /** Experiment selector; called at assembly or by offline acceptance fixtures. */
@@ -1003,6 +986,7 @@ public class SoftBodyVehicle {
         // Preserve the selected mode, clear pending commands, and re-derive
         // damping from authored values without accumulating mode multipliers.
         adaptiveDampers.reset();
+        selfCollisionIslands.markAllDirty();
         resetMotionSample();
         System.out.println("Vehicle reset.");
     }
@@ -1044,6 +1028,7 @@ public class SoftBodyVehicle {
         triggeredBreakGroups.clear();
         triggeredDeformGroups.clear();
         maxTrackedPartId = -1;
+        selfCollisionIslands.markAllDirty();
 
         System.out.println("Vehicle data cleared and reset");
     }
@@ -1266,6 +1251,7 @@ public class SoftBodyVehicle {
     void breakBeamAt(BeamContainer container, int idx) {
         if (container.broken[idx]) return;
         container.broken[idx] = true;
+        selfCollisionIslands.markBeamBroken(container, idx);
         container.deformGroupTriggered[idx] = true;
         triggerDeformGroups(container.assignedDeformGroups[idx]);
         if (!container.disableTriangleBreaking[idx]) {

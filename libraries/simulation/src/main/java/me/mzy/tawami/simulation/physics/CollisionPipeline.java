@@ -749,7 +749,7 @@ public final class CollisionPipeline {
                     if (triangleChunks.nodeChunkStartsAfterMeshlet(meshlet, nodeChunks, sortedChunk)) break;
                     int nodeChunk = triangleChunks.sortedNodeChunkAt(nodeChunks, sortedChunk);
                     if (self && !nodeChunks.nodeChunkHasSelfCollision(nodeChunk)) continue;
-                    if (self && triangleChunks.sameKnownPart(meshlet, nodeChunks, nodeChunk)) continue;
+                    if (self && triangleChunks.sameSuperIsland(meshlet, nodeChunks, nodeChunk)) continue;
                     buffer.chunkPairTests++;
                     if (!triangleChunks.chunksOverlap(meshlet, nodeChunks, nodeChunk)) continue;
                     buffer.chunkPairOverlaps++;
@@ -763,7 +763,6 @@ public final class CollisionPipeline {
                         int nA = triangles.node1[triangle];
                         int nB = triangles.node2[triangle];
                         int nC = triangles.node3[triangle];
-                        int trianglePart = triangles.partId[triangle];
 
                         int firstNode = triangleChunks.firstNodeCandidate(
                                 triangle, nodeChunk, nodeChunks, localSweepAxis);
@@ -779,7 +778,7 @@ public final class CollisionPipeline {
                             productivePair = true;
                             buffer.rawHits++;
 
-                            if (self && triangleVehicle.excludesSelfContact(node, nA, nB, nC, trianglePart)) continue;
+                            if (self && triangleVehicle.excludesSelfContact(node, nA, nB, nC)) continue;
                             float thickness = self ? triangleVehicle.selfContactClearance.thickness(triangle, node)
                                     : SOFT_CONTACT_THICKNESS;
                             buffer.add(nodeVehicle, node, triangleVehicle, nA, nB, nC, thickness);

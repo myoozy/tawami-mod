@@ -71,7 +71,7 @@ final class SelfContactClearance {
                 float x = nodes.baseX[node], y = nodes.baseY[node], z = nodes.baseZ[node];
                 if (z > maxZ) break;
                 if (x < minX || x > maxX || y < minY || y > maxY
-                        || vehicle.excludesSelfContact(node, a, b, c, triangles.partId[triangle])) continue;
+                        || vehicle.excludesSelfContact(node, a, b, c)) continue;
                 float px = x - ax, py = y - ay, pz = z - az;
                 float gap = Math.abs(px * nx + py * ny + pz * nz) * inverseLength;
                 if (!(gap > ASSEMBLY_SLACK && gap < THICKNESS)) continue;

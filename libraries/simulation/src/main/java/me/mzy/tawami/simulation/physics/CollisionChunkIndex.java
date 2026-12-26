@@ -31,10 +31,10 @@ final class CollisionChunkIndex {
     private int[] nodeMembers = new int[0];
     private int[] nodeChunkStart = new int[]{0};
     private boolean[] nodeChunkHasSelfCollision = new boolean[0];
-    private int[] nodeChunkPartId = new int[0];
+    private int[] nodeChunkSuperIsland = new int[0];
     private int[] triangleMembers = new int[0];
     private int[] triangleMeshletStart = new int[]{0};
-    private int[] triangleMeshletPartId = new int[0];
+    private int[] triangleMeshletSuperIsland = new int[0];
     private int oversizedTriangleCount;
 
     private double[] nodeMinX = new double[0], nodeMinY = new double[0], nodeMinZ = new double[0];
@@ -81,17 +81,17 @@ final class CollisionChunkIndex {
     }
 
     void rebuild() {
+        vehicle.selfCollisionIslands.refreshIfDirty();
         builtNodeCount = vehicle.nodes.count;
         builtTriangleCount = vehicle.triangles.count;
 
         Integer[] collidableNodes = collectCollidableNodes();
         List<int[]> nodeLeaves = new ArrayList<>();
         splitNodes(collidableNodes, 0, collidableNodes.length, nodeLeaves);
-        nodeLeaves = refineLeavesByPart(nodeLeaves, false);
+        nodeLeaves = refineLeavesByAtomicIsland(nodeLeaves, false);
         nodeMembers = flatten(nodeLeaves);
         nodeChunkStart = starts(nodeLeaves);
         regroupableNodeChunkCount = countMultiMemberLeaves(nodeLeaves);
-        nodeChunkPartId = leafPartIds(nodeLeaves, false);
         nodeChunkHasSelfCollision = new boolean[nodeLeaves.size()];
         for (int chunk = 0; chunk < nodeLeaves.size(); chunk++) {
             for (int node : nodeLeaves.get(chunk)) {
@@ -103,11 +103,11 @@ final class CollisionChunkIndex {
         List<int[]> meshlets = new ArrayList<>();
         oversizedTriangleCount = isolateOversizedTriangles(collidableTriangles, meshlets);
         splitTriangles(collidableTriangles, oversizedTriangleCount, collidableTriangles.length, meshlets);
-        meshlets = refineLeavesByPart(meshlets, true);
+        meshlets = refineLeavesByAtomicIsland(meshlets, true);
         triangleMembers = flatten(meshlets);
         triangleMeshletStart = starts(meshlets);
         regroupableMeshletCount = countMultiMemberLeaves(meshlets);
-        triangleMeshletPartId = leafPartIds(meshlets, true);
+        refreshSuperIslandTags();
 
         int nodeCapacity = vehicle.nodes.count;
         nodeMinX = new double[nodeCapacity]; nodeMinY = new double[nodeCapacity]; nodeMinZ = new double[nodeCapacity];
@@ -188,7 +188,14 @@ final class CollisionChunkIndex {
 
     void refit(double dtPredict, boolean detailedTimings, boolean movingFrame) {
         isolated = movingFrame;
-        if (builtNodeCount != vehicle.nodes.count || builtTriangleCount != vehicle.triangles.count) rebuild();
+        SelfCollisionIslandIndex.Change islandChange = vehicle.selfCollisionIslands.refreshIfDirty();
+        if (builtNodeCount != vehicle.nodes.count
+                || builtTriangleCount != vehicle.triangles.count
+                || islandChange == SelfCollisionIslandIndex.Change.ATOMIC_REBUILT) {
+            rebuild();
+        } else if (islandChange == SelfCollisionIslandIndex.Change.SUPER_ONLY) {
+            refreshSuperIslandTags();
+        }
 
         long stageStarted = detailedTimings ? System.nanoTime() : 0L;
         NodeContainer nodes = vehicle.nodes;
@@ -329,11 +336,11 @@ final class CollisionChunkIndex {
     int nodeChunkEnd(int chunk) { return nodeChunkStart[chunk + 1]; }
     int nodeAt(int member) { return nodeMembers[member]; }
     boolean nodeChunkHasSelfCollision(int chunk) { return nodeChunkHasSelfCollision[chunk]; }
-    int nodeChunkPartId(int chunk) { return nodeChunkPartId[chunk]; }
+    int nodeChunkSuperIsland(int chunk) { return nodeChunkSuperIsland[chunk]; }
     int triangleMeshletStart(int meshlet) { return triangleMeshletStart[meshlet]; }
     int triangleMeshletEnd(int meshlet) { return triangleMeshletStart[meshlet + 1]; }
     int triangleAt(int member) { return triangleMembers[member]; }
-    int triangleMeshletPartId(int meshlet) { return triangleMeshletPartId[meshlet]; }
+    int triangleMeshletSuperIsland(int meshlet) { return triangleMeshletSuperIsland[meshlet]; }
     int regroupableNodeChunkCount() { return regroupableNodeChunkCount; }
     int regroupableMeshletCount() { return regroupableMeshletCount; }
     int stretchedNodeChunkCount() { return stretchedNodeChunkCount; }
@@ -341,9 +348,35 @@ final class CollisionChunkIndex {
     double maxNodeChunkSpanRatio() { return maxNodeChunkSpanRatio; }
     double maxMeshletSpanRatio() { return maxMeshletSpanRatio; }
 
-    boolean sameKnownPart(int meshlet, CollisionChunkIndex nodes, int nodeChunk) {
-        int partId = triangleMeshletPartId[meshlet];
-        return partId >= 0 && partId == nodes.nodeChunkPartId[nodeChunk];
+    boolean sameSuperIsland(int meshlet, CollisionChunkIndex nodes, int nodeChunk) {
+        int island = triangleMeshletSuperIsland[meshlet];
+        return island >= 0 && island == nodes.nodeChunkSuperIsland[nodeChunk];
+    }
+
+    private void refreshSuperIslandTags() {
+        SelfCollisionIslandIndex islands = vehicle.selfCollisionIslands;
+        int nodeChunks = nodeChunkCount();
+        if (nodeChunkSuperIsland.length != nodeChunks) nodeChunkSuperIsland = new int[nodeChunks];
+        for (int chunk = 0; chunk < nodeChunks; chunk++) {
+            int start = nodeChunkStart[chunk];
+            int end = nodeChunkStart[chunk + 1];
+            int island = start < end ? islands.superIslandOfNode(nodeMembers[start]) : -1;
+            for (int member = start + 1; member < end && island >= 0; member++) {
+                if (islands.superIslandOfNode(nodeMembers[member]) != island) island = -1;
+            }
+            nodeChunkSuperIsland[chunk] = island;
+        }
+        int meshlets = triangleMeshletCount();
+        if (triangleMeshletSuperIsland.length != meshlets) triangleMeshletSuperIsland = new int[meshlets];
+        for (int meshlet = 0; meshlet < meshlets; meshlet++) {
+            int start = triangleMeshletStart[meshlet];
+            int end = triangleMeshletStart[meshlet + 1];
+            int island = start < end ? islands.superIslandOfTriangle(triangleMembers[start]) : -1;
+            for (int member = start + 1; member < end && island >= 0; member++) {
+                if (islands.superIslandOfTriangle(triangleMembers[member]) != island) island = -1;
+            }
+            triangleMeshletSuperIsland[meshlet] = island;
+        }
     }
 
     boolean chunksOverlap(int meshlet, CollisionChunkIndex nodes, int nodeChunk) {
@@ -457,11 +490,12 @@ final class CollisionChunkIndex {
 
     /**
      * Keeps the spatial SAH partition as the outer grouping, then separates a
-     * mixed leaf by part. Child bounds can therefore only shrink relative to
-     * the original leaf, while detached parts cannot stretch one another's
-     * chunk bounds.
+     * mixed leaf by atomic cohesive island. Child bounds can therefore only
+     * shrink relative to the original leaf, while loose or detached bodies
+     * cannot stretch one another's chunk bounds.
      */
-    private List<int[]> refineLeavesByPart(List<int[]> leaves, boolean triangles) {
+    private List<int[]> refineLeavesByAtomicIsland(List<int[]> leaves, boolean triangles) {
+        SelfCollisionIslandIndex islands = vehicle.selfCollisionIslands;
         List<int[]> refined = new ArrayList<>(leaves.size());
         for (int[] leaf : leaves) {
             if (leaf.length <= 1) {
@@ -469,38 +503,27 @@ final class CollisionChunkIndex {
                 continue;
             }
 
-            Map<Integer, List<Integer>> membersByPart = new TreeMap<>();
+            Map<Integer, List<Integer>> membersByIsland = new TreeMap<>();
             for (int primitive : leaf) {
-                int partId = triangles
-                        ? vehicle.triangles.partId[primitive]
-                        : vehicle.nodes.partId[primitive];
-                membersByPart.computeIfAbsent(partId, ignored -> new ArrayList<>()).add(primitive);
+                int islandId = triangles
+                        ? islands.atomicIslandOfTriangle(primitive)
+                        : islands.atomicIslandOfNode(primitive);
+                membersByIsland.computeIfAbsent(islandId, ignored -> new ArrayList<>()).add(primitive);
             }
-            if (membersByPart.size() == 1) {
+            if (membersByIsland.size() == 1) {
                 refined.add(leaf);
                 continue;
             }
 
-            for (List<Integer> partMembers : membersByPart.values()) {
-                int[] child = new int[partMembers.size()];
+            for (List<Integer> islandMembers : membersByIsland.values()) {
+                int[] child = new int[islandMembers.size()];
                 for (int member = 0; member < child.length; member++) {
-                    child[member] = partMembers.get(member);
+                    child[member] = islandMembers.get(member);
                 }
                 refined.add(child);
             }
         }
         return refined;
-    }
-
-    private int[] leafPartIds(List<int[]> leaves, boolean triangles) {
-        int[] result = new int[leaves.size()];
-        for (int leaf = 0; leaf < leaves.size(); leaf++) {
-            int primitive = leaves.get(leaf)[0];
-            result[leaf] = triangles
-                    ? vehicle.triangles.partId[primitive]
-                    : vehicle.nodes.partId[primitive];
-        }
-        return result;
     }
 
     private double[] buildNodeChunkReferenceSpans() {
