@@ -75,6 +75,48 @@ class TextureResourceLocatorTest {
     }
 
     @Test
+    void validatesSegmentsEvenWhenTheNormalizedHandleIsCached() throws IOException {
+        write(root, "vehicles/synth/.trim.dds", "swatch");
+        TextureResourceLocator locator = locatorFor(root);
+        TextureResource handle = locator.resolve("vehicles/synth/.trim.dds");
+        assertNotNull(handle);
+        assertSame(handle, locator.resolve("//vehicles/synth/.trim.dds/"));
+        assertNull(locator.resolve("vehicles//synth/.trim.dds"));
+        assertNull(locator.resolve("vehicles/./synth/.trim.dds"));
+        assertNull(locator.resolve("vehicles/synth/../synth/.trim.dds"));
+        assertNull(locator.resolve("///"));
+    }
+
+    @Test
+    void mixedCasePngPrefersExactExtensionBeforeDdsAcrossArchives() throws IOException {
+        Path first = root.resolve("first.zip");
+        Path second = root.resolve("second.zip");
+        writeZip(first, Map.of("vehicles/synth/Panel.DDS", "fallback"));
+        writeZip(second, Map.of("vehicles/synth/panel.PNG", "exact"));
+        TextureResourceLocator locator = locatorFor(first);
+        String request = "//Vehicles\\Synth/Panel.PnG///";
+        assertEquals("vehicles/synth/Panel.DDS", locator.resolve(request).entryPath());
+
+        locator.registerSource(second.toFile());
+        TextureResource exact = locator.resolve(request);
+        assertEquals("vehicles/synth/panel.PNG", exact.entryPath());
+        assertSame(exact, locator.resolve("vehicles/synth/panel.png"));
+        assertArrayEquals("exact".getBytes(StandardCharsets.UTF_8), locator.readBytes(exact));
+    }
+
+    @Test
+    void rejectsInvalidSegmentsEvenWhenZipContainsMatchingEntries() throws IOException {
+        Path zip = root.resolve("paths.zip");
+        List<String> invalid = List.of("a:b.dds", "a//b.dds", "./b.dds", "../b.dds",
+                "a/./b.dds", "a/../b.dds", "a/.", "a/..");
+        Map<String, String> entries = new java.util.HashMap<>();
+        for (String name : invalid) entries.put(name, "invalid");
+        writeZip(zip, entries);
+        TextureResourceLocator locator = locatorFor(zip);
+        for (String name : invalid) assertNull(locator.resolve(name), name);
+    }
+
+    @Test
     void missingPathStaysCachedUntilSourcesChange() throws IOException {
         TextureResourceLocator locator = locatorFor(root);
         assertNull(locator.resolve("vehicles/x/missing.png"));
