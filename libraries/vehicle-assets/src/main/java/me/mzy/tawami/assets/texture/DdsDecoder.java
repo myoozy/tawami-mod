@@ -1,5 +1,8 @@
 package me.mzy.tawami.assets.texture;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.stream.IntStream;
 
@@ -409,7 +412,7 @@ public final class DdsDecoder {
      * decode in tens of milliseconds instead of hundreds.
      *
      * <p>Buffers the decoders fill completely before reading need no clearing
-     * ({@link #indices}, {@link #alpha}); {@link #endpoints} is only partly written
+     * ({@link #indices}, {@link #alpha}, {@link #colors}); {@link #endpoints} is only partly written
      * per mode, so it is zeroed each block to match the fresh-array behaviour it
      * replaces.
      */
@@ -417,6 +420,7 @@ public final class DdsDecoder {
         final int[][] endpoints = new int[6][4];
         final int[] indices = new int[16];
         final int[] alpha = new int[8];
+        final int[] colors = new int[4];
         final BitStream bitStream = new BitStream();
 
         void clearEndpoints() {
@@ -466,8 +470,8 @@ public final class DdsDecoder {
         int offset = start + (int) ((long) by * blocksX * bytesPerBlock);
         for (int bx = 0; bx < blocksX; bx++) {
             switch (format) {
-                case BC1 -> decodeBC1Block(src, offset, out, width, height, bx * 4, by * 4);
-                case BC2 -> decodeBC2Block(src, offset, out, width, height, bx * 4, by * 4);
+                case BC1 -> decodeBC1ColorBlock(src, offset, out, width, height, bx * 4, by * 4, false, scratch.colors);
+                case BC2 -> decodeBC2Block(src, offset, out, width, height, bx * 4, by * 4, scratch);
                 case BC3 -> decodeBC3Block(src, offset, out, width, height, bx * 4, by * 4, scratch);
                 case BC4 -> decodeBC4Block(src, offset, out, width, height, bx * 4, by * 4, scratch);
                 case BC7 -> decodeBC7Block(src, offset, out, width, height, bx * 4, by * 4, scratch);
@@ -479,6 +483,17 @@ public final class DdsDecoder {
 
     private static void decodeUncompressed(byte[] src, int start, int stride, UncompressedLayout layout,
                                            boolean forceOpaque, DdsFormat format, byte[] out, int width, int height) {
+        if (layout == UncompressedLayout.RGBA && !forceOpaque) {
+            int rowBytes = width * 4;
+            if (stride == rowBytes) {
+                System.arraycopy(src, start, out, 0, out.length);
+            } else {
+                for (int y = 0; y < height; y++) {
+                    System.arraycopy(src, start + y * stride, out, y * rowBytes, rowBytes);
+                }
+            }
+            return;
+        }
         int bpp = format.bytesPerPixel();
         for (int y = 0; y < height; y++) {
             int row = start + y * stride;
@@ -545,6 +560,9 @@ public final class DdsDecoder {
     // BC1 / BC2 / BC3 / BC4 block decoders
     // ------------------------------------------------------------------
 
+    // A packed 0xAABBGGRR color writes one RGBA pixel, independent of the host byte order.
+    private static final VarHandle RGBA_LE = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
+
     /** 5-bit to 8-bit expansion. */
     private static int expand5(int v) {
         return (v * 527 + 23) >> 6;
@@ -561,13 +579,13 @@ public final class DdsDecoder {
      * transparent-black 3-colour mode is used when {@code c0 <= c1}.
      */
     private static void decodeBC1ColorBlock(byte[] src, int off, byte[] out, int width, int height,
-                                            int baseX, int baseY, boolean onlyOpaqueMode) {
+                                            int baseX, int baseY, boolean onlyOpaqueMode, int[] ref) {
         int c0 = readShortLE(src, off);
         int c1 = readShortLE(src, off + 2);
         int r0 = (c0 >> 11) & 0x1F, g0 = (c0 >> 5) & 0x3F, b0 = c0 & 0x1F;
         int r1 = (c1 >> 11) & 0x1F, g1 = (c1 >> 5) & 0x3F, b1 = c1 & 0x1F;
 
-        int[] ref = new int[4]; // packed 0xAABBGGRR, extracted as RGBA below
+        // All four packed 0xAABBGGRR entries are overwritten for every block.
         ref[0] = packColor(expand5(r0), expand6(g0), expand5(b0));
         ref[1] = packColor(expand5(r1), expand6(g1), expand5(b1));
         if (c0 > c1 || onlyOpaqueMode) {
@@ -581,21 +599,22 @@ public final class DdsDecoder {
             ref[3] = 0; // transparent black
         }
 
-        int colorIndices = readIntLE(src, off + 4);
-        for (int y = 0; y < 4; y++) {
-            for (int x = 0; x < 4; x++) {
-                int idx = colorIndices & 0x03;
-                colorIndices >>>= 2;
-                int px = baseX + x, py = baseY + y;
-                if (px >= width || py >= height) {
-                    continue;
+        int rows = Math.min(4, height - baseY);
+        int columns = Math.min(4, width - baseX);
+        for (int y = 0; y < rows; y++) {
+            // Each block row has its own byte of 2-bit indices, even on a clipped edge.
+            int indices = src[off + 4 + y] & 0xff;
+            int dst = ((baseY + y) * width + baseX) * 4;
+            if (columns == 4) {
+                RGBA_LE.set(out, dst, ref[indices & 3]);
+                RGBA_LE.set(out, dst + 4, ref[(indices >>> 2) & 3]);
+                RGBA_LE.set(out, dst + 8, ref[(indices >>> 4) & 3]);
+                RGBA_LE.set(out, dst + 12, ref[indices >>> 6]);
+            } else {
+                for (int x = 0; x < columns; x++) {
+                    RGBA_LE.set(out, dst + x * 4, ref[indices & 3]);
+                    indices >>>= 2;
                 }
-                int c = ref[idx];
-                int o = (py * width + px) * 4;
-                out[o] = (byte) (c & 0xFF);
-                out[o + 1] = (byte) ((c >>> 8) & 0xFF);
-                out[o + 2] = (byte) ((c >>> 16) & 0xFF);
-                out[o + 3] = (byte) ((c >>> 24) & 0xFF);
             }
         }
     }
@@ -604,14 +623,9 @@ public final class DdsDecoder {
         return 0xFF000000 | (b << 16) | (g << 8) | r;
     }
 
-    private static void decodeBC1Block(byte[] src, int off, byte[] out, int width, int height,
-                                       int baseX, int baseY) {
-        decodeBC1ColorBlock(src, off, out, width, height, baseX, baseY, false);
-    }
-
     private static void decodeBC2Block(byte[] src, int off, byte[] out, int width, int height,
-                                       int baseX, int baseY) {
-        decodeBC1ColorBlock(src, off + 8, out, width, height, baseX, baseY, true);
+                                       int baseX, int baseY, BlockScratch scratch) {
+        decodeBC1ColorBlock(src, off + 8, out, width, height, baseX, baseY, true, scratch.colors);
         for (int y = 0; y < 4; y++) {
             int word = readShortLE(src, off + y * 2);
             for (int x = 0; x < 4; x++) {
@@ -627,7 +641,7 @@ public final class DdsDecoder {
 
     private static void decodeBC3Block(byte[] src, int off, byte[] out, int width, int height,
                                        int baseX, int baseY, BlockScratch scratch) {
-        decodeBC1ColorBlock(src, off + 8, out, width, height, baseX, baseY, true);
+        decodeBC1ColorBlock(src, off + 8, out, width, height, baseX, baseY, true, scratch.colors);
         int[] alpha = scratch.alpha;
         alphaPalette(src[off] & 0xFF, src[off + 1] & 0xFF, alpha);
         long indices = readLongLE6(src, off + 2);
