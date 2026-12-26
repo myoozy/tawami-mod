@@ -10,9 +10,49 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FlexbodyBindingUtilTest {
+
+    @Test
+    void mixedVertexVotesDoNotRetainAFourthAnchorFromThePreviousVertex() {
+        SoftBodyVehicle vehicle = new SoftBodyVehicle("synth_lattice");
+        NodeContainer nodes = vehicle.nodes;
+        nodes.count = 4;
+        nodes.baseX[1] = nodes.baseY[2] = nodes.baseZ[3] = 1;
+        for (int i = 1; i < 4; i++) {
+            for (int j = 0; j < i; j++) {
+                int beam = vehicle.normalBeams.count++;
+                vehicle.normalBeams.node1[beam] = i;
+                vehicle.normalBeams.node2[beam] = j;
+            }
+        }
+        FlexbodyContainer flex = vehicle.flexbodies;
+        flex.vehicleNamespace = "synth_lattice";
+        flex.meshCount = 1;
+        flex.meshName[0] = "triad";
+        flex.scaleX[0] = flex.scaleY[0] = flex.scaleZ[0] = 1;
+        DaeMeshLoader.RawGeometry mesh = new DaeMeshLoader.RawGeometry();
+        mesh.vertexCount = 3;
+        // The outer two vertices vote for the tetrahedron. The near-planar
+        // middle vertex must lower the vote below the 75% mesh threshold.
+        mesh.positions = new float[]{0.2f, -0.4f, 0.3f, 0.2f, -0.01f, 0.3f, 0.2f, -0.4f, 0.3f};
+        String key = flex.vehicleNamespace + ":" + flex.meshName[0];
+        assertNull(DaeMeshLoader.MESH_CACHE.putIfAbsent(key, mesh));
+        try {
+            FlexbodyBindingUtil.performBinding(flex, vehicle);
+            for (int i = 0; i < mesh.vertexCount; i++) {
+                assertTrue(flex.vUseCrossZ[i]);
+                assertEquals(-1, flex.vVzNode[i]);
+            }
+            assertRestPositionReconstructs(flex, nodes, 0.2, 0.3, 0.4);
+            assertEquals(0.01, Math.abs(flex.vWeightZ[1]), 1e-6);
+            assertEquals(flex.vWeightZ[0], flex.vWeightZ[2]);
+        } finally {
+            DaeMeshLoader.MESH_CACHE.remove(key, mesh);
+        }
+    }
 
     @Test
     void sparseSuspensionPoolRetainsAuthoredWheelAxisForRotation() {

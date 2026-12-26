@@ -47,6 +47,16 @@ public class FlexbodyBindingUtil {
     static final double MIN_INPUT_NORMAL_LENGTH = 1.0e-5;
     static final double MIN_INVERSE_SCALE_MAGNITUDE = 1.0e-12;
 
+    // Local to one binding pass. Only the populated prefix of each candidate array is read.
+    private static final class BindingScratch {
+        final int[] candidates = new int[MAX_BASIS_CANDIDATES];
+        final double[] distances = new double[MAX_BASIS_CANDIDATES];
+        final BasisSolution planar = new BasisSolution();
+        final ExplicitZSolution explicit = new ExplicitZSolution();
+        final double[] coordinates = new double[3];
+        final double[] restNormal = new double[3];
+    }
+
     enum ExplicitZMode {
         /** Conservative per-vertex vote used only to classify the whole mesh. */
         CONFIDENCE_PROBE,
@@ -101,6 +111,8 @@ public class FlexbodyBindingUtil {
         boolean[] wheelAxisNodes = collectWheelAxisNodes(vehicle.wheels, nodes.count);
         boolean[] generatedWheelNodes = collectGeneratedWheelNodes(vehicle.wheels, nodes.count);
 
+        BindingScratch scratch = new BindingScratch();
+        double[] transformed = new double[3];
         long bindStart = LoadTiming.start();
         for (int m = 0; m < flex.meshCount; m++) {
             // Skip meshes cleared above.
@@ -180,6 +192,7 @@ public class FlexbodyBindingUtil {
             double cosY = Math.cos(rY), sinY = Math.sin(rY);
 
             SlotTransform slotCtx = flex.slotContext[m];
+            double[] slotOrigin = slotCtx != null ? slotCtx.transformNode(0, 0, 0) : null;
             int meshVertexStart = ptr;
             int explicitZVertices = 0;
 
@@ -193,11 +206,13 @@ public class FlexbodyBindingUtil {
                 double x3 = x2 * cosY + z2 * sinY, y3 = y2, z3 = -x2 * sinY + z2 * cosY;
 
                 double lX = x3 + pX, lY = y3 + pY, lZ = z3 + pZ;
-                double[] globalP = slotCtx != null ? slotCtx.transformNode(lX, lY, lZ) : new double[]{lX, lY, lZ};
-
-                double staticMcX = +globalP[0];
-                double staticMcY = +globalP[2];
-                double staticMcZ = -globalP[1];
+                if (slotCtx != null) {
+                    slotCtx.transformNode(lX, lY, lZ, transformed);
+                    lX = transformed[0];
+                    lY = transformed[1];
+                    lZ = transformed[2];
+                }
+                double staticMcX = lX, staticMcY = lZ, staticMcZ = -lY;
 
                 flex.skinnedPosX[ptr] = (float) staticMcX;
                 flex.skinnedPosY[ptr] = (float) staticMcY;
@@ -214,12 +229,15 @@ public class FlexbodyBindingUtil {
                     double nx2 = nx1, ny2 = ny1 * cosX - nz1 * sinX, nz2 = ny1 * sinX + nz1 * cosX;
                     double nx3 = nx2 * cosY + nz2 * sinY, ny3 = ny2, nz3 = -nx2 * sinY + nz2 * cosY;
 
-                    double[] gNorm = slotCtx != null ? slotCtx.transformNode(nx3, ny3, nz3) : new double[]{nx3, ny3, nz3};
-                    double[] gOrigin = slotCtx != null ? slotCtx.transformNode(0, 0, 0) : new double[]{0, 0, 0};
-
-                    nOrigX = +(gNorm[0] - gOrigin[0]);
-                    nOrigY = +(gNorm[2] - gOrigin[2]);
-                    nOrigZ = -(gNorm[1] - gOrigin[1]);
+                    if (slotCtx != null) {
+                        slotCtx.transformNode(nx3, ny3, nz3, transformed);
+                        nx3 = transformed[0] - slotOrigin[0];
+                        ny3 = transformed[1] - slotOrigin[1];
+                        nz3 = transformed[2] - slotOrigin[2];
+                    }
+                    nOrigX = nx3;
+                    nOrigY = nz3;
+                    nOrigZ = -ny3;
                 }
 
                 // There is no global fallback pool. If no usable basis exists inside the
@@ -227,7 +245,7 @@ public class FlexbodyBindingUtil {
                 // position rather than reaching into nodes owned by other parts.
                 boolean success = calculateWithPreferredPool(flex, nodes, ptr,
                         staticMcX, staticMcY, staticMcZ, nOrigX, nOrigY, nOrigZ,
-                        beamGraph, ExplicitZMode.CONFIDENCE_PROBE, bindingPool, primaryPool);
+                        beamGraph, ExplicitZMode.CONFIDENCE_PROBE, bindingPool, primaryPool, scratch);
                 if (!success) {
                     applyFallbackRigidBinding(flex, nodes, ptr, staticMcX, staticMcY, staticMcZ, nOrigX, nOrigY, nOrigZ, primaryPool);
                 }
@@ -246,13 +264,14 @@ public class FlexbodyBindingUtil {
                 boolean deformBasis = flex.vUseCrossZ[vertex] || flex.vVzNode[vertex] >= 0;
                 if (!deformBasis) continue;
                 if (!useStructuralExplicitZ && flex.vVzNode[vertex] < 0) continue;
-                double[] restNormal = reconstructRestNormal(flex, nodes, vertex);
+                double[] restNormal = scratch.restNormal;
+                reconstructRestNormal(flex, nodes, vertex, restNormal);
                 boolean rebound = calculateWithPreferredPool(flex, nodes, vertex,
                         flex.skinnedPosX[vertex], flex.skinnedPosY[vertex], flex.skinnedPosZ[vertex],
                         restNormal[0], restNormal[1], restNormal[2],
                         beamGraph,
                         useStructuralExplicitZ ? ExplicitZMode.STRUCTURAL : ExplicitZMode.DISABLED,
-                        bindingPool, primaryPool);
+                        bindingPool, primaryPool, scratch);
                 if (!rebound) {
                     applyFallbackRigidBinding(flex, nodes, vertex,
                             flex.skinnedPosX[vertex], flex.skinnedPosY[vertex], flex.skinnedPosZ[vertex],
@@ -304,19 +323,28 @@ public class FlexbodyBindingUtil {
                                                       double nx, double ny, double nz,
                                                       BeamGraph.CohesiveBindingIndex graph, ExplicitZMode mode,
                                                       List<Integer> preferred, List<Integer> authored) {
-        if (calculateDecoupledWeights(flex, nodes, ptr, vx, vy, vz, nx, ny, nz, graph, mode, preferred)) return true;
+        return calculateWithPreferredPool(flex, nodes, ptr, vx, vy, vz, nx, ny, nz, graph, mode,
+                preferred, authored, new BindingScratch());
+    }
+
+    private static boolean calculateWithPreferredPool(FlexbodyContainer flex, NodeContainer nodes, int ptr,
+                                                      double vx, double vy, double vz,
+                                                      double nx, double ny, double nz,
+                                                      BeamGraph.CohesiveBindingIndex graph, ExplicitZMode mode,
+                                                      List<Integer> preferred, List<Integer> authored, BindingScratch scratch) {
+        if (calculateDecoupledWeights(flex, nodes, ptr, vx, vy, vz, nx, ny, nz, graph, mode, preferred, scratch)) return true;
         // Excluding wheel-axis nodes is a preference, not permission to discard
         // the mesh's rotational frame. Sparse or collinear suspension groups may
         // need those explicitly authored anchors to define a usable plane.
         return preferred != authored && calculateDecoupledWeights(
-                flex, nodes, ptr, vx, vy, vz, nx, ny, nz, graph, mode, authored);
+                flex, nodes, ptr, vx, vy, vz, nx, ny, nz, graph, mode, authored, scratch);
     }
 
     static boolean calculateDecoupledWeights(FlexbodyContainer flex, NodeContainer nodes, int ptr,
                                               double vx, double vy, double vz,
                                               double normX, double normY, double normZ, List<Integer> pool) {
         return calculateDecoupledWeights(flex, nodes, ptr, vx, vy, vz,
-                normX, normY, normZ, null, ExplicitZMode.STRUCTURAL, pool);
+                normX, normY, normZ, null, ExplicitZMode.STRUCTURAL, pool, new BindingScratch());
     }
 
     static boolean calculateDecoupledWeights(FlexbodyContainer flex, NodeContainer nodes, int ptr,
@@ -325,13 +353,14 @@ public class FlexbodyBindingUtil {
                                               BeamGraph beamGraph, List<Integer> pool) {
         return calculateDecoupledWeights(flex, nodes, ptr, vx, vy, vz,
                 normX, normY, normZ, beamGraph == null ? null : beamGraph.createCohesiveBindingIndex(),
-                ExplicitZMode.CONFIDENCE_PROBE, pool);
+                ExplicitZMode.CONFIDENCE_PROBE, pool, new BindingScratch());
     }
 
     private static boolean calculateDecoupledWeights(FlexbodyContainer flex, NodeContainer nodes, int ptr,
                                               double vx, double vy, double vz,
                                               double normX, double normY, double normZ,
-                                              BeamGraph.CohesiveBindingIndex beamGraph, ExplicitZMode explicitZMode, List<Integer> pool) {
+                                              BeamGraph.CohesiveBindingIndex beamGraph, ExplicitZMode explicitZMode,
+                                              List<Integer> pool, BindingScratch scratch) {
         if (pool.size() < 3) return false;
 
         int centerNode = pool.getFirst();
@@ -345,54 +374,39 @@ public class FlexbodyBindingUtil {
             }
         }
 
-        int capacity = Math.min(MAX_BASIS_CANDIDATES, pool.size() - 1);
-        int[] candidates = new int[capacity];
-        double[] distances = new double[capacity];
-        java.util.Arrays.fill(distances, Double.POSITIVE_INFINITY);
-        int candidateCount = 0;
-        for (int node : pool) {
-            if (node == centerNode) continue;
-            double dx = vx - nodes.baseX[node], dy = vy - nodes.baseY[node], dz = vz - nodes.baseZ[node];
-            double distanceSquared = dx * dx + dy * dy + dz * dz;
-            if (candidateCount == capacity && distanceSquared >= distances[capacity - 1]) continue;
-            int insert = Math.min(candidateCount, capacity - 1);
-            while (insert > 0 && distanceSquared < distances[insert - 1]) insert--;
-            if (insert >= capacity) continue;
-            int moveCount = Math.min(candidateCount, capacity - 1) - insert;
-            if (moveCount > 0) {
-                System.arraycopy(candidates, insert, candidates, insert + 1, moveCount);
-                System.arraycopy(distances, insert, distances, insert + 1, moveCount);
-            }
-            candidates[insert] = node;
-            distances[insert] = distanceSquared;
-            if (candidateCount < capacity) candidateCount++;
-        }
+        int candidateCount = collectCandidates(nodes, centerNode, vx, vy, vz, pool, scratch);
         if (candidateCount < 2) return false;
 
-        BasisSolution best = new BasisSolution();
+        int[] candidates = scratch.candidates;
+        double[] distances = scratch.distances;
+        BasisSolution best = scratch.planar;
+        best.reset();
         boolean foundBasis = false;
         for (int first = 0; first < candidateCount - 1; first++) {
             for (int second = first + 1; second < candidateCount; second++) {
+                double pairDistanceSquared = distances[first] + distances[second];
+                // Score = distance * affine L1 gain / sin². The gain is at least one and
+                // sin² at most one. Leave a float ulp of slack for rounding and keep ties.
+                if (pairDistanceSquared > best.stabilityScore * (1.0 + Math.ulp(1.0f))) continue;
                 foundBasis |= considerBasis(nodes, centerNode, candidates[first], candidates[second],
-                        vx, vy, vz, distances[first] + distances[second], best);
+                        vx, vy, vz, pairDistanceSquared, best);
             }
         }
         if (!foundBasis) return false;
 
-        ExplicitZSolution explicitZ = explicitZMode != ExplicitZMode.DISABLED
-                ? findExplicitZ(nodes, beamGraph, centerNode, best,
-                        candidates, distances, candidateCount, vx, vy, vz, explicitZMode)
-                : new ExplicitZSolution();
+        ExplicitZSolution explicitZ = scratch.explicit;
+        explicitZ.reset();
+        if (explicitZMode != ExplicitZMode.DISABLED) {
+            findExplicitZ(nodes, beamGraph, centerNode, scratch, candidateCount, vx, vy, vz, explicitZMode);
+        }
 
         if (explicitZ.found) {
             double normalLength = Math.sqrt(normX * normX + normY * normY + normZ * normZ);
             double normalScale = normalLength > MIN_INPUT_NORMAL_LENGTH ? 1.0 / normalLength : 0.0;
-            double[] normalWeights = solveBasisCoordinates(
+            double[] normalWeights = scratch.coordinates;
+            solveBasisCoordinates(normalWeights,
                     normX * normalScale, normY * normalScale, normZ * normalScale,
-                    best.uX, best.uY, best.uZ,
-                    best.vX, best.vY, best.vZ,
-                    explicitZ.zX, explicitZ.zY, explicitZ.zZ,
-                    explicitZ.determinant);
+                    best, explicitZ.zX, explicitZ.zY, explicitZ.zZ, explicitZ.determinant);
 
             flex.vCenterNode[ptr] = centerNode;
             flex.vVxNode[ptr] = best.vxNode;
@@ -443,6 +457,31 @@ public class FlexbodyBindingUtil {
         return true;
     }
 
+    /** Stable nearest-first insertion keeps authored order at equal distances. */
+    private static int collectCandidates(NodeContainer nodes, int centerNode, double vx, double vy, double vz,
+                                         List<Integer> pool, BindingScratch scratch) {
+        int capacity = Math.min(MAX_BASIS_CANDIDATES, pool.size() - 1);
+        int[] candidates = scratch.candidates;
+        double[] distances = scratch.distances;
+        int candidateCount = 0;
+        for (int node : pool) {
+            if (node == centerNode) continue;
+            double dx = vx - nodes.baseX[node], dy = vy - nodes.baseY[node], dz = vz - nodes.baseZ[node];
+            double distanceSquared = dx * dx + dy * dy + dz * dz;
+            if (candidateCount == capacity && distanceSquared >= distances[capacity - 1]) continue;
+            int insert = Math.min(candidateCount, capacity - 1);
+            while (insert > 0 && distanceSquared < distances[insert - 1]) {
+                candidates[insert] = candidates[insert - 1];
+                distances[insert] = distances[insert - 1];
+                insert--;
+            }
+            candidates[insert] = node;
+            distances[insert] = distanceSquared;
+            if (candidateCount < capacity) candidateCount++;
+        }
+        return candidateCount;
+    }
+
     private static float restCrossLength(BasisSolution basis) {
         return (float) Math.sqrt(basis.uLengthSquared * basis.vLengthSquared * basis.sineSquared);
     }
@@ -452,7 +491,7 @@ public class FlexbodyBindingUtil {
                 && explicitVertices >= Math.ceil(totalVertices * MIN_EXPLICIT_Z_MESH_COVERAGE);
     }
 
-    private static double[] reconstructRestNormal(FlexbodyContainer flex, NodeContainer nodes, int vertex) {
+    private static void reconstructRestNormal(FlexbodyContainer flex, NodeContainer nodes, int vertex, double[] out) {
         int center = flex.vCenterNode[vertex];
         int vx = flex.vVxNode[vertex];
         int vy = flex.vVyNode[vertex];
@@ -479,20 +518,18 @@ public class FlexbodyBindingUtil {
                 zz /= length;
             }
         }
-        return new double[]{
-                flex.vNormWeightX[vertex] * ux + flex.vNormWeightY[vertex] * vxAxis + flex.vNormWeightZ[vertex] * zx,
-                flex.vNormWeightX[vertex] * uy + flex.vNormWeightY[vertex] * vyAxis + flex.vNormWeightZ[vertex] * zy,
-                flex.vNormWeightX[vertex] * uz + flex.vNormWeightY[vertex] * vzAxis + flex.vNormWeightZ[vertex] * zz
-        };
+        out[0] = flex.vNormWeightX[vertex] * ux + flex.vNormWeightY[vertex] * vxAxis + flex.vNormWeightZ[vertex] * zx;
+        out[1] = flex.vNormWeightX[vertex] * uy + flex.vNormWeightY[vertex] * vyAxis + flex.vNormWeightZ[vertex] * zy;
+        out[2] = flex.vNormWeightX[vertex] * uz + flex.vNormWeightY[vertex] * vzAxis + flex.vNormWeightZ[vertex] * zz;
     }
 
-    private static ExplicitZSolution findExplicitZ(NodeContainer nodes, BeamGraph.CohesiveBindingIndex beamGraph, int centerNode,
-                                                    BasisSolution planarBasis,
-                                                    int[] candidates, double[] distances,
-                                                    int candidateCount,
-                                                    double px, double py, double pz,
-                                                    ExplicitZMode mode) {
-        ExplicitZSolution best = new ExplicitZSolution();
+    private static void findExplicitZ(NodeContainer nodes, BeamGraph.CohesiveBindingIndex beamGraph, int centerNode,
+                                      BindingScratch scratch, int candidateCount,
+                                      double px, double py, double pz, ExplicitZMode mode) {
+        BasisSolution planarBasis = scratch.planar;
+        ExplicitZSolution best = scratch.explicit;
+        double[] weights = scratch.coordinates;
+        double[] distances = scratch.distances;
         double cx = nodes.baseX[centerNode], cy = nodes.baseY[centerNode], cz = nodes.baseZ[centerNode];
         double dX = px - cx, dY = py - cy, dZ = pz - cz;
         double crossX = planarBasis.uY * planarBasis.vZ - planarBasis.uZ * planarBasis.vY;
@@ -501,7 +538,7 @@ public class FlexbodyBindingUtil {
         double crossLengthSquared = crossX * crossX + crossY * crossY + crossZ * crossZ;
 
         for (int i = 0; i < candidateCount; i++) {
-            int vzNode = candidates[i];
+            int vzNode = scratch.candidates[i];
             if (vzNode == planarBasis.vxNode || vzNode == planarBasis.vyNode) continue;
             int topologyScore = beamGraph == null ? 0 : beamGraph.localCageScore(vzNode, centerNode,
                     planarBasis.vxNode, planarBasis.vyNode);
@@ -516,10 +553,7 @@ public class FlexbodyBindingUtil {
             double outOfPlaneSineSquared = determinant * determinant / (crossLengthSquared * zLengthSquared);
             if (outOfPlaneSineSquared < squaredSine(MIN_USABLE_BASIS_ANGLE_DEGREES)) continue;
 
-            double[] weights = solveBasisCoordinates(dX, dY, dZ,
-                    planarBasis.uX, planarBasis.uY, planarBasis.uZ,
-                    planarBasis.vX, planarBasis.vY, planarBasis.vZ,
-                    zX, zY, zZ, determinant);
+            solveBasisCoordinates(weights, dX, dY, dZ, planarBasis, zX, zY, zZ, determinant);
             if (!finiteAndSafe(weights)) continue;
             double affineGain = affineNodeGain(weights[0], weights[1], weights[2]);
             if (affineGain > MAX_AFFINE_NODE_GAIN) continue;
@@ -537,7 +571,6 @@ public class FlexbodyBindingUtil {
                         topologyScore, tier, distances[i], outOfPlaneSineSquared);
             }
         }
-        return best;
     }
 
     /**
@@ -561,11 +594,10 @@ public class FlexbodyBindingUtil {
         return anchors.length - directConnections;
     }
 
-    private static double[] solveBasisCoordinates(double dX, double dY, double dZ,
-                                                  double uX, double uY, double uZ,
-                                                  double vX, double vY, double vZ,
-                                                  double zX, double zY, double zZ,
-                                                  double determinant) {
+    private static void solveBasisCoordinates(double[] out, double dX, double dY, double dZ, BasisSolution basis,
+                                              double zX, double zY, double zZ, double determinant) {
+        double uX = basis.uX, uY = basis.uY, uZ = basis.uZ;
+        double vX = basis.vX, vY = basis.vY, vZ = basis.vZ;
         double vCrossZX = vY * zZ - vZ * zY;
         double vCrossZY = vZ * zX - vX * zZ;
         double vCrossZZ = vX * zY - vY * zX;
@@ -575,11 +607,9 @@ public class FlexbodyBindingUtil {
         double uCrossVX = uY * vZ - uZ * vY;
         double uCrossVY = uZ * vX - uX * vZ;
         double uCrossVZ = uX * vY - uY * vX;
-        return new double[]{
-                (dX * vCrossZX + dY * vCrossZY + dZ * vCrossZZ) / determinant,
-                (uX * dCrossZX + uY * dCrossZY + uZ * dCrossZZ) / determinant,
-                (uCrossVX * dX + uCrossVY * dY + uCrossVZ * dZ) / determinant
-        };
+        out[0] = (dX * vCrossZX + dY * vCrossZY + dZ * vCrossZZ) / determinant;
+        out[1] = (uX * dCrossZX + uY * dCrossZY + uZ * dCrossZZ) / determinant;
+        out[2] = (uCrossVX * dX + uCrossVY * dY + uCrossVZ * dZ) / determinant;
     }
 
     private static boolean finiteAndSafe(double[] coordinates) {
@@ -672,10 +702,14 @@ public class FlexbodyBindingUtil {
         double uLengthSquared, vLengthSquared, axisDot, inverseDeterminant;
         float weightX, weightY;
         double weightZ;
-        double pairDistanceSquared = Double.POSITIVE_INFINITY;
-        double stabilityScore = Double.POSITIVE_INFINITY;
-        double sineSquared;
-        int preferenceTier = Integer.MAX_VALUE;
+        double pairDistanceSquared, stabilityScore, sineSquared;
+        int preferenceTier;
+
+        void reset() {
+            pairDistanceSquared = stabilityScore = Double.POSITIVE_INFINITY;
+            sineSquared = 0;
+            preferenceTier = Integer.MAX_VALUE;
+        }
 
         static int preferenceTier(boolean preferredAngle, boolean preferredCoordinates) {
             if (preferredAngle && preferredCoordinates) return PREFERRED_ANGLE_AND_COORDINATES;
@@ -728,10 +762,15 @@ public class FlexbodyBindingUtil {
         double zX, zY, zZ;
         double determinant;
         float weightX, weightY, weightZ;
-        int topologyScore = Integer.MAX_VALUE;
-        int preferenceTier = Integer.MAX_VALUE;
-        double distanceSquared = Double.POSITIVE_INFINITY;
-        double sineSquared;
+        int topologyScore, preferenceTier;
+        double distanceSquared, sineSquared;
+
+        void reset() {
+            found = false;
+            topologyScore = preferenceTier = Integer.MAX_VALUE;
+            distanceSquared = Double.POSITIVE_INFINITY;
+            sineSquared = 0;
+        }
 
         boolean accepts(int candidateTopologyScore, int tier,
                         double candidateDistanceSquared, double candidateSineSquared) {
