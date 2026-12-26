@@ -198,11 +198,12 @@ final class TextureResourceLocator {
             return null;
         }
         String key = normalized.toLowerCase(Locale.ROOT);
-        if (resolutions.containsKey(key)) {
-            return resolutions.get(key);
+        TextureResource cached = resolutions.get(key);
+        if (cached != null || resolutions.containsKey(key)) {
+            return cached;
         }
         TextureResource found = lookup(normalized);
-        if (found == null && normalized.toLowerCase(Locale.ROOT).endsWith(".png")) {
+        if (found == null && key.endsWith(".png")) {
             found = lookup(normalized.substring(0, normalized.length() - 4) + ".dds");
         }
         if (found == null && normalized.startsWith(AT_REFERENCE_PREFIX)) {
@@ -324,23 +325,26 @@ final class TextureResourceLocator {
             return null;
         }
         String p = path.replace('\\', '/');
-        while (p.startsWith("/")) {
-            p = p.substring(1);
+        if (p.indexOf(':') >= 0) return null; // Drive or URI prefix.
+        int start = 0, end = p.length();
+        while (start < end && p.charAt(start) == '/') start++;
+        while (end > start && p.charAt(end - 1) == '/') end--;
+        if (start == end || !validSegments(p, start, end)) return null;
+        return p.substring(start, end);
+    }
+
+    private static boolean validSegments(String p, int start, int end) {
+        // Even cache hits pass through here every frame. Check segment boundaries
+        // in place so canonical paths need no split array or rebuilt string.
+        for (int i = start; i < end; ) {
+            int slash = p.indexOf('/', i);
+            int length = (slash < 0 ? end : slash) - i;
+            if (length == 0 || (length == 1 && p.charAt(i) == '.')
+                    || (length == 2 && p.startsWith("..", i))) return false;
+            if (slash < 0) break;
+            i = slash + 1;
         }
-        if (p.contains(":")) {
-            return null; // Windows drive letter / URI scheme style absolute path
-        }
-        StringBuilder sb = new StringBuilder();
-        for (String segment : p.split("/")) {
-            if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) {
-                return null; // empty, current-directory or traversal segment
-            }
-            if (sb.length() > 0) {
-                sb.append('/');
-            }
-            sb.append(segment);
-        }
-        return sb.length() == 0 ? null : sb.toString();
+        return true;
     }
 
     private static void requireSafeEntry(String entryPath) throws FileNotFoundException {
@@ -356,15 +360,19 @@ final class TextureResourceLocator {
         if (winner != null) {
             return winner;
         }
+        String zipKey = null;
+        String[] segments = null;
         for (Source source : sources) {
             if (source.zip) {
-                String realEntry = zipIndex(source).get(normalized.toLowerCase(Locale.ROOT));
+                if (zipKey == null) zipKey = normalized.toLowerCase(Locale.ROOT);
+                String realEntry = zipIndex(source).get(zipKey);
                 if (realEntry != null) {
                     return new TextureResource(source.file, realEntry, true);
                 }
             } else {
                 Path root = source.file.toPath();
-                Path resolved = caseInsensitivePath(root, normalized.split("/"));
+                if (segments == null) segments = normalized.split("/");
+                Path resolved = caseInsensitivePath(root, segments);
                 if (resolved != null && isUnder(root, resolved)) {
                     String relative = root.relativize(resolved).toString().replace('\\', '/');
                     return new TextureResource(source.file, relative, false);
