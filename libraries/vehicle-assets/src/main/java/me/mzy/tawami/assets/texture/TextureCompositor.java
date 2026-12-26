@@ -52,29 +52,28 @@ public final class TextureCompositor {
         byte[] pixels = texture.pixelData();
         byte[] masks = mask.pixelData();
         byte[] out = new byte[pixels.length];
-        float[] paint = {paintR, paintG, paintB};
-        float[] factor = {factorR, factorG, factorB};
-        for (int i = 0; i < out.length; i += 4) {
-            // Masks can be lower resolution (ETK800 uses a half-size paint mask).
-            // Sample at the same normalized UV, with linear filtering and repeat wrap.
-            float coverage = texture.width() == mask.width() && texture.height() == mask.height()
-                    ? (masks[i] & 255) / 255f
-                    : sampleMask(masks, mask.width(), mask.height(),
-                        (i / 4 % texture.width() + 0.5f) / texture.width(),
-                        (i / 4 / texture.width() + 0.5f) / texture.height());
-            if (!paintOnTop) {
-                coverage *= (pixels[i + 3] & 255) / 255f;
+        int width = texture.width(), height = texture.height();
+        boolean sameSize = width == mask.width() && height == mask.height();
+        boolean srgb = texture.isSrgb();
+        MaskSpan rows = new MaskSpan(), columns = new MaskSpan();
+        for (int y = 0; y < height; y++) {
+            if (!sameSize) rows.set(y, height, mask.height());
+            for (int x = 0; x < width; x++) {
+                int i = (y * width + x) * 4;
+                float coverage;
+                if (sameSize) {
+                    coverage = (masks[i] & 255) / 255f;
+                } else {
+                    columns.set(x, width, mask.width());
+                    coverage = sampleMask(masks, mask.width(), columns, rows);
+                }
+                if (!paintOnTop) coverage *= (pixels[i + 3] & 255) / 255f;
+                float paintWeight = paintOnTop ? coverage : 1f - coverage;
+                out[i] = blend(pixels[i], srgb, paintR, factorR, paintWeight);
+                out[i + 1] = blend(pixels[i + 1], srgb, paintG, factorG, paintWeight);
+                out[i + 2] = blend(pixels[i + 2], srgb, paintB, factorB, paintWeight);
+                out[i + 3] = (byte) 255;
             }
-            float paintWeight = paintOnTop ? coverage : 1f - coverage;
-            for (int c = 0; c < 3; c++) {
-                float color = (pixels[i + c] & 255) / 255f;
-                if (texture.isSrgb()) color = SRGB_TO_LINEAR[pixels[i + c] & 255];
-                color = paint[c] * paintWeight + color * factor[c] * (1f - paintWeight);
-                color = Math.max(0f, Math.min(1f, color));
-                out[i + c] = texture.isSrgb() ? LINEAR_TO_SRGB[Math.round(color * 4096f)]
-                        : (byte) Math.round(color * 255f);
-            }
-            out[i + 3] = (byte) 255;
         }
         return DecodedImage.ofOwned(texture.width(), texture.height(), out, texture.isSrgb());
     }
@@ -83,16 +82,35 @@ public final class TextureCompositor {
         return value <= 0.04045f ? value / 12.92f : (float) Math.pow((value + 0.055f) / 1.055f, 2.4);
     }
 
-    private static float sampleMask(byte[] pixels, int width, int height, float u, float v) {
-        float x = u * width - 0.5f, y = v * height - 0.5f;
-        int ix = (int) Math.floor(x), iy = (int) Math.floor(y);
-        float fx = x - ix, fy = y - iy;
-        int x0 = Math.floorMod(ix, width), x1 = Math.floorMod(ix + 1, width);
-        int y0 = Math.floorMod(iy, height), y1 = Math.floorMod(iy + 1, height);
-        float top = (pixels[(y0 * width + x0) * 4] & 255) * (1f - fx)
-                + (pixels[(y0 * width + x1) * 4] & 255) * fx;
-        float bottom = (pixels[(y1 * width + x0) * 4] & 255) * (1f - fx)
-                + (pixels[(y1 * width + x1) * 4] & 255) * fx;
+    private static byte blend(byte channel, boolean srgb, float paint, float factor, float weight) {
+        float color = srgb ? SRGB_TO_LINEAR[channel & 255] : (channel & 255) / 255f;
+        color = paint * weight + color * factor * (1f - weight);
+        color = Math.max(0f, Math.min(1f, color));
+        return srgb ? LINEAR_TO_SRGB[Math.round(color * 4096f)] : (byte) Math.round(color * 255f);
+    }
+
+    /** Reusable texel neighbors and linear filter weight along one mask axis. */
+    private static final class MaskSpan {
+        int first, second;
+        float fraction;
+
+        void set(int index, int size, int maskSize) {
+            // Keep the original normalized-UV rounding and repeat wrap at both edges.
+            float coordinate = (index + 0.5f) / size * maskSize - 0.5f;
+            int lower = (int) Math.floor(coordinate);
+            first = lower >= 0 && lower < maskSize ? lower : Math.floorMod(lower, maskSize);
+            second = first + 1 == maskSize ? 0 : first + 1;
+            fraction = coordinate - lower;
+        }
+    }
+
+    private static float sampleMask(byte[] pixels, int width, MaskSpan columns, MaskSpan rows) {
+        int topRow = rows.first * width, bottomRow = rows.second * width;
+        float fx = columns.fraction, fy = rows.fraction;
+        float top = (pixels[(topRow + columns.first) * 4] & 255) * (1f - fx)
+                + (pixels[(topRow + columns.second) * 4] & 255) * fx;
+        float bottom = (pixels[(bottomRow + columns.first) * 4] & 255) * (1f - fx)
+                + (pixels[(bottomRow + columns.second) * 4] & 255) * fx;
         return (top * (1f - fy) + bottom * fy) / 255f;
     }
 
