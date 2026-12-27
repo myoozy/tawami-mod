@@ -460,6 +460,20 @@ public class FlexbodyBindingUtil {
                         vx, vy, vz, pairDistanceSquared, best);
             }
         }
+        // Dense rows can fill the shortlist before the first off-axis helper.
+        // Keep one local axis and search only this pool, never excluded mounts.
+        if (!foundBasis && pool.size() > candidateCount + 1) {
+            for (int helper : pool) {
+                if (helper == centerNode) continue;
+                double dx = vx - nodes.baseX[helper], dy = vy - nodes.baseY[helper], dz = vz - nodes.baseZ[helper];
+                double d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 < distances[candidateCount - 1]) continue;
+                for (int i = 0; i < candidateCount; i++) {
+                    foundBasis |= considerBasis(nodes, centerNode, candidates[i], helper,
+                            vx, vy, vz, distances[i] + d2, best);
+                }
+            }
+        }
         if (!foundBasis) return false;
 
         ExplicitZSolution explicitZ = scratch.explicit;

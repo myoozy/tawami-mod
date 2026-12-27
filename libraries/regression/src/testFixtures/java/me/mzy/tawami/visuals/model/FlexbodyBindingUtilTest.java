@@ -14,6 +14,25 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FlexbodyBindingUtilTest {
+    @Test
+    void offAxisHelperStillWorksBehindDenseCollinearNodes() {
+        for (int rank : new int[]{16, 17, 32}) {
+            NodeContainer n = new NodeContainer();
+            n.count = rank + 1;
+            for (int i = 1; i < rank; i++) n.baseX[i] = i * .01f;
+            n.baseY[rank] = .35f;
+            var pool = java.util.stream.IntStream.rangeClosed(0, rank).boxed().toList();
+            var f = flexForOneVertex();
+            assertTrue(FlexbodyBindingUtil.calculateDecoupledWeights(f, n, 0,
+                    .002, .003, .001, 0, 0, 1, null, pool), "helper rank " + rank);
+            assertTrue(f.vVxNode[0] == rank || f.vVyNode[0] == rank);
+            assertRestPositionReconstructs(f, n, .002, .003, .001);
+            n.baseY[rank] = 0;
+            assertFalse(FlexbodyBindingUtil.calculateDecoupledWeights(f, n, 0,
+                    .002, .003, .001, 0, 0, 1, null, pool));
+        }
+    }
+
     private static SoftBodyVehicle panelWithPins() {
         SoftBodyVehicle v = new SoftBodyVehicle("synthetic_panel");
         v.nodes.count = 5;
