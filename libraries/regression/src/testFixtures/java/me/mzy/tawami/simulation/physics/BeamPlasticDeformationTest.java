@@ -15,6 +15,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class BeamPlasticDeformationTest {
     @Test
+    void experimentalLimitKeepsLowerCeilingsAndDisabledThresholds() {
+        assertEquals(20f, SoftBodyVehicle.limitedNormalYield(10f, 100f));
+        assertEquals(15f, SoftBodyVehicle.limitedNormalYield(10f, 15f));
+        assertEquals(100f, SoftBodyVehicle.limitedNormalYield(0f, 100f));
+    }
+
+    @Test
     void overYieldStretchPermanentlyLengthensRestAndHardens() {
         SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
         vehicle.nodes.count = 2;

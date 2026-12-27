@@ -35,6 +35,11 @@ public class SoftBodyVehicle {
     public final NodeContainer nodes = new NodeContainer();
     public final ElectricBus electrics = new ElectricBus();
     public final BeamContainer normalBeams = new BeamContainer();
+    private final boolean limitNormalHardening = Boolean.getBoolean("tawami.limitNormalHardening");
+
+    static float limitedNormalYield(float initial, float ceiling) {
+        return initial > 0 ? Math.min(ceiling, 2.0f * initial) : ceiling;
+    }
     public final CouplerContainer couplers = new CouplerContainer();
     private final ArrayDeque<LatchToggle> pendingLatchToggles = new ArrayDeque<>();
     private final List<ActiveLatchOpening> latchOpenings = new ArrayList<>();
@@ -485,6 +490,10 @@ public class SoftBodyVehicle {
             } else {
 
                 beamIdx = normalBeams.addBeam(spec, n1, n2, (float) dist);
+                if (limitNormalHardening) {
+                    normalBeams.maxDeform[beamIdx] = limitedNormalYield(
+                            normalBeams.baseDeform[beamIdx], normalBeams.maxDeform[beamIdx]);
+                }
                 container = normalBeams;
 
             }
