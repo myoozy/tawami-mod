@@ -9,6 +9,66 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CollisionBufferedSolveTest {
+    @Test
+    @org.junit.jupiter.api.parallel.ResourceLock(org.junit.jupiter.api.parallel.Resources.SYSTEM_PROPERTIES)
+    void velocityLimitIsOptInAndRejectsUnsupportedModes() {
+        String key = "tawami.contactVelocityLimit";
+        String solver = "tawami.collisionSolver";
+        String delayed = "tawami.delayedContacts";
+        String[] keys = {key, solver, delayed};
+        String[] saved = {System.getProperty(key), System.getProperty(solver), System.getProperty(delayed)};
+        try {
+            for (String name : keys) System.clearProperty(name);
+            assertTrue(new PhysicsWorld().collisionPipeline.bufferedVelocityHook == null);
+            System.setProperty(key, "true");
+            assertTrue(new PhysicsWorld().collisionPipeline.bufferedVelocityHook instanceof ContactVelocityLimiter);
+            System.setProperty(solver, "baseline");
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, PhysicsWorld::new);
+            System.setProperty(solver, "serial");
+            System.setProperty(delayed, "true");
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, PhysicsWorld::new);
+        } finally {
+            for (int i = 0; i < keys.length; i++) {
+                if (saved[i] == null) System.clearProperty(keys[i]);
+                else System.setProperty(keys[i], saved[i]);
+            }
+        }
+    }
+
+    @Test
+    void velocityLimitPreservesCombinedMomentumAndAllPositionCorrections() {
+        ContactVelocityLimiter limit = new ContactVelocityLimiter();
+        SolveResult unmodified = null;
+        for (int pass = 0; pass < 3; pass++) {
+            SoftBodyVehicle point = pointAt(.25f,.25f,.01f);
+            SoftBodyVehicle triangle = unitTriangle();
+            point.nodes.velZ[0] = -12;
+            SoftBodyCollisionManager manager = new SoftBodyCollisionManager();
+            for (int i = 0; i < 5; i++) manager.addContact(point,0,triangle,0,1,2);
+            Fixture fixture = new Fixture(List.of(point,triangle), manager);
+            CollisionPipeline pipeline = fixture.pipeline(CollisionPipeline.SoftContactMode.BUFFERED_PARALLEL_512);
+            if (pass > 0) pipeline.bufferedVelocityHook = limit;
+            long stats = pipeline.solveSoftBodyContacts(fixture.vehicles,.0005f);
+            SolveResult observed = fixture.result(stats);
+            double momentum = 0, twiceEnergy = 0;
+            for (float v : observed.velZ) {
+                momentum += v;
+                twiceEnergy += v*v;
+            }
+            assertEquals(-12,momentum,1e-4);
+            if (pass == 0) {
+                unmodified = observed;
+                assertTrue(twiceEnergy > 144);
+            } else {
+                assertEquals(pass,limit.adjustedGroups);
+                assertTrue(twiceEnergy < 144);
+                assertArrayEquals(unmodified.posX, observed.posX, 0, "position X");
+                assertArrayEquals(unmodified.posY, observed.posY, 0, "position Y");
+                assertArrayEquals(unmodified.posZ, observed.posZ, 0, "position Z");
+            }
+        }
+    }
+
     private static final CollisionPipeline.SoftContactMode[] MODES =
             CollisionPipeline.SoftContactMode.values();
 

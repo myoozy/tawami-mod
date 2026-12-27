@@ -84,3 +84,14 @@ rolling JFR recording (15 minutes, up to 128 MB) and saves it to
 a spike. The `tawami.PhysicsStep` events cover preparation and worker completion
 and include barrier wait, publication, stage times, and contact counts.
 Compare the slow step and its neighbors with JVM pauses in that recording.
+
+## Experimental soft-contact velocity limiter
+
+Run `gradlew.bat --offline runClient -PcontactVelocityLimit` for one development
+session, or pass `-Dtawami.contactVelocityLimit=true` to the game JVM. Omit the
+flag to restore the default. Requires the ordinary buffered solver with delayed
+contacts disabled. The limiter scales accumulated velocity impulses together
+within each connected contact group, including vehicle-to-vehicle contacts.
+It minimizes kinetic energy along the proposed change, retaining the existing
+position correction and terrain response. This can change rebound, subsequent
+penetration and contact counts. It does not bound spring energy or node speed.

@@ -19,6 +19,9 @@ loom {
     runs.configureEach { runDir '../../../run' }
 	runs {
 		client {
+			if (project.hasProperty('contactVelocityLimit')) {
+				vmArg '-Dtawami.contactVelocityLimit=true'
+			}
 			if (project.hasProperty('physicsSpikeRecording')) {
 				def captures = rootProject.layout.buildDirectory.dir('physics-spike-recordings').get().asFile
 				captures.mkdirs()

@@ -106,6 +106,12 @@ public class PhysicsWorld {
         delayedContacts = DelayedContactStage.enabledByProperty()
                 ? new DelayedContactStage(voxelSnapshot, collisionManager)
                 : null;
+        if (Boolean.getBoolean("tawami.contactVelocityLimit")) {
+            if (delayedContacts != null || collisionPipeline.requiresContactColoring()) {
+                throw new IllegalArgumentException("Contact velocity limiting requires a buffered, non-delayed solver");
+            }
+            collisionPipeline.bufferedVelocityHook = new ContactVelocityLimiter();
+        }
     }
 
     public void configureEventTrace(boolean enabled, Path outputDirectory) {
