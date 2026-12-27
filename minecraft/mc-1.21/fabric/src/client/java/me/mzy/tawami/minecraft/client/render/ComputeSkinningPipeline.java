@@ -7,6 +7,7 @@ import me.mzy.tawami.assets.material.MaterialRenderPlan;
 import me.mzy.tawami.assets.material.RgbaColor;
 import me.mzy.tawami.visuals.model.DaeMeshLoader;
 import me.mzy.tawami.simulation.physics.FlexbodyContainer;
+import me.mzy.tawami.simulation.physics.FlexbodyTears;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.ShaderProgram;
 import net.minecraft.client.gl.VertexBuffer;
@@ -199,6 +200,9 @@ public class ComputeSkinningPipeline {
     private int directProgramId = -1;
     private int directVao = -1;
     private int directEbo = -1;
+    private int skinEbo;
+    private int[] skinIndices;
+    private FlexbodyTears tears;
     private int nodeTexture2D = -1;
     private int nodeTexture2DHeight;
     private int directModelViewLoc = -1;
@@ -643,6 +647,7 @@ public class ComputeSkinningPipeline {
 
             rigVbo = GL15.glGenBuffers();
             directEbo = GL15.glGenBuffers();
+            skinEbo = directEbo;
             GL30.glBindVertexArray(directVao);
             GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, rigVbo);
             GL15.glBufferData(GL15.GL_ARRAY_BUFFER, rigData, GL15.GL_STATIC_DRAW);
@@ -728,6 +733,7 @@ public class ComputeSkinningPipeline {
         indexType = VertexFormat.IndexType.smallestFor(indices.length);
         indexSizeBytes = indexType.size;
         uploadIndexBuffer(indices, indexType);
+        skinEbo = GL11.glGetInteger(GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING);
         VertexBuffer.unbind();
     }
 
@@ -770,6 +776,8 @@ public class ComputeSkinningPipeline {
             throw new IllegalStateException("DAE geometry changed while the GPU skinning pipeline was initialized");
         }
         this.totalIndexCount = combined.length;
+        skinIndices = combined;
+        tears = new FlexbodyTears(flex, combined);
         computeRangeCentroids(flex, combined);
         meshMaterialNames = collectMeshMaterialNames(subMeshRanges);
         return combined;
@@ -908,6 +916,7 @@ public class ComputeSkinningPipeline {
                 }
                 runTransformFeedback();
             }
+            if (skinEbo != 0 && tears.update(interpX, interpY, interpZ)) uploadTornRange();
             hasValidOutput = true;
             lastRenderMoment = renderMoment;
             return true;
@@ -934,6 +943,26 @@ public class ComputeSkinningPipeline {
         MemoryUtil.memFree(nodeUploadBuffer);
         nodeUploadBuffer = replacement;
         maxNodeCount = newCapacity;
+    }
+
+    // COPY_WRITE_BUFFER lets both paths patch the EBO without modifying the current VAO.
+    private void uploadTornRange() {
+        int first = tears.firstChanged(), limit = tears.changedLimit();
+        int previous = GL11.glGetInteger(GL31.GL_COPY_WRITE_BUFFER);
+        ByteBuffer data = MemoryUtil.memAlloc((limit - first) * indexSizeBytes);
+        try {
+            if (indexType == VertexFormat.IndexType.SHORT) {
+                for (int i = first; i < limit; i++) data.putShort((short) skinIndices[i]);
+            } else {
+                data.asIntBuffer().put(skinIndices, first, limit - first);
+            }
+            data.rewind();
+            GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, skinEbo);
+            GL15.glBufferSubData(GL31.GL_COPY_WRITE_BUFFER, (long) first * indexSizeBytes, data);
+        } finally {
+            GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, previous);
+            MemoryUtil.memFree(data);
+        }
     }
 
     private void uploadNodes(float[] interpX, float[] interpY, float[] interpZ, int activeNodes) {
@@ -1268,6 +1297,9 @@ public class ComputeSkinningPipeline {
     }
 
     private void releaseGlResources() {
+        skinEbo = 0;
+        skinIndices = null;
+        tears = null;
         if (transformProgramId != -1) {
             GL20.glDeleteProgram(transformProgramId);
             transformProgramId = -1;

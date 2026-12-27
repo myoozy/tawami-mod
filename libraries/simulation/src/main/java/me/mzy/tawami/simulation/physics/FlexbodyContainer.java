@@ -12,6 +12,24 @@ public class FlexbodyContainer {
     public static final int INIT_FLEX_CAP = 16;
     public String vehicleNamespace = "";
     public boolean isSkinningBound = false;
+    // Physics publishes immutable partitions. The renderer never reads live union-find state.
+    volatile int[] renderIslands;
+    volatile int repairRevision;
+    int[] originalIslands;
+    float[][] restNodes;
+
+    void captureRestTopology(NodeContainer nodes) {
+        originalIslands = renderIslands;
+        if (meshCount > 0) {
+            restNodes = new float[][]{Arrays.copyOf(nodes.baseX, nodes.count),
+                    Arrays.copyOf(nodes.baseY, nodes.count), Arrays.copyOf(nodes.baseZ, nodes.count)};
+        }
+    }
+
+    void restoreRenderTopology() {
+        renderIslands = originalIslands;
+        repairRevision++;
+    }
 
     // ==========================================
     // 1. 原始 JBeam 定义层 (Mesh 级别 SoA)
@@ -136,6 +154,8 @@ public class FlexbodyContainer {
     }
 
     public void clear() {
+        renderIslands = originalIslands = null;
+        restNodes = null;
         meshCount = 0;
         totalVertexCount = 0;
         groupNameToId.clear();

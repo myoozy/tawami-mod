@@ -128,6 +128,9 @@ final class SelfCollisionIslandIndex {
             if (atomicIslandCount != previousAtomicCount) {
                 atomicChanged = true;
             }
+            if (atomicChanged && vehicle.flexbodies.meshCount > 0) {
+                vehicle.flexbodies.renderIslands = Arrays.copyOf(atomicIsland, nodeCount);
+            }
             atomicDirty = false;
             superDirty = true;
         }

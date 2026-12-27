@@ -630,6 +630,7 @@ public class SoftBodyVehicle {
         flexbodies.compileGroupsCSR(nodes);
         triangles.buildBreakIndices();
         selfCollisionIslands.rebuildNow();
+        flexbodies.captureRestTopology(nodes);
         collisionChunks.rebuild();
 
         // Actuators address beams by their authored name, so the lookup must be
@@ -972,6 +973,7 @@ public class SoftBodyVehicle {
         // damping from authored values without accumulating mode multipliers.
         adaptiveDampers.reset();
         selfCollisionIslands.markAllDirty();
+        flexbodies.restoreRenderTopology();
         resetMotionSample();
         System.out.println("Vehicle reset.");
     }
