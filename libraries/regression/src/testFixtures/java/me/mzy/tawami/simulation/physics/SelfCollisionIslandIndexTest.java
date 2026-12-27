@@ -8,6 +8,38 @@ import static org.junit.jupiter.api.Assertions.*;
 class SelfCollisionIslandIndexTest {
 
     @Test
+    void terrainSeparatesBrokenSamePartAndPreservesRefitNotification() {
+        SoftBodyVehicle v = new SoftBodyVehicle(null);
+        setNode(v, 0, 0, 0, 0, 7);
+        setNode(v, 1, 1, 0, 0, 7);
+        int bridge = addBeam(v, 0, 1, null);
+        v.selfCollisionIslands.rebuildNow();
+        v.breakBeamAt(v.normalBeams, bridge);
+        v.nodes.posX[1] = 8;
+        var columns = new java.util.HashSet<Integer>();
+        v.scanVoxelSnapshot(0.05, (x, y, z) -> columns.add(x));
+        assertTrue(columns.containsAll(List.of(0, 8)));
+        assertFalse(columns.contains(4));
+        v.scanVoxelSnapshot(0.05, (x, y, z) -> columns.add(x));
+        assertEquals(SelfCollisionIslandIndex.Change.ATOMIC_REBUILT, v.selfCollisionIslands.refreshIfDirty());
+        assertEquals(SelfCollisionIslandIndex.Change.UNCHANGED, v.selfCollisionIslands.refreshIfDirty());
+    }
+
+    @Test
+    void oversizedIslandKeepsCurrentAndPredictedTerrainWithoutScanningEmptyGap() {
+        SoftBodyVehicle v = new SoftBodyVehicle(null);
+        setNode(v, 0, 0, 0, 0, 0);
+        setNode(v, 1, 100, 0, 0, 0);
+        addBeam(v, 0, 1, null);
+        v.nodes.velY[1] = -320;
+        var cells = new java.util.HashSet<String>();
+        v.scanVoxelSnapshot(0.05, (x, y, z) -> cells.add(x + "," + y));
+        assertTrue(cells.contains("0,0"));
+        for (int y = -17; y <= 1; y++) assertTrue(cells.contains("100," + y));
+        assertFalse(cells.contains("50,0"));
+    }
+
+    @Test
     void loosePropInsideSamePartCollidesWithBinFloor() {
         SoftBodyVehicle vehicle = twoPlatesVehicle(1, 1);
         vehicle.selfCollisionIslands.rebuildNow();

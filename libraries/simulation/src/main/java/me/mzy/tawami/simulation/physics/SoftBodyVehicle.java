@@ -81,11 +81,7 @@ public class SoftBodyVehicle {
     VehicleInternalForceSolver.NormalBeamMode normalBeamMode = VehicleInternalForceSolver.NormalBeamMode.SCALAR;
     boolean normalBeamSimdAvailable;
 
-    // Bounding box cache array for independent part culling
-    private int maxTrackedPartId = -1;
-    private double[] partMinX = new double[0], partMinY = new double[0], partMinZ = new double[0];
-    private double[] partMaxX = new double[0], partMaxY = new double[0], partMaxZ = new double[0];
-    private boolean[] partActive = new boolean[0];
+    private TerrainBounds[] terrainBounds = new TerrainBounds[0];
 
     SelfContactClearance selfContactClearance = SelfContactClearance.EMPTY;
 
@@ -307,36 +303,8 @@ public class SoftBodyVehicle {
         anisotropicBeams.updatePrecompression(fDt);
     }
 
-    /**
-     * Expand array capacity to avoid index out of bounds for new part id
-     */
-    private void ensurePartCapacity(int maxId) {
-        if (maxId >= partMinX.length) {
-            int newSize = Math.max(maxId + 1, partMinX.length * 2);
-
-            partMinX = Arrays.copyOf(partMinX, newSize);
-            partMinY = Arrays.copyOf(partMinY, newSize);
-            partMinZ = Arrays.copyOf(partMinZ, newSize);
-            partMaxX = Arrays.copyOf(partMaxX, newSize);
-            partMaxY = Arrays.copyOf(partMaxY, newSize);
-            partMaxZ = Arrays.copyOf(partMaxZ, newSize);
-            partActive = Arrays.copyOf(partActive, newSize);
-        }
-    }
-
-    /**
-     * Register node into physics world and expand part bounding box cache
-     */
     public void addNode(PhysicsSpecs.NodeSpec spec) {
         nodes.addNode(spec);
-
-
-        // ==========================================
-        // ==========================================
-        if (spec.partId() > maxTrackedPartId) {
-            maxTrackedPartId = spec.partId();
-            ensurePartCapacity(maxTrackedPartId);
-        }
     }
 
     /**
@@ -1036,83 +1004,82 @@ public class SoftBodyVehicle {
         breakGroupMap.clear();
         triggeredBreakGroups.clear();
         triggeredDeformGroups.clear();
-        maxTrackedPartId = -1;
         selfCollisionIslands.markAllDirty();
 
         System.out.println("Vehicle data cleared and reset");
     }
 
     public void scanVoxelSnapshot(double dt, VoxelBlockSampler sampler) {
-
         if (nodes.count == 0) return;
-
-        // Initialize bounding box min/max value for current tick
-        for (int p = 0; p <= maxTrackedPartId; p++) {
-            partMinX[p] = Double.MAX_VALUE;
-            partMinY[p] = Double.MAX_VALUE;
-            partMinZ[p] = Double.MAX_VALUE;
-            partMaxX[p] = -Double.MAX_VALUE;
-            partMaxY[p] = -Double.MAX_VALUE;
-            partMaxZ[p] = -Double.MAX_VALUE;
-            partActive[p] = false;
+        int count = selfCollisionIslands.prepareTerrainIslands();
+        if (terrainBounds.length < count) {
+            int oldSize = terrainBounds.length;
+            terrainBounds = Arrays.copyOf(terrainBounds, Math.max(count, oldSize * 2));
+            for (int i = oldSize; i < terrainBounds.length; i++) terrainBounds[i] = new TerrainBounds();
         }
-
-        // Put node current and predicted position into corresponding part bounding box
+        for (int i = 0; i < count; i++) terrainBounds[i].reset();
         for (int i = 0; i < nodes.count; i++) {
-            int p = nodes.partId[i];
-            partActive[p] = true;
+            TerrainBounds bounds = terrainBounds[selfCollisionIslands.terrainIsland(i)];
+            double x = entityX + nodes.posX[i], y = entityY + nodes.posY[i], z = entityZ + nodes.posZ[i];
+            bounds.include(x, y, z);
+            bounds.include(x + dt * nodes.velX[i], y + dt * nodes.velY[i], z + dt * nodes.velZ[i]);
+        }
+        boolean split = false;
+        for (int i = 0; i < count; i++) {
+            TerrainBounds b = terrainBounds[i];
+            if (b.oversized()) split = true;
+            else b.scan(sampler);
+        }
+        if (!split) return;
 
-            double px = entityX + nodes.posX[i];
-            double py = entityY + nodes.posY[i];
-            double pz = entityZ + nodes.posZ[i];
-            double nx = px + nodes.velX[i] * dt;
-            double ny = py + nodes.velY[i] * dt;
-            double nz = pz + nodes.velZ[i] * dt;
+        // A center clamp can drop both ends. Cover only swept paths in large islands.
+        for (int i = 0; i < nodes.count; i++) {
+            if (!terrainBounds[selfCollisionIslands.terrainIsland(i)].oversized()) continue;
+            double x = entityX + nodes.posX[i], y = entityY + nodes.posY[i], z = entityZ + nodes.posZ[i];
+            double dx = dt * nodes.velX[i], dy = dt * nodes.velY[i], dz = dt * nodes.velZ[i];
+            double span = Math.max(Math.abs(dx), Math.max(Math.abs(dy), Math.abs(dz)));
+            if (!Double.isFinite(span)) continue;
+            int steps = Math.max(1, (int)Math.ceil(span / MAX_AABB_SIZE));
+            for (int j = 0; j < steps; j++) {
+                double from = (double)j / steps, to = (double)(j + 1) / steps;
+                pathBounds.reset();
+                pathBounds.include(x + dx * from, y + dy * from, z + dz * from);
+                pathBounds.include(x + dx * to, y + dy * to, z + dz * to);
+                pathBounds.scan(sampler);
+            }
+        }
+    }
 
-            if (px < partMinX[p]) partMinX[p] = px; if (nx < partMinX[p]) partMinX[p] = nx;
-            if (px > partMaxX[p]) partMaxX[p] = px; if (nx > partMaxX[p]) partMaxX[p] = nx;
+    private final TerrainBounds pathBounds = new TerrainBounds();
 
-            if (py < partMinY[p]) partMinY[p] = py; if (ny < partMinY[p]) partMinY[p] = ny;
-            if (py > partMaxY[p]) partMaxY[p] = py; if (ny > partMaxY[p]) partMaxY[p] = ny;
+    private static final class TerrainBounds {
+        double minX, minY, minZ, maxX, maxY, maxZ;
 
-            if (pz < partMinZ[p]) partMinZ[p] = pz; if (nz < partMinZ[p]) partMinZ[p] = nz;
-            if (pz > partMaxZ[p]) partMaxZ[p] = pz; if (nz > partMaxZ[p]) partMaxZ[p] = nz;
+        void reset() {
+            minX = minY = minZ = Double.POSITIVE_INFINITY;
+            maxX = maxY = maxZ = Double.NEGATIVE_INFINITY;
         }
 
-        // Iterate every active part and scan surrounding blocks
-        for (int p = 0; p <= maxTrackedPartId; p++) {
-            if (!partActive[p]) continue;
+        void include(double x, double y, double z) {
+            minX = Math.min(minX, x);
+            minY = Math.min(minY, y);
+            minZ = Math.min(minZ, z);
+            maxX = Math.max(maxX, x);
+            maxY = Math.max(maxY, y);
+            maxZ = Math.max(maxZ, z);
+        }
 
-            double sizeX = partMaxX[p] - partMinX[p];
-            double sizeY = partMaxY[p] - partMinY[p];
-            double sizeZ = partMaxZ[p] - partMinZ[p];
+        boolean oversized() {
+            return maxX - minX > MAX_AABB_SIZE || maxY - minY > MAX_AABB_SIZE || maxZ - minZ > MAX_AABB_SIZE;
+        }
 
-            // Over-stretched part protection: shrink oversized bounding box
-            if (sizeX > MAX_AABB_SIZE || sizeY > MAX_AABB_SIZE || sizeZ > MAX_AABB_SIZE) {
-                double cx = (partMinX[p] + partMaxX[p]) * 0.5;
-                double cy = (partMinY[p] + partMaxY[p]) * 0.5;
-                double cz = (partMinZ[p] + partMaxZ[p]) * 0.5;
-                double half = MAX_AABB_SIZE * 0.5;
-
-                partMinX[p] = cx - half; partMaxX[p] = cx + half;
-                partMinY[p] = cy - half; partMaxY[p] = cy + half;
-                partMinZ[p] = cz - half; partMaxZ[p] = cz + half;
-            }
-
-            // Expand bounding box with 1 block safe margin
-            int bMinX = (int)Math.floor(partMinX[p]) - 1;
-            int bMaxX = (int)Math.ceil(partMaxX[p]) + 1;
-            int bMinY = (int)Math.floor(partMinY[p]) - 1;
-            int bMaxY = (int)Math.ceil(partMaxY[p]) + 1;
-            int bMinZ = (int)Math.floor(partMinZ[p]) - 1;
-            int bMaxZ = (int)Math.ceil(partMaxZ[p]) + 1;
-
-            // Scan and cache block voxel data
-            for (int x = bMinX; x <= bMaxX; x++) {
-                for (int y = bMinY; y <= bMaxY; y++) {
-                    for (int z = bMinZ; z <= bMaxZ; z++) {
-                        sampler.sampleBlock(x, y, z);
-                    }
+        void scan(VoxelBlockSampler sampler) {
+            int endX = (int)Math.ceil(maxX) + 1;
+            int endY = (int)Math.ceil(maxY) + 1;
+            int endZ = (int)Math.ceil(maxZ) + 1;
+            for (int x = (int)Math.floor(minX) - 1; x <= endX; x++) {
+                for (int y = (int)Math.floor(minY) - 1; y <= endY; y++) {
+                    for (int z = (int)Math.floor(minZ) - 1; z <= endZ; z++) sampler.sampleBlock(x, y, z);
                 }
             }
         }

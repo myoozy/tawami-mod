@@ -80,7 +80,28 @@ final class SelfCollisionIslandIndex {
         }
     }
 
+    // Terrain preparation can precede collision refit. Preserve its rebuild notification.
+    private Change pendingRefit = Change.UNCHANGED;
+
+    int prepareTerrainIslands() {
+        Change change = refreshTopology();
+        if (change == Change.ATOMIC_REBUILT || pendingRefit == Change.UNCHANGED) pendingRefit = change;
+        return atomicIslandCount;
+    }
+
+    int terrainIsland(int node) {
+        // Unlike self-contact filtering, isolated nodes need their own valid ID.
+        return atomicIsland[node];
+    }
+
     Change refreshIfDirty() {
+        Change change = refreshTopology();
+        Change pending = pendingRefit;
+        pendingRefit = Change.UNCHANGED;
+        return change == Change.ATOMIC_REBUILT || pending == Change.UNCHANGED ? change : pending;
+    }
+
+    private Change refreshTopology() {
         int nodeCount = vehicle.nodes.count;
         int normalCount = vehicle.normalBeams.count;
         int lCount = vehicle.lBeams.count;
