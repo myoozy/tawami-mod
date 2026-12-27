@@ -59,6 +59,12 @@ public class PhysicsWorld {
     public final SoftBodyCollisionManager collisionManager = new SoftBodyCollisionManager();
     private final PhysicsEventTrace eventTrace = new PhysicsEventTrace();
     private ImpactTrace impacts;
+    /** Optional headless experiments at joined barriers. Install only between steps.
+     * Stages 0/1/2 follow integration, soft contacts and terrain respectively. */
+    interface StageHook {
+        void sample(List<SoftBodyVehicle> vehicles, int stage);
+    }
+    StageHook stageHook;
     static final int RENDER_SNAPSHOT_MS = 60;
     static final int TIMING_COUNT = RENDER_SNAPSHOT_MS + 1;
 
@@ -289,7 +295,7 @@ public class PhysicsWorld {
      */
     public StepResult simulatePreparedStep(PreparedStep preparedStep) {
         eventTrace.beginStep();
-        ImpactTrace diagnostics = impacts;
+        StageHook diagnostics = impacts != null ? impacts : stageHook;
         List<SoftBodyVehicle> activeVehicles = preparedStep.activeVehicles();
         double dt = preparedStep.dt();
         int subSteps = preparedStep.subSteps();

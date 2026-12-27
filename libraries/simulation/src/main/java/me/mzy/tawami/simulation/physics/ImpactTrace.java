@@ -9,13 +9,14 @@ import java.util.IdentityHashMap;
 import java.util.List;
 
 /** Manual capture only. Sample at joined solver barriers, never inside a force kernel. */
-final class ImpactTrace {
+final class ImpactTrace implements PhysicsWorld.StageHook {
     private static final String[] STAGES = {"integrated", "soft", "terrain"};
     private static final String[] TYPES = {"normal", "support", "bounded", "anisotropic"};
     private final IdentityHashMap<SoftBodyVehicle, History> histories = new IdentityHashMap<>();
     private long sequence;
 
-    void sample(List<SoftBodyVehicle> vehicles, int stage) {
+    @Override
+    public void sample(List<SoftBodyVehicle> vehicles, int stage) {
         for (int i = 0; i < vehicles.size(); i++) {
             SoftBodyVehicle vehicle = vehicles.get(i);
             if (vehicle.nodes.count == 0) continue;
