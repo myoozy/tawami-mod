@@ -36,6 +36,11 @@ public final class CollisionPipeline {
     private final SoftContactResults contactResults;
     private final boolean honorAttachedCouplers;
     private SoftContactDiagnostics contactDiagnostics;
+    /** Optional headless experiment after buffered reduction, before velocity and position commit. */
+    interface BufferedVelocityHook {
+        void adjust(SoftBodyCollisionManager contacts, SoftContactResults results, int count);
+    }
+    BufferedVelocityHook bufferedVelocityHook;
     private boolean observeInterVehicleResponses;
     private int observedInterVehicleResponses;
     private boolean observedParallelDetection;
@@ -167,6 +172,9 @@ public final class CollisionPipeline {
             if (contactResults.swept[id]) swept++;
         }
         collisionManager.sweptResolvedCount.addAndGet(swept);
+        if (bufferedVelocityHook != null && ((stats >>> NARROW_STAT_BITS) & NARROW_STAT_MASK) > 0) {
+            bufferedVelocityHook.adjust(collisionManager, contactResults, count);
+        }
         for (SoftBodyVehicle vehicle : activeVehicles) vehicle.nodes.applyCollisionDeltas();
         return stats;
     }
