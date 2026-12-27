@@ -35,10 +35,14 @@ public class SoftBodyVehicle {
     public final NodeContainer nodes = new NodeContainer();
     public final ElectricBus electrics = new ElectricBus();
     public final BeamContainer normalBeams = new BeamContainer();
-    private final boolean limitNormalHardening = Boolean.getBoolean("tawami.limitNormalHardening");
+    private final float normalHardeningCap;
 
-    static float limitedNormalYield(float initial, float ceiling) {
-        return initial > 0 ? Math.min(ceiling, 2.0f * initial) : ceiling;
+    public static float defaultNormalHardeningCap() {
+        return Boolean.getBoolean("tawami.limitNormalHardening") ? 2f : Float.POSITIVE_INFINITY;
+    }
+
+    static float limitedNormalYield(float initial, float ceiling, float cap) {
+        return initial > 0 ? Math.min(ceiling, cap * initial) : ceiling;
     }
     public final CouplerContainer couplers = new CouplerContainer();
     private final ArrayDeque<LatchToggle> pendingLatchToggles = new ArrayDeque<>();
@@ -124,6 +128,13 @@ public class SoftBodyVehicle {
     }
 
     public SoftBodyVehicle(String vehicleNamespace) {
+        this(vehicleNamespace, defaultNormalHardeningCap());
+    }
+
+    /** Positive infinity keeps authored limits. A multiplier of one disables further normal-beam hardening. */
+    public SoftBodyVehicle(String vehicleNamespace, float normalHardeningCap) {
+        if (!(normalHardeningCap >= 1)) throw new IllegalArgumentException("Expected a yield multiplier >= 1");
+        this.normalHardeningCap = normalHardeningCap;
         electrics.register(ElectricSignals.STEERING_INPUT);
         brakeInputSignalId = electrics.register(ElectricSignals.BRAKE_INPUT);
         parkingBrakeInputSignalId = electrics.register(ElectricSignals.PARKING_BRAKE_INPUT);
@@ -490,9 +501,9 @@ public class SoftBodyVehicle {
             } else {
 
                 beamIdx = normalBeams.addBeam(spec, n1, n2, (float) dist);
-                if (limitNormalHardening) {
+                if (Float.isFinite(normalHardeningCap)) {
                     normalBeams.maxDeform[beamIdx] = limitedNormalYield(
-                            normalBeams.baseDeform[beamIdx], normalBeams.maxDeform[beamIdx]);
+                            normalBeams.baseDeform[beamIdx], normalBeams.maxDeform[beamIdx], normalHardeningCap);
                 }
                 container = normalBeams;
 

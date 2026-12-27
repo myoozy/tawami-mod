@@ -1,6 +1,7 @@
 package me.mzy.tawami.minecraft.client.command;
 
 import com.mojang.brigadier.arguments.BoolArgumentType;
+import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
@@ -8,6 +9,7 @@ import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import me.mzy.tawami.assets.material.VehiclePaintColor;
 import me.mzy.tawami.assets.vehicle.VehicleCatalog;
+import me.mzy.tawami.minecraft.client.ClientVehicleManager;
 import me.mzy.tawami.minecraft.client.input.VehicleInputHandler;
 import me.mzy.tawami.simulation.physics.electrics.ElectricSignals;
 import net.minecraft.client.MinecraftClient;
@@ -56,6 +58,18 @@ public final class ClientVehicleCommands {
                     .then(pcArgument);
             dispatcher.register(ClientCommandManager.literal("spawnvehicle").then(nameArgument));
             dispatcher.register(ClientCommandManager.literal("tawami")
+                    .then(ClientCommandManager.literal("hardening")
+                            .executes(ClientVehicleCommands::showHardening)
+                            .then(ClientCommandManager.literal("default").executes(context -> {
+                                ClientVehicleManager.setNormalHardeningCap(Float.POSITIVE_INFINITY);
+                                return showHardening(context);
+                            }))
+                            .then(ClientCommandManager.argument("multiplier", FloatArgumentType.floatArg(1f))
+                                    .executes(context -> {
+                                        ClientVehicleManager.setNormalHardeningCap(
+                                                FloatArgumentType.getFloat(context, "multiplier"));
+                                        return showHardening(context);
+                                    })))
                     .then(ClientCommandManager.literal("transmission")
                             .then(ClientCommandManager.literal("sport").executes(context ->
                                     setTransmission(context, ElectricSignals.SHIFT_MODE, true, "Sport mode")))
@@ -72,6 +86,14 @@ public final class ClientVehicleCommands {
                                     .then(ClientCommandManager.literal("on").executes(context -> setHandleDebug(context, true)))
                                     .then(ClientCommandManager.literal("off").executes(context -> setHandleDebug(context, false))))));
         });
+    }
+
+    private static int showHardening(CommandContext<FabricClientCommandSource> context) {
+        float cap = ClientVehicleManager.normalHardeningCap();
+        String value = Float.isFinite(cap) ? cap + "x initial yield (up to authored limit)" : "authored limit";
+        context.getSource().sendFeedback(Text.literal("Normal beam hardening for newly loaded vehicles: " + value
+                + ". Spawn a new vehicle to compare. Session only."));
+        return 1;
     }
 
     private static CompletableFuture<Suggestions> suggestNames(List<String> names, SuggestionsBuilder builder) {

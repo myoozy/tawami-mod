@@ -16,9 +16,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class BeamPlasticDeformationTest {
     @Test
     void experimentalLimitKeepsLowerCeilingsAndDisabledThresholds() {
-        assertEquals(20f, SoftBodyVehicle.limitedNormalYield(10f, 100f));
-        assertEquals(15f, SoftBodyVehicle.limitedNormalYield(10f, 15f));
-        assertEquals(100f, SoftBodyVehicle.limitedNormalYield(0f, 100f));
+        assertEquals(20f, SoftBodyVehicle.limitedNormalYield(10f, 100f, 2f));
+        assertEquals(25f, SoftBodyVehicle.limitedNormalYield(10f, 100f, 2.5f));
+        assertEquals(10f, SoftBodyVehicle.limitedNormalYield(10f, 100f, 1f));
+        assertEquals(15f, SoftBodyVehicle.limitedNormalYield(10f, 15f, 2f));
+        assertEquals(100f, SoftBodyVehicle.limitedNormalYield(0f, 100f, 2f));
+        assertEquals(100f, SoftBodyVehicle.limitedNormalYield(10f, 100f, Float.POSITIVE_INFINITY));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> new SoftBodyVehicle(null, .9f));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> new SoftBodyVehicle(null, Float.NaN));
     }
 
     @Test
