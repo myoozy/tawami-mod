@@ -44,6 +44,7 @@ public class FlexbodyContainer {
     // 3. 运行时蒙皮数据层 (Vertex 级别展平 SoA)
     // ==========================================
     public int totalVertexCount = 0;
+    public int[] meshVertexStarts = new int[0];
     // 映射的物理节点索引 (根据官方文档，映射到 Center, Vx, Vy, Vz)
     public int[] vCenterNode = new int[INIT_FLEX_CAP];
     public int[] vVxNode = new int[INIT_FLEX_CAP];

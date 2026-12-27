@@ -49,6 +49,34 @@ The initial snapshot is part of preparation.
 Press the recording key again to save the capture in
 `tawami-traces/`. Detailed timings belong in diagnostics/captures, not the HUD.
 
+Manual F8 recordings also write four local diagnostic CSVs. Keep captures
+private and outside version control. They contain vehicle geometry and identifiers.
+Start shortly before impact and stop after the spike. Recording scans nodes
+and axial beams three times per substep, so total timings include probe cost.
+Idle play and automatic inter-vehicle traces skip these scans.
+
+* `-impact` lists the fastest node relative to mass-weighted vehicle velocity,
+  largest position correction since the preceding stage, and largest intact
+  axial length divided by its measured length at the first sample. Start
+  before deformation. The beams CSV retains the authored base ratio.
+  Stages follow integration (after
+  velocity limiting), soft contacts and terrain. Compare kinetic energy and
+  normal-beam spring energy across stages. These exclude other potential
+  energies and do not establish conservation. Each vehicle keeps 2,000
+  substeps, freezing 500 substeps after the first relative speed over 180 m/s
+  or length ratio over 2. Without a trigger the window keeps rolling.
+* `-nodes` and `-beams` contain the first threshold crossing (if any), peak
+  relative speed and peak intact stretch over the entire recording. Match
+  vehicle, peak, sequence and stage. Node positions are vehicle-local. Beam
+  indices are per family (normal, support, bounded and anisotropic). Broken
+  rows show endpoint separation only. Support separation contributes to the
+  geometric stretch peak even though supports cannot transmit tension.
+  Spring and damping are base coefficients.
+* `-vertices` estimates the deforming vertex farthest from its center node
+  per mesh at each snapshot. It uses CPU reconstruction on physics positions,
+  without render interpolation or GPU readback. Unbound meshes and rigid
+  props produce no rows. Large offsets are candidates for inspection.
+
 For intermittent overruns, start the development client with
 `gradlew.bat --offline runClient -PphysicsSpikeRecording`. The client keeps a
 rolling JFR recording (15 minutes, up to 128 MB) and saves it to

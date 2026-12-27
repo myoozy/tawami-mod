@@ -58,6 +58,7 @@ public class PhysicsWorld {
 
     public final SoftBodyCollisionManager collisionManager = new SoftBodyCollisionManager();
     private final PhysicsEventTrace eventTrace = new PhysicsEventTrace();
+    private ImpactTrace impacts;
     static final int RENDER_SNAPSHOT_MS = 60;
     static final int TIMING_COUNT = RENDER_SNAPSHOT_MS + 1;
 
@@ -152,6 +153,7 @@ public class PhysicsWorld {
                 return false;
             }
             eventTrace.start(auto);
+            impacts = auto ? null : new ImpactTrace();
             org.slf4j.LoggerFactory.getLogger("tawami").info("Tawami manual physics trace recording started");
             return true;
         }
@@ -166,7 +168,10 @@ public class PhysicsWorld {
             org.slf4j.LoggerFactory.getLogger("tawami").info("Tawami manual physics trace recording stopped ({} retained samples)",
                     capture.retainedSamples());
             eventTraceWriteInFlight = true;
-            persistEventTrace(capture);
+            ImpactTrace completed = impacts;
+            impacts = null;
+            if (completed != null) completed.finish();
+            persistEventTrace(capture, completed);
         }
     }
 
@@ -284,6 +289,7 @@ public class PhysicsWorld {
      */
     public StepResult simulatePreparedStep(PreparedStep preparedStep) {
         eventTrace.beginStep();
+        ImpactTrace diagnostics = impacts;
         List<SoftBodyVehicle> activeVehicles = preparedStep.activeVehicles();
         double dt = preparedStep.dt();
         int subSteps = preparedStep.subSteps();
@@ -341,6 +347,7 @@ public class PhysicsWorld {
                             subDt, plasticRelaxation, electricSnapshots.get(index)));
 
             long ti2 = detailedTimings ? System.nanoTime() : 0L;
+            if (diagnostics != null) diagnostics.sample(activeVehicles, 0);
             long substepInternalNs = detailedTimings ? ti2 - ti1 : 0L;
             if (detailedTimings) internalForceMs += substepInternalNs / 1_000_000.0;
             long substepSapNs = 0L, substepCandidateNs = 0L, substepColorNs = 0L;
@@ -494,6 +501,7 @@ public class PhysicsWorld {
 
             if (detailedTimings) softCollisionMs += substepSoftNs / 1_000_000.0;
 
+            if (diagnostics != null) diagnostics.sample(activeVehicles, 1);
             long ti4 = detailedTimings ? System.nanoTime() : 0L;
             int completedSubSteps = s + 1;
             if (isRenderSnapshotBoundary(completedSubSteps, subSteps)) {
@@ -515,6 +523,7 @@ public class PhysicsWorld {
             }
 
             long ti5 = detailedTimings ? System.nanoTime() : 0L;
+            if (diagnostics != null) diagnostics.sample(activeVehicles, 2);
             long substepEnvironmentNs = detailedTimings ? ti5 - ti4 : 0L;
             if (detailedTimings) mcCollisionMs += substepEnvironmentNs / 1_000_000.0;
 
@@ -632,7 +641,7 @@ public class PhysicsWorld {
         if (eventTrace.automaticReady()) finishEventTrace("first-inter-response-plus-4000");
     }
 
-    private void persistEventTrace(PhysicsEventTrace.CompletedCapture capture) {
+    private void persistEventTrace(PhysicsEventTrace.CompletedCapture capture, ImpactTrace completed) {
         Path outputDirectory = eventTraceDirectory;
         if (outputDirectory == null) {
             eventTraceWriteNotice = "Physics trace could not be saved: no output directory.";
@@ -650,6 +659,7 @@ public class PhysicsWorld {
                 Path ticks = outputDirectory.resolve("physics-trace-" + capturedAtMillis + "-ticks.csv");
                 Files.writeString(ticks, capture.formatTicksCsv(), StandardCharsets.UTF_8,
                         StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                if (completed != null) completed.write(outputDirectory, "physics-trace-" + capturedAtMillis);
                 org.slf4j.LoggerFactory.getLogger("tawami").info("Tawami physics trace written to {} and {}", output.toAbsolutePath(), ticks.toAbsolutePath());
                 eventTraceWriteNotice = "Physics trace saved. You can start the next recording.";
             } catch (IOException exception) {

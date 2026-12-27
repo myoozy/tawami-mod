@@ -100,6 +100,7 @@ public class FlexbodyBindingUtil {
 
         long allocStart = LoadTiming.start();
         flex.allocateSkinningBuffers(totalVerts);
+        flex.meshVertexStarts = new int[flex.meshCount];
         LoadTiming.log("[flex] buffer allocation (" + totalVerts + " verts)", allocStart);
         if (totalVerts == 0) {
             flex.isSkinningBound = true;
@@ -115,6 +116,7 @@ public class FlexbodyBindingUtil {
         double[] transformed = new double[3];
         long bindStart = LoadTiming.start();
         for (int m = 0; m < flex.meshCount; m++) {
+            flex.meshVertexStarts[m] = ptr;
             // Skip meshes cleared above.
             if (flex.meshName[m].isEmpty()) continue;
 
