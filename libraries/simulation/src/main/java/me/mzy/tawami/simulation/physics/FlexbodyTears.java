@@ -60,7 +60,15 @@ public final class FlexbodyTears {
     }
 
     private boolean deforming(int i) {
-        return f.vUseCrossZ[i] || f.vVzNode[i] >= 0;
+        // Rigid props also use cross-Z, but their synthetic render nodes follow
+        // the physical node range. They have no islands or physics rest pose.
+        return (f.vUseCrossZ[i] || f.vVzNode[i] >= 0)
+                && physical(f.vCenterNode[i]) && physical(f.vVxNode[i]) && physical(f.vVyNode[i])
+                && (f.vVzNode[i] == -1 || physical(f.vVzNode[i]));
+    }
+
+    private boolean physical(int node) {
+        return node >= 0 && node < blocks.length;
     }
 
     private void refresh(int[] current) {

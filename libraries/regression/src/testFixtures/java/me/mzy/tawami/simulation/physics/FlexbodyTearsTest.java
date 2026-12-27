@@ -56,6 +56,31 @@ class FlexbodyTearsTest {
     }
 
     @Test
+    void syntheticPropAndPanelShareOneIndexBlockAcrossBreakAndRepair() {
+        var f = panel();
+        f.allocateSkinningBuffers(6);
+        for (int i = 0; i < 6; i++) {
+            int base = i < 3 ? 0 : 3;
+            f.vCenterNode[i] = i < 3 ? i : base;
+            f.vVxNode[i] = i < 3 ? (i+1)%3 : base+1;
+            f.vVyNode[i] = i < 3 ? (i+2)%3 : base+2;
+            f.vVzNode[i] = -1;
+            f.vUseCrossZ[i] = true;
+            f.vRestCrossLength[i] = .01f;
+        }
+        int[] draw = {3,4,5, 0,1,2};
+        var tears = new FlexbodyTears(f, draw);
+        float[] x = {0, 5, 0}, y = f.restNodes[1], z = f.restNodes[2];
+        assertFalse(tears.update(x,y,z));
+        f.renderIslands = new int[]{0,1,0};
+        assertTrue(tears.update(x,y,z));
+        assertArrayEquals(new int[]{3,4,5, 0,0,0}, draw);
+        f.restoreRenderTopology();
+        assertTrue(tears.update(x,y,z));
+        assertArrayEquals(new int[]{3,4,5, 0,1,2}, draw);
+    }
+
+    @Test
     void splitAxisCanStretchVerticesSharingOneCenter() {
         var f = panel();
         f.vCenterNode[1] = f.vCenterNode[2] = 0;

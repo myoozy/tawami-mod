@@ -777,7 +777,12 @@ public class ComputeSkinningPipeline {
         }
         this.totalIndexCount = combined.length;
         skinIndices = combined;
-        tears = new FlexbodyTears(flex, combined);
+        try {
+            tears = new FlexbodyTears(flex, combined);
+        } catch (RuntimeException failure) {
+            tears = null;
+            Tawami.LOGGER.warn("Skipping tear detection for this vehicle; keeping the original mesh", failure);
+        }
         computeRangeCentroids(flex, combined);
         meshMaterialNames = collectMeshMaterialNames(subMeshRanges);
         return combined;
@@ -916,7 +921,14 @@ public class ComputeSkinningPipeline {
                 }
                 runTransformFeedback();
             }
-            if (skinEbo != 0 && tears.update(interpX, interpY, interpZ)) uploadTornRange();
+            if (skinEbo != 0 && tears != null) {
+                try {
+                    if (tears.update(interpX, interpY, interpZ)) uploadTornRange();
+                } catch (RuntimeException failure) {
+                    tears = null;
+                    Tawami.LOGGER.warn("Stopping tear updates for this vehicle; continuing GPU skinning", failure);
+                }
+            }
             hasValidOutput = true;
             lastRenderMoment = renderMoment;
             return true;
