@@ -662,6 +662,7 @@ public class JBeamParser {
         float currentSpring = DEFAULT_BEAM_SPRING, currentDamp = DEFAULT_BEAM_DAMP;
         float currentDeform = DEFAULT_BEAM_DEFORM, currentStrength = DEFAULT_BEAM_STRENGTH;
         float currentDeformLimitStress = Float.MAX_VALUE;
+        float currentCompression = Float.MAX_VALUE, currentExpansion = Float.NaN;
         // dampCutoffHz <= 0 disables the filter and keeps raw relative-velocity damping.
         float currentDampCutoffHz = -1.0f;
 
@@ -717,6 +718,8 @@ public class JBeamParser {
                 currentDeform = getScopedBeamFloat(modifier, "beamDeform", currentDeform, DEFAULT_BEAM_DEFORM, entry.variables);
                 currentStrength = getScopedBeamFloat(modifier, "beamStrength", currentStrength, DEFAULT_BEAM_STRENGTH, entry.variables);
                 currentDeformLimitStress = getScopedBeamFloat(modifier, "deformLimitStress", currentDeformLimitStress, Float.MAX_VALUE, entry.variables);
+                currentCompression = getScopedBeamFloat(modifier, "deformLimit", currentCompression, Float.MAX_VALUE, entry.variables);
+                currentExpansion = getScopedBeamFloat(modifier, "deformLimitExpansion", currentExpansion, Float.NaN, entry.variables);
 
                 currentShortBound = getScopedBeamFloat(modifier, "beamShortBound", currentShortBound, 1.0f, entry.variables);
                 currentLongBound = getScopedBeamFloat(modifier, "beamLongBound", currentLongBound, 1.0f, entry.variables);
@@ -761,6 +764,7 @@ public class JBeamParser {
                     float inlineSpring = currentSpring, inlineDamp = currentDamp;
                     float inlineDeform = currentDeform, inlineStrength = currentStrength;
                     float inlineDeformLimitStress = currentDeformLimitStress;
+                    float compression = currentCompression, expansion = currentExpansion;
                     float inlinePrecomp = currentPrecomp, inlinePrecompRange = currentPrecompRange, inlinePrecompTime = currentPrecompTime;
                     boolean inlinePrecompRangeDefined = currentPrecompRangeDefined;
                     float inlineDampCutoffHz = currentDampCutoffHz;
@@ -794,6 +798,8 @@ public class JBeamParser {
                         inlineDeform = getScopedBeamFloat(inline, "beamDeform", inlineDeform, DEFAULT_BEAM_DEFORM, entry.variables);
                         inlineStrength = getScopedBeamFloat(inline, "beamStrength", inlineStrength, DEFAULT_BEAM_STRENGTH, entry.variables);
                         inlineDeformLimitStress = getScopedBeamFloat(inline, "deformLimitStress", inlineDeformLimitStress, Float.MAX_VALUE, entry.variables);
+                        compression = getScopedBeamFloat(inline, "deformLimit", compression, Float.MAX_VALUE, entry.variables);
+                        expansion = getScopedBeamFloat(inline, "deformLimitExpansion", expansion, Float.NaN, entry.variables);
                         inlinePrecomp = getScopedBeamFloat(inline, "beamPrecompression", inlinePrecomp, 1.0f, entry.variables);
                         inlinePrecompRange = getScopedBeamFloat(inline, "precompressionRange", inlinePrecompRange, 0.0f, entry.variables);
                         inlinePrecompRangeDefined = getScopedBeamDefined(inline, "precompressionRange", inlinePrecompRangeDefined);
@@ -857,10 +863,12 @@ public class JBeamParser {
                             inlineDampRebound, inlineDampReboundFast, inlineSpringExpansion, inlineDampExpansion, inlineTransitionZone,
                             inlineDeformLimitStress, inlineName
                     );
+                    // Resolve inheritance after inline overrides, including an explicit empty reset.
+                    if (Float.isNaN(expansion)) expansion = compression;
                     if (hydroSection) {
-                        vehicle.addHydro(buildHydroSpec(beamSpec, rowProperties, entry.variables));
+                        vehicle.addHydro(buildHydroSpec(beamSpec, rowProperties, entry.variables), compression, expansion);
                     } else {
-                        vehicle.addBeam(beamSpec);
+                        vehicle.addBeam(beamSpec, compression, expansion);
                     }
                 }
             }

@@ -43,6 +43,9 @@ public class BeamContainer {
     public float[] deform;
     public float[] baseDeform;
     public float[] deformLimitStress;
+    // Zero entries mean no limit, including freshly allocated synthetic beams.
+    private float[] minPlasticRatio = new float[INIT_BEAM_CAP];
+    private float[] maxPlasticRatio = new float[INIT_BEAM_CAP];
     public float[] maxDeform;
     public float[] strength;
     public boolean[] broken;
@@ -142,6 +145,8 @@ public class BeamContainer {
         deform = Utility.expand(deform, newSize);
         baseDeform = Utility.expand(baseDeform, newSize);
         deformLimitStress = Utility.expand(deformLimitStress, newSize);
+        minPlasticRatio = Utility.expand(minPlasticRatio, newSize);
+        maxPlasticRatio = Utility.expand(maxPlasticRatio, newSize);
         maxDeform = Utility.expand(maxDeform, newSize);
         strength = Utility.expand(strength, newSize);
         broken = Utility.expand(broken, newSize);
@@ -202,6 +207,7 @@ public class BeamContainer {
         this.deform[idx] = spec.deform();
         this.baseDeform[idx] = spec.deform();
         this.deformLimitStress[idx] = spec.deformLimitStress();
+        minPlasticRatio[idx] = maxPlasticRatio[idx] = 0;
         this.strength[idx] = spec.strength();
         float hardeningLimit = spec.deform() + Math.max(0.0f, spec.deformLimitStress());
         this.maxDeform[idx] = Math.min(spec.strength(), hardeningLimit);
@@ -302,6 +308,24 @@ public class BeamContainer {
     /** Clears the filter state so a reset cannot inject a startup transient. */
     void resetDampingFilters() {
         java.util.Arrays.fill(dampFilterState, 0, count, 0.0f);
+    }
+
+    void setPlasticLimits(int i, float compression, float expansion) {
+        // Tawami convention: a common factor r >= 1 permits [L/r, L*r].
+        // A compression entry below one directly specifies the minimum fraction.
+        minPlasticRatio[i] = compression > 0 && compression < Float.MAX_VALUE
+                ? Math.min(compression, 1f / compression) : 0;
+        maxPlasticRatio[i] = expansion >= 0 && expansion < Float.MAX_VALUE ? Math.max(1f, expansion) : 0;
+    }
+
+    double limitPlasticLength(int i, double previous, double requested) {
+        boolean shortening = requested < previous;
+        float ratio = shortening ? minPlasticRatio[i] : maxPlasticRatio[i];
+        if (ratio == 0) return requested;
+        double bound = ratio * (double) precompressionReference(i, baseRestLength[i], targetRestLength[i]);
+        // Never snap an already out-of-range actuator or angular target back to the limit.
+        return shortening ? Math.min(previous, Math.max(bound, requested))
+                : Math.max(previous, Math.min(bound, requested));
     }
 
     public void reset() {

@@ -18,6 +18,85 @@ class JBeamBeamDefaultsTest {
     private static final float EPS = 1.0e-3f;
 
     @Test
+    void lengthLimitsResolveAfterInlineOverridesAndEmptyResets() {
+        var v = vehicleWithTwoNodes();
+        JBeamParser.parseBeams(rows("""
+                [
+                  ["id1:", "id2:"],
+                  {"deformLimit":2},
+                  ["a","b",{"deformLimit":4}],
+                  {"deformLimitExpansion":1.25},
+                  ["a","b",{"deformLimit":3}],
+                  ["a","b",{"deformLimitExpansion":""}],
+                  ["a","b"],
+                  {"deformLimit":"","deformLimitExpansion":""},
+                  ["a","b"],
+                  ["a","b",{"deformLimitExpansion":1.1}],
+                  ["a","b",{"deformLimit":0.8,"deformLimitExpansion":"FLT_MAX"}]
+                ]
+                """), v, partEntry());
+        var b = v.normalBeams;
+        assertEquals(7, b.count);
+        double[] lower = {.25, 1.0/3, .5, .5, .01, .01, .8};
+        double[] upper = {4, 1.25, 2, 1.25, 9, 1.1, 9};
+        for (int i = 0; i < b.count; i++) {
+            assertEquals(lower[i], b.limitPlasticLength(i, 1, .01), EPS, "compression " + i);
+            assertEquals(upper[i], b.limitPlasticLength(i, 1, 9), EPS, "expansion " + i);
+        }
+    }
+
+    @Test
+    void onlyAcceptedPlasticMotionHardensAndResetRetainsLimits() {
+        for (int sign : new int[]{-1, 1}) {
+            var v = vehicleWithTwoNodes();
+            JBeamParser.parseBeams(rows("""
+                    [["id1:", "id2:"],
+                     {"beamSpring":200,"beamDamp":0,"beamDeform":1,"deformLimit":1.25,"deformLimitExpansion":1.1},
+                     ["a","b"]]
+                    """), v, partEntry());
+            var b = v.normalBeams;
+            v.nodes.posX[1] = 1f + sign * .6f;
+            for (int i=0; i<3; i++) {
+                v.solveInternalForces(.001f, 1);
+                assertEquals(sign < 0 ? .8 : 1.1, b.restLength[0], EPS);
+                assertEquals(sign < 0 ? 41 : 21, b.deform[0], EPS);
+                if (i == 1) b.reset();
+            }
+        }
+    }
+
+    @Test
+    void actuatorTravelIsIndependentOfTheNeutralPlasticLength() {
+        var v = vehicleWithTwoNodes();
+        JBeamParser.parseBeams(rows("""
+                [["id1:", "id2:"],
+                 ["a","b",{"beamSpring":200,"beamDamp":0,"beamDeform":1,"deformLimitExpansion":1.1}]]
+                """), v, partEntry());
+        var b = v.normalBeams;
+        b.actuationRatio[0] = 2;
+        v.nodes.posX[1] = 2.8f;
+        v.solveInternalForces(.001f, 1);
+        assertEquals(1.1, b.restLength[0], EPS);
+        assertEquals(2, b.actuationRatio[0], EPS);
+        assertEquals(41, b.deform[0], EPS);
+    }
+
+    @Test
+    void precompressionReferenceMovesWithoutCompoundingPlasticLimits() {
+        var v = vehicleWithTwoNodes();
+        JBeamParser.parseBeams(rows("""
+                [["id1:", "id2:"],
+                 ["a","b",{"beamPrecompression":0.8,"beamPrecompressionTime":2,"deformLimitExpansion":1.25}]]
+                """), v, partEntry());
+        var b = v.normalBeams;
+        assertEquals(1.25, b.limitPlasticLength(0, 1, 3), EPS);
+        b.updatePrecompression(1);
+        assertEquals(1.125, b.limitPlasticLength(0, .9, 3), EPS);
+        b.updatePrecompression(1);
+        assertEquals(1, b.limitPlasticLength(0, .8, 3), EPS);
+    }
+
+    @Test
     void propertyFreeNormalBeamGetsOfficialDefaults() {
         SoftBodyVehicle vehicle = vehicleWithTwoNodes();
         JBeamParser.parseBeams(rows("""

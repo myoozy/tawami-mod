@@ -12,20 +12,13 @@ Normal beams are green, permanently deformed beams yellow, and broken beams red
 (kept visible to locate failures). Damage colors are captured at the joined tick
 barrier; precompression and actuator motion alone do not count as deformation.
 
-## Comparing normal beam hardening
-
-Use `/tawami yieldcap` to see the setting for the next vehicle.
-`/tawami yieldcap 2.5` caps the yield force of normal beams at 2.5 times
-their initial yield force, preserving lower vehicle-defined limits. Values
-start at 1 (no further hardening). Spring stiffness and initial yield stay
-unchanged. Use `/tawami yieldcap default` to remove the extra cap.
-The old `/tawami hardening` command accepts the same values.
-Higher caps allow more hardening after yielding. They do not change the rate
-of hardening. Damaged beams retain their elevated yield force between impacts.
-
-Spawn a fresh vehicle after each change. Resetting or waking an existing
-vehicle retains its original setting. Commands apply locally until client
-exit. The optional Gradle flag `-PlimitNormalHardening` starts a session at 2.
+Permanent length changes follow the vehicle's `deformLimit` and
+`deformLimitExpansion`. The latter inherits the former when omitted.
+Tawami interprets a shared factor r ≥ 1 as a range from L/r to L×r around
+the current precompression reference L. A positive compression factor below
+one directly specifies the minimum fraction of L. This compression convention
+is an approximation. Elastic motion can temporarily exceed these bounds.
+Only accepted plastic motion hardens the beam, subject to `deformLimitStress`.
 
 ## Configuration
 

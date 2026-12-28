@@ -19,9 +19,6 @@ loom {
     runs.configureEach { runDir '../../../run' }
 	runs {
 		client {
-			if (project.hasProperty('limitNormalHardening')) {
-				vmArg '-Dtawami.limitNormalHardening=true'
-			}
 			if (project.hasProperty('contactVelocityLimit')) {
 				vmArg '-Dtawami.contactVelocityLimit=true'
 			}

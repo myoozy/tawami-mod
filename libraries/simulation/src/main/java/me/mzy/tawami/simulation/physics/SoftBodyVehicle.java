@@ -35,17 +35,9 @@ public class SoftBodyVehicle {
     public final NodeContainer nodes = new NodeContainer();
     public final ElectricBus electrics = new ElectricBus();
     public final BeamContainer normalBeams = new BeamContainer();
-    private final float normalHardeningCap;
     // Package-local research control, set before stepping. H = ratio * active spring stiffness.
     float normalHardeningRatio = 1.0f;
 
-    public static float defaultNormalHardeningCap() {
-        return Boolean.getBoolean("tawami.limitNormalHardening") ? 2f : Float.POSITIVE_INFINITY;
-    }
-
-    static float limitedNormalYield(float initial, float ceiling, float cap) {
-        return initial > 0 ? Math.min(ceiling, cap * initial) : ceiling;
-    }
     public final CouplerContainer couplers = new CouplerContainer();
     private final ArrayDeque<LatchToggle> pendingLatchToggles = new ArrayDeque<>();
     private final List<ActiveLatchOpening> latchOpenings = new ArrayList<>();
@@ -130,13 +122,6 @@ public class SoftBodyVehicle {
     }
 
     public SoftBodyVehicle(String vehicleNamespace) {
-        this(vehicleNamespace, defaultNormalHardeningCap());
-    }
-
-    /** Positive infinity keeps authored limits. A multiplier of one disables further normal-beam hardening. */
-    public SoftBodyVehicle(String vehicleNamespace, float normalHardeningCap) {
-        if (!(normalHardeningCap >= 1)) throw new IllegalArgumentException("Expected a yield multiplier >= 1");
-        this.normalHardeningCap = normalHardeningCap;
         electrics.register(ElectricSignals.STEERING_INPUT);
         brakeInputSignalId = electrics.register(ElectricSignals.BRAKE_INPUT);
         parkingBrakeInputSignalId = electrics.register(ElectricSignals.PARKING_BRAKE_INPUT);
@@ -329,7 +314,11 @@ public class SoftBodyVehicle {
      * Create physical beam constraint between two existing nodes
      */
     public void addBeam(PhysicsSpecs.BeamSpec spec) {
-        addBeamInternal(spec);
+        addBeam(spec, Float.MAX_VALUE, Float.MAX_VALUE);
+    }
+
+    public void addBeam(PhysicsSpecs.BeamSpec spec, float compression, float expansion) {
+        addBeamInternal(spec, compression, expansion);
     }
 
     /** Adds a non-elastic, two-node coupler without changing the beam topology. */
@@ -444,13 +433,17 @@ public class SoftBodyVehicle {
     }
 
     public void addHydro(PhysicsSpecs.HydroSpec spec) {
-        BeamPointer beam = addBeamInternal(spec.beam());
+        addHydro(spec, Float.MAX_VALUE, Float.MAX_VALUE);
+    }
+
+    public void addHydro(PhysicsSpecs.HydroSpec spec, float compression, float expansion) {
+        BeamPointer beam = addBeamInternal(spec.beam(), compression, expansion);
         if (beam != null) {
             hydros.addHydro(spec, beam.index, normalBeams, electrics);
         }
     }
 
-    private BeamPointer addBeamInternal(PhysicsSpecs.BeamSpec spec) {
+    private BeamPointer addBeamInternal(PhysicsSpecs.BeamSpec spec, float compression, float expansion) {
         beamGraph = null;
         String name1 = spec.name1();
         String name2 = spec.name2();
@@ -503,14 +496,11 @@ public class SoftBodyVehicle {
             } else {
 
                 beamIdx = normalBeams.addBeam(spec, n1, n2, (float) dist);
-                if (Float.isFinite(normalHardeningCap)) {
-                    normalBeams.maxDeform[beamIdx] = limitedNormalYield(
-                            normalBeams.baseDeform[beamIdx], normalBeams.maxDeform[beamIdx], normalHardeningCap);
-                }
                 container = normalBeams;
 
             }
 
+            container.setPlasticLimits(beamIdx, compression, expansion);
             if (spec.breakGroups() != null && !spec.breakGroups().isEmpty()) {
                 for (String bg : spec.breakGroups()) {
                     this.breakGroupMap

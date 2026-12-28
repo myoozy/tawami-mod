@@ -269,47 +269,40 @@ public final class VehicleInternalForceSolver {
      * The exponential relaxation is timestep independent and never overshoots the
      * current hardening surface for a single solve.
      */
-    private static float plasticDeltaFromExcess(float excessLoad, float yieldLoad, float maxYieldLoad,
-                                                float stiffness, float relaxation) {
-        float invStiffness = 1.0f / stiffness;
-        float remainingHardening = Math.max(0.0f, maxYieldLoad - yieldLoad);
-        float targetDelta;
-        if (remainingHardening > 0.0f) {
-            if (excessLoad <= 2.0f * remainingHardening) {
-                targetDelta = 0.5f * excessLoad * invStiffness;
-            } else {
-                targetDelta = (excessLoad - remainingHardening) * invStiffness;
-            }
-        } else {
-            targetDelta = excessLoad * invStiffness;
-        }
-        return relaxation * targetDelta;
-    }
-
-    static float normalPlasticDelta(float excess, float yield, float ceiling, float spring,
-                                    float relaxation, float ratio) {
-        if (ratio == 1f) return plasticDeltaFromExcess(excess, yield, ceiling, spring, relaxation);
+    private static float plasticDeltaFromExcess(float excess, float yield, float ceiling, float spring,
+                                                float relaxation, float ratio) {
         // Solve excess = k*d + min(H*d, remaining gain) before relaxation.
         float remaining = Math.max(0f, ceiling - yield);
-        float released = Math.max(excess / (1f + ratio), excess - remaining);
-        return relaxation * (released / spring);
+        if (ratio == 1f) {
+            float released = Math.max(.5f * excess, excess - remaining);
+            return relaxation * (released * (1f / spring));
+        }
+        return relaxation * (Math.max(excess / (1f + ratio), excess - remaining) / spring);
+    }
+
+    private static void applyPlasticity(SoftBodyVehicle v, BeamContainer beams, int i, float springForce,
+                                        float stiffness, float relaxation, float actuation, float ratio,
+                                        InternalForceProfile.Metric metric) {
+        if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(PLASTIC_CANDIDATES);
+        float yield = beams.deform[i], ceiling = beams.maxDeform[i];
+        float excess = Math.abs(springForce) - yield;
+        float delta = plasticDeltaFromExcess(excess, yield, ceiling, stiffness, relaxation, ratio);
+        if (!(delta > 0)) return;
+        float scale = Math.max(KINDA_SMALL_NUMBER, actuation);
+        float previous = beams.restLength[i];
+        float requested = Math.max(KINDA_SMALL_NUMBER, previous + Math.signum(springForce) * delta / scale);
+        float next = (float) beams.limitPlasticLength(i, previous, requested);
+        if (next == previous) return;
+        if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(metric);
+        beams.restLength[i] = next;
+        beams.deform[i] = hardenDeform(yield, ceiling, stiffness * ratio, Math.abs(next - previous) * scale);
     }
 
     private static double plasticDeltaFromExcess(double excessLoad, double yieldLoad, double maxYieldLoad,
                                                  double stiffness, double relaxation) {
-        double invStiffness = 1.0 / stiffness;
-        double remainingHardening = Math.max(0.0, maxYieldLoad - yieldLoad);
-        double targetDelta;
-        if (remainingHardening > 0.0) {
-            if (excessLoad <= 2.0 * remainingHardening) {
-                targetDelta = 0.5 * excessLoad * invStiffness;
-            } else {
-                targetDelta = (excessLoad - remainingHardening) * invStiffness;
-            }
-        } else {
-            targetDelta = excessLoad * invStiffness;
-        }
-        return relaxation * targetDelta;
+        double remaining = Math.max(0.0, maxYieldLoad - yieldLoad);
+        double released = Math.max(.5 * excessLoad, excessLoad - remaining);
+        return relaxation * (released * (1.0 / stiffness));
     }
 
     private static float hardenDeform(float currentDeform, float maxDeform, float stiffness, float permanentDelta) {
@@ -418,22 +411,8 @@ public final class VehicleInternalForceSolver {
             float yieldLoad = normalBeams.deform[i];
             float absSpringForce = Math.abs(springForce);
             if (activeSpring > KINDA_SMALL_NUMBER && absSpringForce > yieldLoad) {
-                float maxDeform = normalBeams.maxDeform[i];
-                if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(PLASTIC_CANDIDATES);
-                float permanentDelta = normalPlasticDelta(absSpringForce - yieldLoad,
-                        yieldLoad, maxDeform,
-                        activeSpring, plasticRelaxation, v.normalHardeningRatio);
-                if (permanentDelta > 0.0f) {
-                    if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(NORMAL_PLASTIC);
-                    // The clamp protects only the plastic neutral-length conversion.
-                    float actuationRatio = Math.max(KINDA_SMALL_NUMBER, rawActuationRatio);
-                    float newRestLength = Math.max(KINDA_SMALL_NUMBER,
-                            neutralRestLength + Math.signum(springForce) * permanentDelta / actuationRatio);
-                    float appliedDelta = Math.abs(newRestLength - neutralRestLength) * actuationRatio;
-                    normalBeams.restLength[i] = newRestLength;
-                    normalBeams.deform[i] = hardenDeform(yieldLoad, maxDeform,
-                            activeSpring * v.normalHardeningRatio, appliedDelta);
-                }
+                applyPlasticity(v, normalBeams, i, springForce, activeSpring, plasticRelaxation,
+                        normalBeams.actuationRatio[i], v.normalHardeningRatio, NORMAL_PLASTIC);
             }
 
             float fx = totalForce * dx * invDist;
@@ -489,22 +468,8 @@ public final class VehicleInternalForceSolver {
                     float yieldLoad = beams.deform[i];
                     float absSpringForce = Math.abs(springForce);
                     if (activeSpring > KINDA_SMALL_NUMBER && absSpringForce > yieldLoad) {
-                        float maxDeform = beams.maxDeform[i];
-                        if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(PLASTIC_CANDIDATES);
-                        float permanentDelta = normalPlasticDelta(absSpringForce - yieldLoad,
-                                yieldLoad, maxDeform, activeSpring, plasticRelaxation, v.normalHardeningRatio);
-                        if (permanentDelta > 0.0f) {
-                            if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(NORMAL_PLASTIC);
-                            float rawActuationRatio = beams.actuationRatio[i];
-                            float actuationRatio = Math.max(KINDA_SMALL_NUMBER, rawActuationRatio);
-                            float neutralRestLength = beams.restLength[i];
-                            float newRestLength = Math.max(KINDA_SMALL_NUMBER,
-                                    neutralRestLength + Math.signum(springForce) * permanentDelta / actuationRatio);
-                            float appliedDelta = Math.abs(newRestLength - neutralRestLength) * actuationRatio;
-                            beams.restLength[i] = newRestLength;
-                            beams.deform[i] = hardenDeform(yieldLoad, maxDeform,
-                                    activeSpring * v.normalHardeningRatio, appliedDelta);
-                        }
+                        applyPlasticity(v, beams, i, springForce, activeSpring, plasticRelaxation,
+                                beams.actuationRatio[i], v.normalHardeningRatio, NORMAL_PLASTIC);
                     }
                 }
                 simdActive[lane] = active;
@@ -560,20 +525,8 @@ public final class VehicleInternalForceSolver {
             float yieldLoad = supportBeams.deform[i];
             float absSpringForce = Math.abs(springForce);
             if (activeSpring > KINDA_SMALL_NUMBER && absSpringForce > yieldLoad) {
-                float maxDeform = supportBeams.maxDeform[i];
-                if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(PLASTIC_CANDIDATES);
-                float permanentDelta = plasticDeltaFromExcess(absSpringForce - yieldLoad,
-                        yieldLoad, maxDeform,
-                        activeSpring, plasticRelaxation);
-                if (permanentDelta > 0.0f) {
-                    if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(OTHER_PLASTIC);
-                    float newRestLength = Math.max(KINDA_SMALL_NUMBER,
-                            restL + Math.signum(springForce) * permanentDelta);
-                    float appliedDelta = Math.abs(newRestLength - restL);
-                    supportBeams.restLength[i] = newRestLength;
-                    supportBeams.deform[i] = hardenDeform(yieldLoad, maxDeform,
-                            activeSpring, appliedDelta);
-                }
+                applyPlasticity(v, supportBeams, i, springForce, activeSpring, plasticRelaxation,
+                        1f, 1f, OTHER_PLASTIC);
             }
 
             float fx = totalForce * dx * invDist;
@@ -680,20 +633,8 @@ public final class VehicleInternalForceSolver {
             float yieldLoad = boundedBeams.deform[i];
             float absSpringForce = Math.abs(springForce);
             if (plasticStiffness > KINDA_SMALL_NUMBER && absSpringForce > yieldLoad) {
-                float maxDeform = boundedBeams.maxDeform[i];
-                if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(PLASTIC_CANDIDATES);
-                float permanentDelta = plasticDeltaFromExcess(absSpringForce - yieldLoad,
-                        yieldLoad, maxDeform,
-                        plasticStiffness, plasticRelaxation);
-                if (permanentDelta > 0.0f) {
-                    if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(BOUNDED_PLASTIC);
-                    float newRestLength = Math.max(KINDA_SMALL_NUMBER,
-                            restL + Math.signum(springForce) * permanentDelta);
-                    float appliedDelta = Math.abs(newRestLength - restL);
-                    boundedBeams.restLength[i] = newRestLength;
-                    boundedBeams.deform[i] = hardenDeform(yieldLoad, maxDeform,
-                            plasticStiffness, appliedDelta);
-                }
+                applyPlasticity(v, boundedBeams, i, springForce, plasticStiffness, plasticRelaxation,
+                        1f, 1f, BOUNDED_PLASTIC);
             }
 
             float fx = totalForce * dx * invDist;
@@ -789,6 +730,7 @@ public final class VehicleInternalForceSolver {
                 if (permanentDelta > 0.0) {
                     if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(OTHER_PLASTIC);
                     double newTargetDist = targetDist + Math.signum(springForce) * permanentDelta;
+                    newTargetDist = lBeams.limitPlasticLength(i, targetDist, newTargetDist);
                     newTargetDist = Math.clamp(newTargetDist, Math.abs(l1 - l2), l1 + l2);
                     double appliedDelta = Math.abs(newTargetDist - targetDist);
                     double newRestCos = (l1Sq + l2Sq - newTargetDist * newTargetDist) / (2.0 * l1 * l2);
@@ -886,20 +828,8 @@ public final class VehicleInternalForceSolver {
 
             float absSpringForce = Math.abs(springForce);
             if (activeSpring > KINDA_SMALL_NUMBER && absSpringForce > anisotropicBeams.deform[i]) {
-                float maxDeform = anisotropicBeams.maxDeform[i];
-                if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(PLASTIC_CANDIDATES);
-                float permanentDelta = plasticDeltaFromExcess(absSpringForce - anisotropicBeams.deform[i],
-                        anisotropicBeams.deform[i], maxDeform,
-                        activeSpring, plasticRelaxation);
-                if (permanentDelta > 0.0f) {
-                    if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(OTHER_PLASTIC);
-                    float newRestLength = Math.max(KINDA_SMALL_NUMBER,
-                            restL + Math.signum(springForce) * permanentDelta);
-                    float appliedDelta = Math.abs(newRestLength - restL);
-                    anisotropicBeams.restLength[i] = newRestLength;
-                    anisotropicBeams.deform[i] = hardenDeform(anisotropicBeams.deform[i], maxDeform,
-                            activeSpring, appliedDelta);
-                }
+                applyPlasticity(v, anisotropicBeams, i, springForce, activeSpring, plasticRelaxation,
+                        1f, 1f, OTHER_PLASTIC);
             }
 
             float fx = totalForce * dx * invDist;

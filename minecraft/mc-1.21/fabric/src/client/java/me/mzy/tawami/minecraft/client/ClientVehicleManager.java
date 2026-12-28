@@ -40,18 +40,6 @@ import java.util.Set;
 import java.util.UUID;
 
 public final class ClientVehicleManager {
-    private static float normalHardeningCap = SoftBodyVehicle.defaultNormalHardeningCap();
-
-    public static float normalHardeningCap() {
-        return normalHardeningCap;
-    }
-
-    public static void setNormalHardeningCap(float cap) {
-        if (!(cap >= 1)) throw new IllegalArgumentException("Expected a yield multiplier >= 1");
-        normalHardeningCap = cap;
-    }
-
-
     private static final double MIN_INTERACTION_BOUNDS_SIDE = 0.75;
     private static final double MIN_RENDER_BOUNDS_SPAN = 4.0;
     private static final double RENDER_DEFORMATION_MARGIN = 2.0;
@@ -184,7 +172,7 @@ public final class ClientVehicleManager {
             return null;
         }
 
-        SoftBodyVehicle softBody = new SoftBodyVehicle(rootPart, normalHardeningCap);
+        SoftBodyVehicle softBody = new SoftBodyVehicle(rootPart);
         softBody.setWorldOrigin(vehicleEntity.getX(), vehicleEntity.getY(), vehicleEntity.getZ());
         Map<String, com.google.gson.JsonObject> localRegistry = new HashMap<>();
         List<File> assetRoots = TawamiConfigManager.assetRoots();
