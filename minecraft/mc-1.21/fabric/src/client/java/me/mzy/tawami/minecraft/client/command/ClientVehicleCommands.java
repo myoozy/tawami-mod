@@ -58,18 +58,8 @@ public final class ClientVehicleCommands {
                     .then(pcArgument);
             dispatcher.register(ClientCommandManager.literal("spawnvehicle").then(nameArgument));
             dispatcher.register(ClientCommandManager.literal("tawami")
-                    .then(ClientCommandManager.literal("hardening")
-                            .executes(ClientVehicleCommands::showHardening)
-                            .then(ClientCommandManager.literal("default").executes(context -> {
-                                ClientVehicleManager.setNormalHardeningCap(Float.POSITIVE_INFINITY);
-                                return showHardening(context);
-                            }))
-                            .then(ClientCommandManager.argument("multiplier", FloatArgumentType.floatArg(1f))
-                                    .executes(context -> {
-                                        ClientVehicleManager.setNormalHardeningCap(
-                                                FloatArgumentType.getFloat(context, "multiplier"));
-                                        return showHardening(context);
-                                    })))
+                    .then(yieldCap("yieldcap"))
+                    .then(yieldCap("hardening"))
                     .then(ClientCommandManager.literal("transmission")
                             .then(ClientCommandManager.literal("sport").executes(context ->
                                     setTransmission(context, ElectricSignals.SHIFT_MODE, true, "Sport mode")))
@@ -88,11 +78,26 @@ public final class ClientVehicleCommands {
         });
     }
 
+    private static LiteralArgumentBuilder<FabricClientCommandSource> yieldCap(String name) {
+        return ClientCommandManager.literal(name)
+                .executes(ClientVehicleCommands::showHardening)
+                .then(ClientCommandManager.literal("default").executes(context -> {
+                    ClientVehicleManager.setNormalHardeningCap(Float.POSITIVE_INFINITY);
+                    return showHardening(context);
+                }))
+                .then(ClientCommandManager.argument("multiplier", FloatArgumentType.floatArg(1f))
+                        .executes(context -> {
+                            ClientVehicleManager.setNormalHardeningCap(
+                                    FloatArgumentType.getFloat(context, "multiplier"));
+                            return showHardening(context);
+                        }));
+    }
+
     private static int showHardening(CommandContext<FabricClientCommandSource> context) {
         float cap = ClientVehicleManager.normalHardeningCap();
         String value = Float.isFinite(cap) ? cap + "x initial yield (up to authored limit)" : "authored limit";
-        context.getSource().sendFeedback(Text.literal("Normal beam hardening for newly loaded vehicles: " + value
-                + ". Spawn a new vehicle to compare. Session only."));
+        context.getSource().sendFeedback(Text.literal("Normal beam yield cap for new vehicles: " + value
+                + ". /tawami yieldcap 1 disables further hardening. Spawn a new vehicle. Session only."));
         return 1;
     }
 

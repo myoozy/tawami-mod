@@ -14,11 +14,14 @@ barrier; precompression and actuator motion alone do not count as deformation.
 
 ## Comparing normal beam hardening
 
-Use `/tawami hardening` to see the setting for the next vehicle.
-`/tawami hardening 2.5` caps the yield force of normal beams at 2.5 times
+Use `/tawami yieldcap` to see the setting for the next vehicle.
+`/tawami yieldcap 2.5` caps the yield force of normal beams at 2.5 times
 their initial yield force, preserving lower vehicle-defined limits. Values
 start at 1 (no further hardening). Spring stiffness and initial yield stay
-unchanged. Use `/tawami hardening default` to remove the extra cap.
+unchanged. Use `/tawami yieldcap default` to remove the extra cap.
+The old `/tawami hardening` command accepts the same values.
+Higher caps allow more hardening after yielding. They do not change the rate
+of hardening. Damaged beams retain their elevated yield force between impacts.
 
 Spawn a fresh vehicle after each change. Resetting or waking an existing
 vehicle retains its original setting. Commands apply locally until client
