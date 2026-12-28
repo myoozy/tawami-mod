@@ -36,6 +36,8 @@ public class SoftBodyVehicle {
     public final ElectricBus electrics = new ElectricBus();
     public final BeamContainer normalBeams = new BeamContainer();
     private final float normalHardeningCap;
+    // Package-local research control, set before stepping. H = ratio * active spring stiffness.
+    float normalHardeningRatio = 1.0f;
 
     public static float defaultNormalHardeningCap() {
         return Boolean.getBoolean("tawami.limitNormalHardening") ? 2f : Float.POSITIVE_INFINITY;

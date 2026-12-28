@@ -15,6 +15,32 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class BeamPlasticDeformationTest {
     @Test
+    void reducedHardeningBalancesElasticReleaseAndRespectsGainLimitInBothDirections() {
+        for (float sign : new float[]{-1f, 1f}) {
+            for (float ceiling : new float[]{10f, 13f, 100f}) {
+                var v = new SoftBodyVehicle(null);
+                v.normalHardeningRatio = .25f;
+                v.nodes.count = 2;
+                v.nodes.posX[1] = 1f + sign * .25f;
+                var b = v.normalBeams;
+                b.count = 1;
+                b.node2[0] = 1;
+                b.restLength[0] = b.actuationRatio[0] = 1f;
+                b.spring[0] = 200f;
+                b.deform[0] = 10f;
+                b.maxDeform[0] = ceiling;
+                b.strength[0] = 1000f;
+                b.wheelId[0] = -1;
+                v.solveInternalForces(.001f, 1f);
+                // 40 N excess with H/k = 1/4 gives 8 N gain before the authored limit.
+                float expected = Math.min(18f, ceiling);
+                assertEquals(expected, b.deform[0], .0001f);
+                assertEquals(1f + sign * (50f - expected) / 200f, b.restLength[0], .0001f);
+            }
+        }
+    }
+
+    @Test
     void experimentalLimitKeepsLowerCeilingsAndDisabledThresholds() {
         assertEquals(20f, SoftBodyVehicle.limitedNormalYield(10f, 100f, 2f));
         assertEquals(25f, SoftBodyVehicle.limitedNormalYield(10f, 100f, 2.5f));
