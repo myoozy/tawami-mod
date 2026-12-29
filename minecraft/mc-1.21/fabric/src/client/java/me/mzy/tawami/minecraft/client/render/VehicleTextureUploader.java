@@ -81,42 +81,11 @@ public final class VehicleTextureUploader {
     /**
      * Immutable cache key for a diffuse+opacity composition. Both resources are
      * value-semantics handles, so two vehicles composing the same pair share one
-     * GL texture (lifecycle ownership is tracked separately).
+     * GL texture when paint and premultiplication also match. The record hashes
+     * its components without allocating an Object[] on each lookup.
      */
-    private static final class ComposedKey {
-        final TextureResource diffuse;
-        final TextureResource opacity;
-        /** Part of the key: the same pair composes differently for a premultiplied blend. */
-        final boolean premultiplied;
-        final MaterialRenderPlan.FlatPaint paint;
-
-        ComposedKey(TextureResource diffuse, TextureResource opacity, boolean premultiplied,
-                    MaterialRenderPlan.FlatPaint paint) {
-            this.diffuse = diffuse;
-            this.opacity = opacity;
-            this.premultiplied = premultiplied;
-            this.paint = paint;
-        }
-
-        @Override
-        public boolean equals(Object o) {
-            if (this == o) {
-                return true;
-            }
-            if (!(o instanceof ComposedKey that)) {
-                return false;
-            }
-            return premultiplied == that.premultiplied
-                    && java.util.Objects.equals(paint, that.paint)
-                    && java.util.Objects.equals(diffuse, that.diffuse)
-                    && java.util.Objects.equals(opacity, that.opacity);
-        }
-
-        @Override
-        public int hashCode() {
-            return java.util.Objects.hash(diffuse, opacity, premultiplied, paint);
-        }
-    }
+    private record ComposedKey(TextureResource diffuse, TextureResource opacity,
+                               boolean premultiplied, MaterialRenderPlan.FlatPaint paint) {}
 
     private final Map<TextureResource, Entry> textures = new HashMap<>();
     private final Map<String, Set<TextureResource>> byNamespace = new HashMap<>();

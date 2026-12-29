@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -20,6 +21,7 @@ import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -61,6 +63,36 @@ class TextureResourceLocatorTest {
                 out.closeEntry();
             }
         }
+    }
+
+    @Test
+    void repeatedCacheHitsDoNotRehashTheSourcePath() {
+        class CountingFile extends File {
+            int calls;
+
+            CountingFile() {
+                super("SyntheticPack.zip");
+            }
+
+            @Override
+            public int hashCode() {
+                calls++;
+                return super.hashCode();
+            }
+        }
+        CountingFile source = new CountingFile();
+        String entry = "vehicles/synthetic/panel.dds";
+        TextureResource handle = new TextureResource(source, entry, true);
+        TextureResource equivalent = new TextureResource(new File(source.getPath()), entry, true);
+        Map<TextureResource, String> cache = new java.util.HashMap<>();
+        cache.put(equivalent, "panel");
+
+        assertEquals("panel", cache.get(handle));
+        assertEquals("panel", cache.get(handle));
+        assertEquals(1, source.calls);
+        assertNotEquals(handle, new TextureResource(source, entry, false));
+        assertNotEquals(handle, new TextureResource(source, "other.dds", true));
+        assertNotEquals(handle, new TextureResource(new File("OtherPack.zip"), entry, true));
     }
 
     @Test

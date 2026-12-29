@@ -133,7 +133,7 @@ public final class ClientVehicleManager {
                     vehicleEntity.getUuid(),
                     vehicleEntity.getRootPartName(),
                     vehicleEntity.getPcFileName())) {
-                managed = createVehicle(client, vehicleEntity);
+                managed = createVehicle(vehicleEntity);
                 if (managed != null) {
                     RETAINED_VEHICLES.put(managed.uuid, managed);
                 }
@@ -167,7 +167,7 @@ public final class ClientVehicleManager {
         enforceCacheBudget();
     }
 
-    private static ManagedVehicle createVehicle(MinecraftClient client, PhysicsVehicleEntity vehicleEntity) {
+    private static ManagedVehicle createVehicle(PhysicsVehicleEntity vehicleEntity) {
         String rootPart = vehicleEntity.getRootPartName();
         if (rootPart.isEmpty()) {
             return null;
@@ -246,8 +246,7 @@ public final class ClientVehicleManager {
             softBody.interactionBoundsSide = boundsProfile.interactionSide();
             softBody.renderBoundsMaxSpan = boundsProfile.renderMaxSpan();
 
-            float playerYaw = client.player != null ? client.player.getYaw() : 0.0f;
-            me.mzy.tawami.minecraft.client.minecraft.MinecraftVehicleTransforms.rotateNodes(softBody.nodes, playerYaw, 0, 0);
+            me.mzy.tawami.minecraft.client.minecraft.MinecraftVehicleTransforms.rotateNodes(softBody.nodes, vehicleEntity.getYaw(), 0, 0);
             LOAD_FAILURES.recordSuccess(vehicleEntity.getId());
             ManagedVehicle managed = new ManagedVehicle(vehicleEntity, softBody);
             BY_SIMULATION.put(softBody, managed);

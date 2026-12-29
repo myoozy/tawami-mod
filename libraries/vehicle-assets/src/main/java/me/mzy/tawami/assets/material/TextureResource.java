@@ -28,12 +28,17 @@ public final class TextureResource {
     private final File source;
     private final String entryPath;
     private final boolean zip;
+    private final int hash;
 
     /** Package-private: only {@link TextureResourceLocator} constructs handles. */
     TextureResource(File source, String entryPath, boolean zip) {
         this.source = Objects.requireNonNull(source, "source");
         this.entryPath = Objects.requireNonNull(entryPath, "entryPath");
         this.zip = zip;
+        // File.hashCode() can allocate a lowercased path on Windows. This immutable
+        // handle is reused for texture cache lookups on every draw.
+        int pathHash = 31 * source.hashCode() + entryPath.hashCode();
+        this.hash = 31 * pathHash + (zip ? 1 : 0);
     }
 
     /** Stable source identity for caching/diagnostics. */
@@ -61,10 +66,7 @@ public final class TextureResource {
 
     @Override
     public int hashCode() {
-        int result = source.hashCode();
-        result = 31 * result + entryPath.hashCode();
-        result = 31 * result + (zip ? 1 : 0);
-        return result;
+        return hash;
     }
 
     @Override
