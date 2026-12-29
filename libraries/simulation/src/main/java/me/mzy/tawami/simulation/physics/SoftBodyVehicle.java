@@ -35,8 +35,9 @@ public class SoftBodyVehicle {
     public final NodeContainer nodes = new NodeContainer();
     public final ElectricBus electrics = new ElectricBus();
     public final BeamContainer normalBeams = new BeamContainer();
-    // Package-local research control, set before stepping. H = ratio * active spring stiffness.
-    float normalHardeningRatio = 1.0f;
+    // Package-local controls for paired research runs, set only before stepping.
+    float normalHardeningRatio = .25f;
+    boolean linearNormalHardening;
 
     public final CouplerContainer couplers = new CouplerContainer();
     private final ArrayDeque<LatchToggle> pendingLatchToggles = new ArrayDeque<>();

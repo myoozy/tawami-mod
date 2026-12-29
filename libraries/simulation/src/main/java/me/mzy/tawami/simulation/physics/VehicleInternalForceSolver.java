@@ -286,7 +286,18 @@ public final class VehicleInternalForceSolver {
         if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(PLASTIC_CANDIDATES);
         float yield = beams.deform[i], ceiling = beams.maxDeform[i];
         float excess = Math.abs(springForce) - yield;
-        float delta = plasticDeltaFromExcess(excess, yield, ceiling, stiffness, relaxation, ratio);
+        // Normal beams: Ynew² = Y² + 2*a*k*d, a = alpha * initial yield.
+        // Solve g² + 2*(Y+a)*g = 2*a*excess for the gain before relaxation.
+        boolean declining = beams == v.normalBeams && !v.linearNormalHardening;
+        double a = declining ? (double) ratio * beams.baseDeform[i] : 0;
+        float delta;
+        if (a > 0) {
+            double sum = yield + a;
+            double gain = 2*a*excess / (sum + Math.sqrt(sum*sum + 2*a*excess));
+            delta = (float) (relaxation * (excess - Math.min(gain, Math.max(0f, ceiling - yield))) / stiffness);
+        } else {
+            delta = plasticDeltaFromExcess(excess, yield, ceiling, stiffness, relaxation, declining ? 0f : ratio);
+        }
         if (!(delta > 0)) return;
         float scale = Math.max(KINDA_SMALL_NUMBER, actuation);
         float previous = beams.restLength[i];
@@ -295,7 +306,13 @@ public final class VehicleInternalForceSolver {
         if (next == previous) return;
         if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(metric);
         beams.restLength[i] = next;
-        beams.deform[i] = hardenDeform(yield, ceiling, stiffness * ratio, Math.abs(next - previous) * scale);
+        float distance = Math.abs(next - previous) * scale;
+        if (a > 0) {
+            double updated = Math.sqrt((double) yield * yield + 2*a*stiffness*distance);
+            beams.deform[i] = (float) Math.min(Math.max(yield, ceiling), updated);
+        } else if (!declining) {
+            beams.deform[i] = hardenDeform(yield, ceiling, stiffness * ratio, distance);
+        }
     }
 
     private static double plasticDeltaFromExcess(double excessLoad, double yieldLoad, double maxYieldLoad,

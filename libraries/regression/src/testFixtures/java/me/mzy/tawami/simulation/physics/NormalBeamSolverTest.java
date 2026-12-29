@@ -158,7 +158,10 @@ class NormalBeamSolverTest {
                 for (SoftBodyVehicle v : List.of(a, b)) {
                     v.nodes.posX[1] = 1.25f; // Exactly 50 N spring load.
                     if (fracture) v.normalBeams.strength[0] = threshold;
-                    else { v.normalBeams.deform[0] = threshold; v.normalBeams.maxDeform[0] = 100; }
+                    else {
+                        v.normalBeams.baseDeform[0] = v.normalBeams.deform[0] = threshold;
+                        v.normalBeams.maxDeform[0] = 100;
+                    }
                 }
                 configure(a, PACKET_SCALAR, width); configure(b, simdMode, width);
                 assertEquals(PACKET_SCALAR, new VehicleInternalForceSolver(a).solveNormalBeams(1));

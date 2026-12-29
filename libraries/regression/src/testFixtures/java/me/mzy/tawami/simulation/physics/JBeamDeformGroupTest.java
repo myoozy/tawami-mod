@@ -112,7 +112,7 @@ class JBeamDeformGroupTest {
     void solvingPlasticStretchPublishesDamageInTheSameSubstep() {
         SoftBodyVehicle vehicle = vehicleWithTwoNodes();
         vehicle.addBeam(beam(List.of("windshield"), 0.10f, Float.MAX_VALUE));
-        vehicle.normalBeams.deform[0] = 1.0f;
+        vehicle.normalBeams.baseDeform[0] = vehicle.normalBeams.deform[0] = 1.0f;
         vehicle.nodes.posX[1] = 1.4f;
 
         vehicle.solveInternalForces(0.0005f, 1.0f);

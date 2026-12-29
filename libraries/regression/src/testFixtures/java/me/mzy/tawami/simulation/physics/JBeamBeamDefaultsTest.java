@@ -59,7 +59,7 @@ class JBeamBeamDefaultsTest {
             for (int i=0; i<3; i++) {
                 v.solveInternalForces(.001f, 1);
                 assertEquals(sign < 0 ? .8 : 1.1, b.restLength[0], EPS);
-                assertEquals(sign < 0 ? 41 : 21, b.deform[0], EPS);
+                assertEquals(Math.sqrt(sign < 0 ? 21 : 11), b.deform[0], EPS);
                 if (i == 1) b.reset();
             }
         }
@@ -78,7 +78,7 @@ class JBeamBeamDefaultsTest {
         v.solveInternalForces(.001f, 1);
         assertEquals(1.1, b.restLength[0], EPS);
         assertEquals(2, b.actuationRatio[0], EPS);
-        assertEquals(41, b.deform[0], EPS);
+        assertEquals(Math.sqrt(21), b.deform[0], EPS);
     }
 
     @Test
