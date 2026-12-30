@@ -58,10 +58,25 @@ bounded fallback rules are:
   combustion-engine port 2 or higher (with no children), as well as terminal
   `compressor` or `hydraulicPump` leaves attached to any resolved parent
   without parser-error markers, are isolated (not simulated);
+- unloaded dead-end branches (no wheel reference, no prime mover, no parser or
+  validation errors) attached to a multi-output carrier or sharing a port with
+  a wheel-bearing sibling are pruned;
+- multiple wheel-bearing outputs sharing one downstream port on a non-prime-mover
+  device are coupled via synthetic 1:1 `locked` coaxial differentials;
+- single-output `differential` or `splitShaft` devices (for example after
+  isolating an accessory or pruning an unloaded PTO branch) downgrade to a
+  pass-through `shaft` retaining the authored `gearRatio` (`1.0` for `splitShaft`);
 - nonlinear central viscosity (`viscousExponent != 1`) combined with other
   couplings downgrades `viscousExponent` to `1.0`, while incompatible viscous
   axles or `torqueConverter` downstream LSD/viscous couplings downgrade those
   differentials to `open`.
+
+JBeam `rotators` sections (public syntax reference:
+`https://documentation.beamng.com/modding/vehicle/sections/rotators/`) are
+adapted as lightweight, non-colliding, tire-free 4-ray hub surrogates mounted on
+the authored `node1`–`node2` axis so powertrain shafts and service/parking
+brakes can couple to them. Driven `group` physical meshes/propellers are not
+directly torqued by this surrogate.
 
 Malformed numbers, cycles, duplicate names, missing or shared wheels, port
 conflicts, unresolved modifiers, parser-error records, and inline unknown

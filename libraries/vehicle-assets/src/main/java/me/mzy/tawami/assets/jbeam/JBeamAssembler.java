@@ -204,9 +204,10 @@ public class JBeamAssembler {
             int beamsCount = vehicle.normalBeams.count + vehicle.supportBeams.count + vehicle.boundedBeams.count;
             System.out.println("✅ Pass 2 Complete: Structures built | Total beams: " + beamsCount);
 
-            // Pass 3: 逆向解析车轮
+            // Pass 3: 逆向解析车轮与旋转体 (rotators)
             System.out.println("Assembling Wheels");
             JsonObject wheelConfigBlackboard = new JsonObject();
+            JsonObject rotatorConfigBlackboard = new JsonObject();
             for (PartEntry entry : activeParts) {
                 if (entry.json.has("pressureWheels")) {
                     JBeamPressureWheelsParser.parsePressureWheels(
@@ -214,6 +215,14 @@ public class JBeamAssembler {
                             vehicle,
                             entry,
                             wheelConfigBlackboard
+                    );
+                }
+                if (entry.json.has("rotators")) {
+                    JBeamRotatorsParser.parseRotators(
+                            entry.json.getAsJsonArray("rotators"),
+                            vehicle,
+                            entry,
+                            rotatorConfigBlackboard
                     );
                 }
             }

@@ -51,9 +51,12 @@ not included. This is not a claim that development was historically clean-room.
   in the Java file. Copyright Zhengyi Miao. It is not a BeamNG device adaptation.
   The recursive single-engine tree mapping (`CouplingLink`, `multiShaft`
   equal-share projection), the 6–12 channel symmetric Projected Gauss-Seidel
-  box-QP extension in `JointCouplingSolver`, and `CompilePolicy.DIAGNOSED_FALLBACK`
-  were authored independently from rotational mechanics, standard convex box-QP
-  methods, and public JBeam format field roles only; regression coverage is
+  box-QP extension in `JointCouplingSolver`, `CompilePolicy.DIAGNOSED_FALLBACK`
+  (including shared-port coaxial coupling, unloaded dead-end pruning, and
+  `hydrodynamicRetarder` / single-output pass-through downgrades), and the
+  `JBeamRotatorsParser` non-colliding hub surrogate were authored independently
+  from rotational mechanics, standard convex box-QP methods, and public JBeam
+  format documentation (`documentation.beamng.com`) only; regression coverage is
   synthetic and makes no claim of upstream numerical equivalence.
 - Flexbody locators: project records retain the September 2026 comparative
   consultation of Rigs of Rods GPLv3 FlexBody/locator code. The recorded review
