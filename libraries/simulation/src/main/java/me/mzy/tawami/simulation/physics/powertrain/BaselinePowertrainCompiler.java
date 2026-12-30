@@ -90,6 +90,21 @@ public final class BaselinePowertrainCompiler {
         List<Device> adjusted = new ArrayList<>(input.size());
         for (Device device : input) {
             Map<String, Object> params = device.parameters();
+            boolean hasError = params.keySet().stream().anyMatch(k -> k.startsWith("!"));
+            if ("hydrodynamicRetarder".equals(device.type()) && !hasError) {
+                Map<String, Object> shaftParams = new LinkedHashMap<>();
+                Object rawRatio = params.get("gearRatio");
+                if (rawRatio instanceof Number n && Double.isFinite(n.doubleValue()) && n.doubleValue() > 0) {
+                    shaftParams.put("gearRatio", n.doubleValue());
+                } else {
+                    shaftParams.put("gearRatio", 1.0);
+                }
+                fallbacks.add("[fallback] " + device.name()
+                        + ": unsupported hydrodynamicRetarder downgraded to pass-through shaft (retarder braking not modeled)");
+                adjusted.add(new Device("shaft", device.name(), device.inputName(), device.inputIndex(),
+                        shaftParams, device.inputNotices()));
+                continue;
+            }
             Map<String, Object> next = null;
             if ("electricMotor".equals(device.type()) && !params.containsKey("inertia")) {
                 next = new LinkedHashMap<>(params);
@@ -121,8 +136,17 @@ public final class BaselinePowertrainCompiler {
         Map<String, Device> names = new LinkedHashMap<>();
         // Ambiguous identifiers prevent any trustworthy connectivity reconstruction.
         for (Device device : devices) {
-            if (device.name() == null || device.name().isBlank() || names.putIfAbsent(device.name(), device) != null)
+            if (device.name() == null || device.name().isBlank()) {
                 diagnostics.add("Powertrain disabled: missing or duplicate device name '" + device.name() + "'. Give every device a unique name.");
+            } else {
+                Device existing = names.putIfAbsent(device.name(), device);
+                if (existing != null) {
+                    diagnostics.add("Powertrain disabled: missing or duplicate device name '" + device.name()
+                            + "'. Give every device a unique name. [existing: " + existing.type() + "<-"
+                            + existing.inputName() + "#" + existing.inputIndex()
+                            + "; duplicate: " + device.type() + "<-" + device.inputName() + "#" + device.inputIndex() + "]");
+                }
+            }
         }
         if (!diagnostics.isEmpty()) return new Build(List.of(), diagnostics, fallbacks);
         Map<Device, List<Device>> children = new HashMap<>();
@@ -162,12 +186,19 @@ public final class BaselinePowertrainCompiler {
                     && device.inputIndex() > 1 && device.inputIndex() <= ports && portUses == 1
                     && children.get(device).isEmpty()
                     && (knownAux ? errors.get(device).isEmpty() : true);
-            if (valid) {
+            boolean fallbackAux = !valid && knownAux && policy == CompilePolicy.DIAGNOSED_FALLBACK
+                    && parent != null && children.get(device).isEmpty()
+                    && device.parameters().keySet().stream().noneMatch(k -> k.startsWith("!"));
+            if (valid || fallbackAux) {
                 children.get(parent).remove(device);
                 neighbors.get(parent).remove(device);
                 neighbors.get(device).remove(parent);
                 isolatedAuxiliaries.add(device);
-                if ("compressor".equals(device.type()))
+                if (fallbackAux) {
+                    fallbacks.add("[fallback] " + device.name() + ": terminal " + device.type()
+                            + " accessory on '" + parent.name() + "' port " + device.inputIndex()
+                            + " isolated (not simulated)");
+                } else if ("compressor".equals(device.type()))
                     diagnostics.add(device.name() + ": compressor attachment retained but not simulated; compressor load, compressed-air pressure and pneumatic brakes are not modeled");
                 else if ("hydraulicPump".equals(device.type()))
                     diagnostics.add(device.name() + ": hydraulic pump attachment retained but not simulated; pump load, hydraulic pressure and connected actuators are not modeled");
@@ -589,7 +620,7 @@ public final class BaselinePowertrainCompiler {
                     found = index;
                 }
             }
-            if (found == -1) failures.add("missing wheel '" + name + "'");
+            if (found == -1) failures.add(device.name() + ": missing wheel '" + name + "'");
             else links.add(new WheelLink(found, ratio, share, primaryPath));
         } else if (Set.of("shaft", "torsionReactor", "rangeBox").contains(device.type())) {
             int port = outputPort(device);
@@ -616,7 +647,7 @@ public final class BaselinePowertrainCompiler {
         } else if ("splitShaft".equals(device.type())) {
             if (outputs.size() != 2 || outputs.stream().filter(d -> d.inputIndex() == 1).count() != 1
                     || outputs.stream().filter(d -> d.inputIndex() == 2).count() != 1) {
-                failures.add(device.name() + " splitshaft requires exactly ports 1 and 2");
+                failures.add(device.name() + " splitshaft requires exactly ports 1 and 2 (found outputs: " + formatOutputs(outputs) + ")");
                 return;
             }
             int primaryPort = (int) number(device, "primaryOutputID", 1);
@@ -641,7 +672,7 @@ public final class BaselinePowertrainCompiler {
             if (outputs.size() != 2 || outputs.get(0).inputIndex() + outputs.get(1).inputIndex() != 3
                     || outputs.get(0).inputIndex() == outputs.get(1).inputIndex()
                     || outputs.stream().anyMatch(d -> d.inputIndex() < 1 || d.inputIndex() > 2))
-                failures.add(device.name() + " differential requires exactly ports 1 and 2");
+                failures.add(device.name() + " differential requires exactly ports 1 and 2 (found outputs: " + formatOutputs(outputs) + ")");
             else {
                 Device left = outputs.get(0).inputIndex() == 1 ? outputs.get(0) : outputs.get(1);
                 Device right = outputs.get(0).inputIndex() == 2 ? outputs.get(0) : outputs.get(1);
@@ -1001,6 +1032,12 @@ public final class BaselinePowertrainCompiler {
     }
     private static boolean isPrimeMover(Device device) {
         return "combustionEngine".equals(device.type()) || "electricMotor".equals(device.type());
+    }
+
+    private static String formatOutputs(List<Device> outputs) {
+        if (outputs.isEmpty()) return "none";
+        return outputs.stream().map(d -> d.name() + "@" + d.inputIndex())
+                .collect(java.util.stream.Collectors.joining(", "));
     }
 
     private static boolean rootInput(Device d) {

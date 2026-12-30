@@ -50,9 +50,14 @@ printed to `stderr`, and surfaced as a warning banner on the client HUD. The
 bounded fallback rules are:
 - omitted `electricMotor` `inertia` uses a project fallback of `0.1 kg*m^2`
   (explicitly nonpositive or nonfinite `inertia` still rejects);
+- `hydrodynamicRetarder` devices without parser-error markers downgrade to a
+  pass-through `shaft` (preserving a valid positive `gearRatio`, defaulting to
+  `1.0`); retarder braking is not modeled;
 - unrecognized string `diffType`/`differentialType` values downgrade to `open`;
 - unrecognized terminal accessories directly on a uniquely occupied declared
-  combustion-engine port 2 or higher (with no children) are isolated;
+  combustion-engine port 2 or higher (with no children), as well as terminal
+  `compressor` or `hydraulicPump` leaves attached to any resolved parent
+  without parser-error markers, are isolated (not simulated);
 - nonlinear central viscosity (`viscousExponent != 1`) combined with other
   couplings downgrades `viscousExponent` to `1.0`, while incompatible viscous
   axles or `torqueConverter` downstream LSD/viscous couplings downgrade those

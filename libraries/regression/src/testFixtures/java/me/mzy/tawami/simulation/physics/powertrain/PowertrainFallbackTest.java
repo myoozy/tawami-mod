@@ -110,6 +110,39 @@ class PowertrainFallbackTest {
         assertTrue(linearFallback.fallbacks().stream().anyMatch(s -> s.contains("downgraded to linear (1.0)")));
     }
 
+    @Test void hydrodynamicRetarderAndNonStandardTerminalAccessoriesFallBackWithDiagnostics() {
+        var wheels = SplitPowertrainRuntimeTest.body().wheels;
+        List<Device> devices = List.of(
+                new Device("combustionEngine", "engine", "dummy", 0,
+                        Map.of("inertia", 1, "idleRPM", 800, "maxRPM", 6000, "torque", 150)),
+                new Device("frictionClutch", "clutch", "engine", 1, Map.of("clutchTorque", 250)),
+                new Device("manualGearbox", "gearbox", "clutch", 1, Map.of("gearRatios", List.of(-2, 0, 2))),
+                new Device("hydrodynamicRetarder", "retarder", "gearbox", 1, Map.of("maxTorque", 1500)),
+                new Device("differential", "diff", "retarder", 1, Map.of("gearRatio", 3, "diffType", "open")),
+                new Device("shaft", "left", "diff", 1, Map.of("wheelName", "W0")),
+                new Device("shaft", "right", "diff", 2, Map.of("wheelName", "W1")),
+                new Device("compressor", "airComp", "engine", 2, Map.of("pumpDisplacement", 0.001)),
+                new Device("hydraulicPump", "ptoPump", "gearbox", 2, Map.of()));
+
+        assertTrue(BaselinePowertrainCompiler.compile(devices, wheels, CompilePolicy.STRICT).drives().isEmpty());
+        var build = BaselinePowertrainCompiler.compile(devices, wheels, CompilePolicy.DIAGNOSED_FALLBACK);
+        assertEquals(1, build.drives().size(), build.diagnostics().toString());
+        assertEquals(3, build.fallbacks().size(), build.fallbacks().toString());
+        assertTrue(build.fallbacks().stream().anyMatch(s -> s.contains("hydrodynamicRetarder downgraded to pass-through shaft")));
+        assertTrue(build.fallbacks().stream().anyMatch(s -> s.contains("airComp: terminal compressor accessory")));
+        assertTrue(build.fallbacks().stream().anyMatch(s -> s.contains("ptoPump: terminal hydraulicPump accessory")));
+
+        // A non-terminal compressor (on the power path) must still reject even in DIAGNOSED_FALLBACK.
+        List<Device> inlineComp = List.of(
+                new Device("combustionEngine", "engine", "dummy", 0,
+                        Map.of("inertia", 1, "idleRPM", 800, "maxRPM", 6000, "torque", 150)),
+                new Device("compressor", "inlineComp", "engine", 1, Map.of("pumpDisplacement", 0.001)),
+                new Device("differential", "diff", "inlineComp", 1, Map.of("gearRatio", 3, "diffType", "open")),
+                new Device("shaft", "left", "diff", 1, Map.of("wheelName", "W0")),
+                new Device("shaft", "right", "diff", 2, Map.of("wheelName", "W1")));
+        assertTrue(BaselinePowertrainCompiler.compile(inlineComp, wheels, CompilePolicy.DIAGNOSED_FALLBACK).drives().isEmpty());
+    }
+
     @Test void structuralAndNumericalCorruptionStillRejectsEvenInFallbackMode() {
         var wheels = SplitPowertrainRuntimeTest.body().wheels;
         // Missing wheel
