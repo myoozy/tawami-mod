@@ -9,7 +9,7 @@ import net.minecraft.text.Text;
 /** Minimal powertrain HUD for the Tawami vehicle the local player is riding. */
 public final class ClientVehicleHudRenderer {
     private record HudState(int vehicleId, float engineRpm, String gear, String shiftMode,
-                            float turboPressurePsi, float superchargerPressurePsi) {}
+                            float turboPressurePsi, float superchargerPressurePsi, int fallbackCount) {}
 
     private static volatile HudState state;
     private static double physicsTotalMs;
@@ -34,7 +34,8 @@ public final class ClientVehicleHudRenderer {
                 vehicle.powertrain.debugCurrentGearName(),
                 vehicle.powertrain.drivingShiftDisplay(),
                 vehicle.powertrain.debugTurboPressurePSI(),
-                vehicle.powertrain.debugSuperchargerPressurePSI());
+                vehicle.powertrain.debugSuperchargerPressurePSI(),
+                vehicle.powertrain.fallbackCount());
     }
 
     public static void register() {
@@ -56,6 +57,11 @@ public final class ClientVehicleHudRenderer {
                     Text.literal(String.format("Turbo pressure proxy: %.2f PSI", snapshot.turboPressurePsi())), 10, 40, 0xFFFFFF);
             drawContext.drawTextWithShadow(client.textRenderer,
                     Text.literal(String.format("Supercharger pressure proxy: %.2f PSI", snapshot.superchargerPressurePsi())), 10, 50, 0xFFFFFF);
+            if (snapshot.fallbackCount() > 0) {
+                drawContext.drawTextWithShadow(client.textRenderer,
+                        Text.literal("Powertrain fallback active (" + snapshot.fallbackCount() + ") - see log"),
+                        10, 60, 0xFFAA00);
+            }
         });
     }
 }

@@ -65,7 +65,8 @@ final class HydraulicDriveline {
         this.wheelTorques = new float[drive.wheels().size()];
 
         dryChannels = HydraulicDryChannel.compile(drive, ratedCrankTorque);
-        usesDryNetwork = dryChannels.length > 0 && (dryChannels.length > 1 || local.branchCarrier() != null);
+        usesDryNetwork = dryChannels.length > 0 && (dryChannels.length > 1 || local.branchCarrier() != null
+                || drive.couplings().size() > 1 || drive.wheels().size() > 4);
         dryCapacities = new double[dryChannels.length + 1];
         cross = new double[dryChannels.length];
         dryResponse = new double[dryChannels.length][dryChannels.length];
@@ -105,8 +106,9 @@ final class HydraulicDriveline {
     }
 
     double outputMap(WheelLink[] wheels, int index) {
-        return hasSplitOrCenter ? couplingRatio * primaryMap[index]
-                : wheels[index].ratio() * wheels[index].share();
+        if (hasSplitOrCenter) return couplingRatio * primaryMap[index];
+        WheelLink wheel = wheels[index];
+        return wheel.primaryPath() ? wheel.ratio() * wheel.share() : 0;
     }
 
     int lockCount() {

@@ -9,6 +9,7 @@ import java.util.Set;
 import me.mzy.tawami.simulation.physics.SoftBodyVehicle;
 import me.mzy.tawami.simulation.physics.powertrain.BaselinePowertrainConfig.BranchCarrierLink;
 import me.mzy.tawami.simulation.physics.powertrain.BaselinePowertrainConfig.CenterLink;
+import me.mzy.tawami.simulation.physics.powertrain.BaselinePowertrainConfig.CouplingLink;
 import me.mzy.tawami.simulation.physics.powertrain.BaselinePowertrainConfig.Device;
 import me.mzy.tawami.simulation.physics.powertrain.BaselinePowertrainConfig.Drive;
 import me.mzy.tawami.simulation.physics.powertrain.BaselinePowertrainConfig.LsdLink;
@@ -201,13 +202,13 @@ final class PowertrainDriveUnit {
         wheels = drive.wheels().toArray(WheelLink[]::new);
         double ratedCrankTorque = computeRatedCrankTorque(nominalCapacity, values, cvt, drive.ranges());
         LocalCouplingConfig local = buildLocalCouplingConfig(drive, wheels, ratedCrankTorque);
-        hasSplit = local.split() != null;
-        initialSplitCommand = local.initialSplitCommand();
+        hasSplit = local.split() != null || drive.couplings().stream().anyMatch(CouplingLink::split);
+        initialSplitCommand = resolveInitialSplitCommand(drive, local);
         wheelOutputMap = new double[wheels.length];
         for (int i = 0; i < wheels.length; i++) {
-            wheelOutputMap[i] = local.split() == null
-                    ? wheels[i].ratio() * wheels[i].share()
-                    : local.couplingRatio() * local.primaryMap()[i];
+            wheelOutputMap[i] = local.split() != null
+                    ? local.couplingRatio() * local.primaryMap()[i]
+                    : (wheels[i].primaryPath() ? wheels[i].ratio() * wheels[i].share() : 0);
         }
 
         List<TorsionMountReactionSolver> mounts = new ArrayList<>();
@@ -227,7 +228,9 @@ final class PowertrainDriveUnit {
             boolean linearCenter = local.center() == null || local.differentialLock() != null || local.couplingExponent() == 1;
             boolean composedAxles = (local.split() != null || local.center() != null || local.branchCarrier() != null) && !drive.axles().isEmpty();
             boolean centralLsd = local.center() != null && "lsd".equals(DifferentialLockPolicy.initialMode(local.center().device().parameters()));
-            if (composedAxles || centralLsd || local.axleViscous() || dct != null && linearCenter) {
+            boolean generalTreeCoupling = drive.couplings().size() > 1
+                    || (drive.couplings().size() == 1 && local.lsd() == null && local.split() == null && local.center() == null);
+            if (composedAxles || centralLsd || local.axleViscous() || generalTreeCoupling || dct != null && linearCenter) {
                 driveline = new CoupledDriveline(drive, reactions, ratedCrankTorque);
                 nonlinearDct = null;
                 simple = null;
@@ -561,6 +564,14 @@ final class PowertrainDriveUnit {
         torqueFactor = 1;
         cvtAutomatic = initialCvtAutomatic;
         splitCommand = initialSplitCommand;
+    }
+
+    private static double resolveInitialSplitCommand(Drive drive, LocalCouplingConfig local) {
+        if (local.split() != null) return local.initialSplitCommand();
+        for (CouplingLink c : drive.couplings()) {
+            if (c.split()) return number(c.device().parameters(), "defaultClutchRatio", 1);
+        }
+        return local.initialSplitCommand();
     }
 
     private static double computeRatedCrankTorque(double nominalCapacity, double[] gearRatios,

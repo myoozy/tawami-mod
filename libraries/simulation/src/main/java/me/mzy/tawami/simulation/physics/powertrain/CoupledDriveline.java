@@ -19,6 +19,7 @@ final class CoupledDriveline {
     private static final class Channel {
         final Device device;
         final LocalCouplingMap coordinate;
+        final CouplingLink coupling;
         final LsdLink axle;
         final boolean central;
         final boolean lsdChannel;
@@ -30,15 +31,16 @@ final class CoupledDriveline {
         double command;
         Channel(LocalCouplingMap coordinate, double rated) {
             this.coordinate=coordinate;
+            this.coupling=coordinate.coupling();
             this.device=coordinate.device(); this.axle=coordinate.axle(); this.central=coordinate.central();
             this.map=coordinate.wheels(); this.split=coordinate.split();
             Map<String,Object> p=device.parameters();
-            boolean differential=axle!=null || central;
+            boolean differential=!split;
             lock=differential && DifferentialLockPolicy.applies(p)?DifferentialLockPolicy.from(p,rated):null;
             String mode=DifferentialLockPolicy.initialMode(p);
             lsdChannel=lock==null && differential && "lsd".equals(mode);
             viscous=lock==null && (split && "viscous".equals(p.get("splitType"))
-                    || (central || axle!=null) && "viscous".equals(mode));
+                    || differential && "viscous".equals(mode));
             powerLaw=axle!=null && viscous;
             viscosity=viscous?number(p,"viscousCoef",0):0;
             capacity=number(p,viscous?"viscousTorque":"lockTorque",0);
@@ -78,7 +80,8 @@ final class CoupledDriveline {
         centerLink=drive.center();
         inputMap=new double[wheels.length];
         for(int i=0;i<wheels.length;i++) {
-            boolean primary=drive.split()==null || i>=drive.split().firstPrimary() && i<drive.split().firstSecondary();
+            boolean primary=wheels[i].primaryPath()
+                    && (drive.split()==null || i>=drive.split().firstPrimary() && i<drive.split().firstSecondary());
             inputMap[i]=primary?wheels[i].ratio()*wheels[i].share():0;
         }
         var list=new ArrayList<Channel>();
@@ -196,24 +199,15 @@ final class CoupledDriveline {
             JointCouplingSolver.solve(count,dt,response,slip,k,c,cap,dry,preparedAngle,preview);
             for(int j=0;j<channels.length;j++)if(channels[j].lsd()) {
                 Channel ch=channels[j];
-                if(ch.central) {
-                    CenterLink center=centerLink;
-                    double carrierTorque=0, carrierSpeed=0;
-                    for(int w=0;w<wheels.length;w++) {
-                        double ratio=wheels[w].ratio();
-                        carrierTorque+=wheelMoment(w,preview.torque)/(ratio/center.carrierRatio());
-                        carrierSpeed+=ratio*wheels[w].share()*vehicle.wheels.getAngularVelocity(wheels[w].wheelIndex())
-                                /center.carrierRatio();
-                    }
-                    cap[mainChannels+j]=LsdCouplingSolver.capacity(ch.preload,ch.drive,ch.coast,carrierTorque,carrierSpeed);
-                } else {
-                    var axle=ch.axle;
-                    double l=wheelMoment(axle.leftLink(),preview.torque)/axle.leftRatio();
-                    double r=wheelMoment(axle.rightLink(),preview.torque)/axle.rightRatio();
-                    double speed=.5*(axle.leftRatio()*vehicle.wheels.getAngularVelocity(wheels[axle.leftLink()].wheelIndex())
-                            +axle.rightRatio()*vehicle.wheels.getAngularVelocity(wheels[axle.rightLink()].wheelIndex()));
-                    cap[mainChannels+j]=LsdCouplingSolver.capacity(ch.preload,ch.drive,ch.coast,l+r,speed);
+                CouplingLink c=ch.coupling;
+                double carrierTorque=0, carrierSpeed=0;
+                for(int w=c.firstStart();w<c.end();w++) {
+                    double ratio=wheels[w].ratio();
+                    carrierTorque+=wheelMoment(w,preview.torque)/(ratio/c.carrierRatio());
+                    carrierSpeed+=ratio*wheels[w].share()*vehicle.wheels.getAngularVelocity(wheels[w].wheelIndex())
+                            /(c.carrierRatio()*c.carrierShare());
                 }
+                cap[mainChannels+j]=LsdCouplingSolver.capacity(ch.preload,ch.drive,ch.coast,carrierTorque,carrierSpeed);
             }
         }
         if(nonlinearPowerLaw) {

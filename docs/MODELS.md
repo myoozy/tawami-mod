@@ -18,14 +18,49 @@ The assembled engine's `revLimiterType` selects the project limiter at
 at the threshold. A missing mode uses hard limiting. Unsupported modes such as
 `timeBased` also use hard limiting and produce a configuration diagnostic.
 
-`PowertrainSystem` owns synchronous engine prepare/advance and local coupling
-solves. Velocity Jacobians and their negative transpose route wheel/mount torque.
-Supported manual/sequential/DCT and hydraulic paths use shared passive kernels;
-ideal ratios/open splits compile to maps. Supported central/leaf locks, LSD,
-power-law viscous and splitshaft combinations have explicit admission limits.
-Park/PRND selector scheduling, pneumatic compressors/reservoirs/air brakes and
+`PowertrainSystem` coordinates independent driveline backends
+(`CoupledDriveline`, `HydraulicDriveline`, `NonlinearDctDriveline`, and
+`SimpleMechanicalDriveline`) on real crank and wheel inertias without virtual
+intermediate rotors (optional JBeam `defaultVirtualInertia` fields are retained
+as unmodeled). Velocity Jacobians and their negative transpose route wheel and
+mount torque. Supported manual/sequential/DCT and hydraulic paths use shared
+passive kernels; ideal ratios, open differentials, and `multiShaft` devices
+(modeled as an equal-share splitter across connected ports) compile to maps.
+
+Single-engine recursive branching trees (including multi-axle 6×6/8×8 layouts,
+nested differentials, and nested `splitShaft`s) compile up to
+`JointCouplingSolver.MAX_CHANNELS = 12` coupled channels. For `n <= 5`,
+`JointCouplingSolver` evaluates exact `3^n` active sets; for `6 <= n <= 12`, it
+uses a preallocated symmetric Projected Gauss-Seidel (PGS) solver on the same
+convex box-constrained quadratic problem. Multi-axle tree behavior and zero
+substep allocation are verified on synthetic test rigs, not calibrated against
+real-vehicle measurements. Multi-engine shared-wheel hybrids, chained
+gearboxes, and downstream `rangeBox` placement remain unsupported. Park/PRND
+selector scheduling, pneumatic compressors/reservoirs/air brakes, and
 unaccepted multi-channel hydraulic LSD/viscous combinations are not complete.
 Hydraulic stator housing torque is not fully applied to the body in every path.
+
+`BaselinePowertrainCompiler.compile(devices, wheels)` defaults to
+`CompilePolicy.STRICT`, which rejects unmodeled modes, accessories, and solver
+combinations. `PowertrainSystem.finalizeSetup()` uses
+`CompilePolicy.DIAGNOSED_FALLBACK` so non-fatal unmodeled features do not
+silently fail or brick a drivable vehicle. Every fallback is non-silent: it is
+prefixed with `[fallback]`, stored in `PowertrainSystem.fallbackDiagnostics()`,
+printed to `stderr`, and surfaced as a warning banner on the client HUD. The
+bounded fallback rules are:
+- omitted `electricMotor` `inertia` uses a project fallback of `0.1 kg*m^2`
+  (explicitly nonpositive or nonfinite `inertia` still rejects);
+- unrecognized string `diffType`/`differentialType` values downgrade to `open`;
+- unrecognized terminal accessories directly on a uniquely occupied declared
+  combustion-engine port 2 or higher (with no children) are isolated;
+- nonlinear central viscosity (`viscousExponent != 1`) combined with other
+  couplings downgrades `viscousExponent` to `1.0`, while incompatible viscous
+  axles or `torqueConverter` downstream LSD/viscous couplings downgrade those
+  differentials to `open`.
+
+Malformed numbers, cycles, duplicate names, missing or shared wheels, port
+conflicts, unresolved modifiers, parser-error records, and inline unknown
+devices on a wheel power path always reject under both policies.
 
 At the JBeam asset boundary, a valid same-named device from a later selected
 part replaces the complete earlier device record; this is a Tawami assembly

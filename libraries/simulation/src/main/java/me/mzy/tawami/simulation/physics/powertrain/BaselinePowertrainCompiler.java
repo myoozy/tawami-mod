@@ -29,6 +29,20 @@ import me.mzy.tawami.simulation.physics.powertrain.BaselinePowertrainConfig.*;
 public final class BaselinePowertrainCompiler {
     private BaselinePowertrainCompiler() {}
 
+    /**
+     * Controls whether non-fatal unmodeled features reject the drive (STRICT) or apply
+     * explicit, non-silent project fallbacks (DIAGNOSED_FALLBACK).
+     * Malformed numbers, cycles, missing wheels, port conflicts, and broken structure
+     * are always rejected under both policies.
+     */
+    public enum CompilePolicy {
+        STRICT,
+        DIAGNOSED_FALLBACK
+    }
+
+    /** Project fallback rotor inertia (kg*m^2) when an electricMotor omits inertia under DIAGNOSED_FALLBACK. */
+    static final double FALLBACK_MOTOR_INERTIA = 0.1;
+
     private static final Map<String, Set<String>> FIELDS = Map.ofEntries(
             Map.entry("electricMotor", Set.of("inertia", "maxRPM", "torque", "friction", "dynamicFriction")),
             Map.entry("combustionEngine", Set.of("inertia", "idleRPM", "maxRPM", "torque", "friction",
@@ -47,12 +61,61 @@ public final class BaselinePowertrainCompiler {
             Map.entry("torqueConverter", Set.of("converterDiameter", "converterStiffness", "stallTorqueRatio", "couplingAVRatio", "converterTorque", "lockupClutchTorque", "additionalEngineInertia")),
             Map.entry("rangeBox", Set.of("gearRatios")),
             Map.entry("shaft", Set.of("gearRatio", "wheelName", "connectedWheel", "outputPortOverride")),
+            Map.entry("multiShaft", Set.of("gearRatio", "numberOfOutputPorts")),
             Map.entry("torsionReactor", Set.of("gearRatio", "torqueReactionNodes:", "reactionAxisNodes:", "reactionDirection", "outputPortOverride")),
             Map.entry("differential", Set.of("gearRatio", "differentialType", "diffType", "diffTorqueSplit", "lsdPreload", "lsdLockCoef", "lsdRevLockCoef", "viscousCoef", "viscousTorque", "viscousExponent", "lockTorque", "activeLockTorque", "tawamiLockTorque")),
             Map.entry("splitShaft", Set.of("splitType", "primaryOutputID", "lockTorque", "viscousCoef", "viscousTorque", "defaultClutchRatio")),
             Map.entry("wheel", Set.of("wheelName")));
 
     public static Build compile(List<Device> devices, WheelContainer wheels) {
+        return compile(devices, wheels, CompilePolicy.STRICT);
+    }
+
+    public static Build compile(List<Device> devices, WheelContainer wheels, CompilePolicy policy) {
+        CompilePolicy effectivePolicy = policy == null ? CompilePolicy.STRICT : policy;
+        List<String> fallbacks = new ArrayList<>();
+        if (effectivePolicy == CompilePolicy.DIAGNOSED_FALLBACK) {
+            devices = applyDeviceFallbacks(devices, fallbacks);
+        }
+        Build build = compileStrict(devices, wheels, effectivePolicy, fallbacks);
+        if (effectivePolicy == CompilePolicy.DIAGNOSED_FALLBACK && !fallbacks.isEmpty()) {
+            List<String> combined = new ArrayList<>(fallbacks);
+            combined.addAll(build.diagnostics());
+            return new Build(build.drives(), combined, fallbacks);
+        }
+        return build;
+    }
+
+    private static List<Device> applyDeviceFallbacks(List<Device> input, List<String> fallbacks) {
+        List<Device> adjusted = new ArrayList<>(input.size());
+        for (Device device : input) {
+            Map<String, Object> params = device.parameters();
+            Map<String, Object> next = null;
+            if ("electricMotor".equals(device.type()) && !params.containsKey("inertia")) {
+                next = new LinkedHashMap<>(params);
+                next.put("inertia", FALLBACK_MOTOR_INERTIA);
+                fallbacks.add("[fallback] " + device.name()
+                        + ": omitted electricMotor inertia defaulted to " + FALLBACK_MOTOR_INERTIA + " kg*m^2 (Tawami fallback policy)");
+            }
+            if ("differential".equals(device.type())) {
+                for (String key : List.of("diffType", "differentialType")) {
+                    Object raw = params.get(key);
+                    if (raw instanceof String mode && modeName(mode) == null) {
+                        if (next == null) next = new LinkedHashMap<>(params);
+                        next.put(key, "open");
+                        fallbacks.add("[fallback] " + device.name()
+                                + ": unsupported differential mode '" + mode + "' downgraded to open");
+                    }
+                }
+            }
+            adjusted.add(next == null ? device : new Device(device.type(), device.name(),
+                    device.inputName(), device.inputIndex(), next, device.inputNotices()));
+        }
+        return adjusted;
+    }
+
+    private static Build compileStrict(List<Device> devices, WheelContainer wheels,
+                                       CompilePolicy policy, List<String> fallbacks) {
         devices = devices.stream().map(d -> EngineAuxiliaryPolicy.naturallyAspirated(d).device()).toList();
         List<String> diagnostics = new ArrayList<>();
         Map<String, Device> names = new LinkedHashMap<>();
@@ -61,7 +124,7 @@ public final class BaselinePowertrainCompiler {
             if (device.name() == null || device.name().isBlank() || names.putIfAbsent(device.name(), device) != null)
                 diagnostics.add("Powertrain disabled: missing or duplicate device name '" + device.name() + "'. Give every device a unique name.");
         }
-        if (!diagnostics.isEmpty()) return new Build(List.of(), diagnostics);
+        if (!diagnostics.isEmpty()) return new Build(List.of(), diagnostics, fallbacks);
         Map<Device, List<Device>> children = new HashMap<>();
         Map<Device, List<Device>> neighbors = new HashMap<>();
         Map<Device, List<String>> errors = new HashMap<>();
@@ -83,28 +146,46 @@ public final class BaselinePowertrainCompiler {
             if (device.inputIndex() < 0) errors.get(device).add("inputIndex must be a nonnegative integer");
         }
         Set<Device> isolatedAuxiliaries = new HashSet<>();
-        for (Device device : devices) if (Set.of("compressor", "hydraulicPump").contains(device.type())) {
-            Device parent=names.get(device.inputName());
-            List<Device> siblings=parent==null?List.of():children.get(parent);
-            long portUses=siblings.stream().filter(s->s.inputIndex()==device.inputIndex()).count();
-            double declaredPorts=parent==null?1:number(parent,"numberOfOutputPorts",1);
-            int ports=Double.isFinite(declaredPorts)&&declaredPorts>=1&&declaredPorts<=Integer.MAX_VALUE
-                    && declaredPorts==Math.rint(declaredPorts)?(int)declaredPorts:0;
-            boolean valid=parent!=null && "combustionEngine".equals(parent.type())
-                    && device.inputIndex()>1 && device.inputIndex()<=ports && portUses==1
-                    && children.get(device).isEmpty() && errors.get(device).isEmpty();
-            if(valid) {
+        for (Device device : devices) {
+            boolean knownAux = Set.of("compressor", "hydraulicPump").contains(device.type());
+            boolean unknownAuxCandidate = !knownAux && policy == CompilePolicy.DIAGNOSED_FALLBACK
+                    && !FIELDS.containsKey(device.type())
+                    && device.parameters().keySet().stream().noneMatch(k -> k.startsWith("!"));
+            if (!knownAux && !unknownAuxCandidate) continue;
+            Device parent = names.get(device.inputName());
+            List<Device> siblings = parent == null ? List.of() : children.get(parent);
+            long portUses = siblings.stream().filter(s -> s.inputIndex() == device.inputIndex()).count();
+            double declaredPorts = parent == null ? 1 : number(parent, "numberOfOutputPorts", 1);
+            int ports = Double.isFinite(declaredPorts) && declaredPorts >= 1 && declaredPorts <= Integer.MAX_VALUE
+                    && declaredPorts == Math.rint(declaredPorts) ? (int) declaredPorts : 0;
+            boolean valid = parent != null && "combustionEngine".equals(parent.type())
+                    && device.inputIndex() > 1 && device.inputIndex() <= ports && portUses == 1
+                    && children.get(device).isEmpty()
+                    && (knownAux ? errors.get(device).isEmpty() : true);
+            if (valid) {
                 children.get(parent).remove(device);
-                neighbors.get(parent).remove(device); neighbors.get(device).remove(parent);
+                neighbors.get(parent).remove(device);
+                neighbors.get(device).remove(parent);
                 isolatedAuxiliaries.add(device);
                 if ("compressor".equals(device.type()))
-                    diagnostics.add(device.name()+": compressor attachment retained but not simulated; compressor load, compressed-air pressure and pneumatic brakes are not modeled");
-                else
-                    diagnostics.add(device.name()+": hydraulic pump attachment retained but not simulated; pump load, hydraulic pressure and connected actuators are not modeled");
-                for(String notice:device.inputNotices()) diagnostics.add(device.name()+": "+notice);
-                List<String> unmodeled=new ArrayList<>(); collectUnmodeled(device,children,unmodeled);
-                if(!unmodeled.isEmpty()) diagnostics.add(device.name()+": unmodeled accessory configuration retained: "+String.join("; ",unmodeled));
-            } else errors.get(device).add(device.type()+" attachment must be a valid terminal engine accessory on a uniquely occupied declared port >=2; unknown attachment topology disables the drive");
+                    diagnostics.add(device.name() + ": compressor attachment retained but not simulated; compressor load, compressed-air pressure and pneumatic brakes are not modeled");
+                else if ("hydraulicPump".equals(device.type()))
+                    diagnostics.add(device.name() + ": hydraulic pump attachment retained but not simulated; pump load, hydraulic pressure and connected actuators are not modeled");
+                else {
+                    String note = "[fallback] " + device.name() + ": unrecognized terminal engine accessory type '"
+                            + device.type() + "' isolated (not simulated)";
+                    fallbacks.add(note);
+                }
+                for (String notice : device.inputNotices()) diagnostics.add(device.name() + ": " + notice);
+                if (knownAux) {
+                    List<String> unmodeled = new ArrayList<>();
+                    collectUnmodeled(device, children, unmodeled);
+                    if (!unmodeled.isEmpty())
+                        diagnostics.add(device.name() + ": unmodeled accessory configuration retained: " + String.join("; ", unmodeled));
+                }
+            } else if (knownAux) {
+                errors.get(device).add(device.type() + " attachment must be a valid terminal engine accessory on a uniquely occupied declared port >=2; unknown attachment topology disables the drive");
+            }
         }
         List<Drive> candidates = new ArrayList<>();
         Set<Device> seen = new HashSet<>();
@@ -124,6 +205,7 @@ public final class BaselinePowertrainCompiler {
             List<SplitLink> splits = new ArrayList<>();
             List<CenterLink> centers = new ArrayList<>();
             List<BranchCarrierLink> branchCarriers = new ArrayList<>();
+            List<CouplingLink> couplings = new ArrayList<>();
             List<Device> ranges = new ArrayList<>();
             Device clutch = null;
             Device gearbox = null;
@@ -165,56 +247,58 @@ public final class BaselinePowertrainCompiler {
                         }
                         for (Device part : component) if ("rangeBox".equals(part.type()) && !ranges.contains(part))
                             failures.add(part.name() + " rangeBox must be on the common trunk before axle branching");
-                        walk(outputs.getFirst(), 1, 1, children, wheels, new HashSet<>(), links, reactions, lsds, splits, centers, branchCarriers, failures);
+                        walk(outputs.getFirst(), 1, 1, true, children, wheels, new HashSet<>(), links, reactions,
+                                lsds, splits, centers, branchCarriers, couplings, failures);
                     }
                 }
             }
             if (failures.isEmpty() && links.isEmpty()) failures.add("drive has no wheel outputs");
-            LsdLink lsd = centers.isEmpty() && splits.isEmpty() && branchCarriers.isEmpty() && lsds.size() == 1 ? lsds.getFirst() : null;
-            SplitLink split = splits.size() == 1 ? splits.getFirst() : null;
-            CenterLink center = centers.size() == 1 ? centers.getFirst() : null;
+            boolean classicLayout = links.size() <= 4 && splits.size() <= 1 && centers.size() <= 1
+                    && branchCarriers.size() <= 1 && !(splits.size() == 1 && centers.size() == 1)
+                    && couplings.size() == splits.size() + centers.size() + lsds.size();
+            LsdLink lsd = classicLayout && centers.isEmpty() && splits.isEmpty() && branchCarriers.isEmpty() && lsds.size() == 1 ? lsds.getFirst() : null;
+            SplitLink split = classicLayout && splits.size() == 1 ? splits.getFirst() : null;
+            CenterLink center = classicLayout && centers.size() == 1 ? centers.getFirst() : null;
+            BranchCarrierLink branchCarrier = classicLayout && branchCarriers.size() == 1 ? branchCarriers.getFirst() : null;
 
-            if (!centers.isEmpty() && (centers.size() != 1 || !splits.isEmpty() || lsds.size() > 2 || links.size() != 4
-                    || component.stream().filter(d -> "differential".equals(d.type())).count() != 3))
-                failures.add("central differential subset requires one center, two symmetric axles and four independent wheels");
-            if (!centers.isEmpty() && !axleCouplingsMatchBranches(lsds, center == null ? -1 : center.firstLeft(),
-                    center == null ? -1 : center.firstRight(), links.size()))
-                failures.add("central axle couplings must each stay within one of its two symmetric axle branches");
-            if (!splits.isEmpty() && (splits.size() != 1 || lsds.size() > 2 || links.size() != 4
-                    || component.stream().filter(d -> "differential".equals(d.type())).count() != 2))
-                failures.add("splitshaft subset requires one splitshaft, two symmetric axles and four independent wheels");
-            if (!splits.isEmpty() && !axleCouplingsMatchBranches(lsds, split == null ? -1 : split.firstPrimary(),
-                    split == null ? -1 : split.firstSecondary(), links.size()))
-                failures.add("splitshaft axle couplings must each stay within one of its two symmetric axle branches");
-            if (!branchCarriers.isEmpty() && (branchCarriers.size()!=1 || !centers.isEmpty() || !splits.isEmpty()
-                    || branchCarriers.getFirst().firstShare()!=.5 || links.size()!=4 || lsds.size()>2
-                    || component.stream().filter(d->"differential".equals(d.type())).count()!=3))
-                failures.add("open branch carrier subset requires two symmetric two-wheel branches and at most one local coupling per branch");
-            if (!branchCarriers.isEmpty() && !axleCouplingsMatchBranches(lsds,branchCarriers.getFirst().firstBranch(),
-                    branchCarriers.getFirst().secondBranch(),links.size()))
-                failures.add("open branch carrier local couplings must each stay within one two-wheel branch");
-            if(!branchCarriers.isEmpty() && lsds.stream().anyMatch(a->!Set.of("dually","locked","activeLock").contains(differentialMode(a.device()))))
-                failures.add("open branch carrier local composition currently supports only finite dry dually/locked/activeLock channels");
-            if (centers.isEmpty() && splits.isEmpty() && branchCarriers.isEmpty() && !lsds.isEmpty() && (lsds.size() != 1 || links.size() != 2
-                    || component.stream().filter(d -> "differential".equals(d.type())).count() != 1))
-                failures.add("LSD subset requires one symmetric differential and two independent wheel endpoints");
-            int downstreamCouplings = centers.size() + splits.size() + lsds.size();
-            boolean splitDryLayout=split!=null && "locked".equals(split.device().parameters().get("splitType"));
-            boolean branchLayout=(branchCarriers.size()==1 && centers.isEmpty()) || (centers.size()==1 && branchCarriers.isEmpty()
-                    && Set.of("locked","activeLock").contains(differentialMode(centers.getFirst().device())));
-            boolean hydraulicDryBranch=(branchLayout || splitDryLayout) && links.size()==4 && lsds.size()<=2
-                    && lsds.stream().allMatch(a->Set.of("dually","locked","activeLock").contains(differentialMode(a.device())))
-                    && component.stream().filter(d->"differential".equals(d.type())).count()==(splitDryLayout?2:3);
-            if (clutch != null && "torqueConverter".equals(clutch.type()) && downstreamCouplings > 1 && !hydraulicDryBranch)
-                failures.add("torqueConverter multi-coupling requires an open/locked carrier or locked splitshaft with up to two finite dry axle locks");
-            if (clutch != null && "torqueConverter".equals(clutch.type()) && center != null
-                    && "lsd".equals(differentialMode(center.device())))
+            int mainChannels = gearbox != null && "dctGearbox".equals(gearbox.type()) ? 2
+                    : clutch != null && "torqueConverter".equals(clutch.type()) ? 2 : 1;
+            if (mainChannels + couplings.size() > JointCouplingSolver.MAX_CHANNELS)
+                failures.add("driveline requires " + (mainChannels + couplings.size())
+                        + " coupled channels (maximum " + JointCouplingSolver.MAX_CHANNELS + ")");
+            boolean hasBranchLsd = couplings.stream().anyMatch(c -> !c.split() && !c.leafAxle()
+                    && "lsd".equals(differentialMode(c.device())));
+            boolean allDryBranch = !couplings.isEmpty() && couplings.stream().allMatch(c -> c.split()
+                    ? "locked".equals(c.device().parameters().get("splitType"))
+                    : Set.of("dually", "locked", "activeLock").contains(differentialMode(c.device())));
+            boolean hydraulicNonDryMulti = clutch != null && "torqueConverter".equals(clutch.type())
+                    && ((couplings.size() > 1 && !allDryBranch) || hasBranchLsd);
+            boolean hasNonlinearBranchViscous = couplings.stream().anyMatch(c -> !c.split() && !c.leafAxle()
+                    && "viscous".equals(differentialMode(c.device()))
+                    && number(c.device(), "viscousExponent", 1) != 1);
+            boolean hasAxleViscous = couplings.stream().anyMatch(c -> c.leafAxle()
+                    && "viscous".equals(differentialMode(c.device())));
+
+            if (failures.isEmpty() && policy == CompilePolicy.DIAGNOSED_FALLBACK
+                    && (hydraulicNonDryMulti || (hasNonlinearBranchViscous && couplings.size() > 1)
+                    || (hasAxleViscous && couplings.size() > 1))) {
+                List<Device> downgraded = downgradeUnsupportedCouplings(component, couplings,
+                        hydraulicNonDryMulti, hasNonlinearBranchViscous && couplings.size() > 1,
+                        hasAxleViscous && couplings.size() > 1, fallbacks);
+                if (downgraded != null) {
+                    Build retry = compileStrict(downgraded, wheels, CompilePolicy.STRICT, fallbacks);
+                    candidates.addAll(retry.drives());
+                    diagnostics.addAll(retry.diagnostics());
+                    continue;
+                }
+            }
+            if (clutch != null && "torqueConverter".equals(clutch.type()) && couplings.size() > 1 && !allDryBranch)
+                failures.add("torqueConverter multi-coupling requires an open/locked carrier or locked splitshaft with finite dry axle locks");
+            if (clutch != null && "torqueConverter".equals(clutch.type()) && hasBranchLsd)
                 failures.add("torqueConverter with central LSD is not integrated into the hydraulic solve");
-            if (center != null && !lsds.isEmpty() && "viscous".equals(differentialMode(center.device()))
-                    && number(center.device(), "viscousExponent", 1) != 1)
+            if (hasNonlinearBranchViscous && couplings.size() > 1)
                 failures.add("nonlinear central viscosity with axle couplings is not supported by the current joint solver");
-            if (!lsds.isEmpty() && lsds.stream().anyMatch(a -> "viscous".equals(differentialMode(a.device())))
-                    && (center != null || split != null || lsds.size() > 1))
+            if (hasAxleViscous && couplings.size() > 1)
                 failures.add("axle viscous differential is supported only as one standalone local coupling");
             if (lsd != null && failures.isEmpty()) {
                 for (int i = 0; i < reactions.size(); i++) {
@@ -237,7 +321,16 @@ public final class BaselinePowertrainCompiler {
                     List<WheelLink> returns = p && s ? link.wheels().stream().filter(primary::contains).toList() : link.wheels();
                     double coupling = p && s ? 0 : (p ? -1 : 1) * link.inputRatio() * link.inputShare() / split.inputRatio();
                     reactions.set(i, new ReactionLink(link.device(), link.inputRatio(), link.inputShare(), returns,
-                            coupling, p ? link.inputRatio() * link.inputShare() : 0));
+                            coupling, p ? link.inputRatio() * link.inputShare() : 0, link.rangeDepth(), link.coveredWheels()));
+                }
+            } else if (split == null && couplings.stream().anyMatch(CouplingLink::split) && failures.isEmpty()) {
+                for (int i = 0; i < reactions.size(); i++) {
+                    ReactionLink link = reactions.get(i);
+                    boolean p = link.wheels().stream().anyMatch(WheelLink::primaryPath);
+                    boolean s = link.wheels().stream().anyMatch(w -> !w.primaryPath());
+                    List<WheelLink> returns = p && s ? link.wheels().stream().filter(WheelLink::primaryPath).toList() : link.wheels();
+                    reactions.set(i, new ReactionLink(link.device(), link.inputRatio(), link.inputShare(), returns,
+                            0, p ? link.inputRatio() * link.inputShare() : 0, link.rangeDepth(), link.coveredWheels()));
                 }
             }
             if (center != null && failures.isEmpty()) {
@@ -286,10 +379,10 @@ public final class BaselinePowertrainCompiler {
                         ancestor = names.get(ancestor.inputName());
                     }
                     reactions.set(i, new ReactionLink(link.device(), link.inputRatio(), link.inputShare(),
-                            link.wheels(), link.couplingInputFactor(), link.clutchInputFactor(), depth));
+                            link.wheels(), link.couplingInputFactor(), link.clutchInputFactor(), depth, link.coveredWheels()));
                 }
                 candidates.add(new Drive(engine, clutch, gearbox, links, reactions, lsd, split, center, ranges, lsds,
-                        branchCarriers.isEmpty()?null:branchCarriers.getFirst()));
+                        branchCarrier, couplings));
             }
             else {
                 diagnostics.add("Drive '" + seed.name() + "' disabled: " + String.join("; ", failures) + ". Supply the documented baseline subset.");
@@ -377,7 +470,46 @@ public final class BaselinePowertrainCompiler {
             if (Set.of("frictionClutch","dctGearbox").contains(drive.clutch().type()) && !drive.clutch().parameters().containsKey("clutchTorque")) diagnostics.add("Drive '"
                     + drive.engine().name() + "': clutch capacity inferred from the authored peak engine torque (Tawami policy)");
         }
-        return new Build(result, diagnostics);
+        return new Build(result, diagnostics, fallbacks);
+    }
+
+    private static List<Device> downgradeUnsupportedCouplings(List<Device> component, List<CouplingLink> couplings,
+                                                              boolean hydraulicNonDryMulti, boolean nonlinearBranchMulti,
+                                                              boolean axleViscousMulti, List<String> fallbacks) {
+        Map<Device, Device> replacements = new HashMap<>();
+        for (CouplingLink c : couplings) {
+            Device d = c.device();
+            String mode = c.split() ? String.valueOf(d.parameters().get("splitType")) : differentialMode(d);
+            if (hydraulicNonDryMulti && !c.split() && Set.of("lsd", "viscous").contains(mode)) {
+                replacements.put(d, withOpenDiff(d));
+                fallbacks.add("[fallback] " + d.name()
+                        + ": torqueConverter downstream " + mode + " differential downgraded to open");
+            } else if (nonlinearBranchMulti && !c.split() && !c.leafAxle()
+                    && "viscous".equals(mode) && number(d, "viscousExponent", 1) != 1) {
+                Map<String, Object> next = new LinkedHashMap<>(d.parameters());
+                double exp = number(d, "viscousExponent", 1);
+                next.put("viscousExponent", 1.0);
+                replacements.put(d, new Device(d.type(), d.name(), d.inputName(), d.inputIndex(), next, d.inputNotices()));
+                fallbacks.add("[fallback] " + d.name()
+                        + ": nonlinear viscousExponent=" + exp + " downgraded to linear (1.0) for multi-channel coupling");
+            } else if (axleViscousMulti && c.leafAxle() && "viscous".equals(mode)) {
+                replacements.put(d, withOpenDiff(d));
+                fallbacks.add("[fallback] " + d.name()
+                        + ": viscous axle differential combined with other couplings downgraded to open");
+            }
+        }
+        if (replacements.isEmpty()) return null;
+        List<Device> rebuilt = new ArrayList<>(component.size());
+        for (Device d : component) rebuilt.add(replacements.getOrDefault(d, d));
+        return rebuilt;
+    }
+
+    private static Device withOpenDiff(Device d) {
+        Map<String, Object> next = new LinkedHashMap<>(d.parameters());
+        if (next.containsKey("diffType") || !next.containsKey("differentialType")) next.put("diffType", "open");
+        if (next.containsKey("differentialType")) next.put("differentialType", "open");
+        next.remove("diffTorqueSplit");
+        return new Device(d.type(), d.name(), d.inputName(), d.inputIndex(), next, d.inputNotices());
     }
 
     private static void collectInputNotices(Device device, Map<Device, List<Device>> children, List<String> result) {
@@ -429,15 +561,16 @@ public final class BaselinePowertrainCompiler {
         return outputs.getFirst();
     }
 
-    private static void walk(Device device, double ratio, double share, Map<Device, List<Device>> children,
+    private static void walk(Device device, double ratio, double share, boolean primaryPath, Map<Device, List<Device>> children,
                              WheelContainer wheels, Set<Device> seen, List<WheelLink> links,
                              List<ReactionLink> reactions, List<LsdLink> lsds, List<SplitLink> splits,
-                             List<CenterLink> centers, List<BranchCarrierLink> branchCarriers, List<String> failures) {
+                             List<CenterLink> centers, List<BranchCarrierLink> branchCarriers,
+                             List<CouplingLink> couplings, List<String> failures) {
         if (!seen.add(device)) { failures.add("cycle or shared output at " + device.name()); return; }
         List<Device> outputs = children.get(device);
         double inputRatio = ratio;
         int firstWheel = links.size();
-        if (Set.of("shaft","differential","torsionReactor").contains(device.type())) ratio *= number(device, "gearRatio", 1);
+        if (Set.of("shaft","multiShaft","differential","torsionReactor").contains(device.type())) ratio *= number(device, "gearRatio", 1);
         if (!Double.isFinite(ratio) || ratio == 0 || !Float.isFinite((float) ratio) || (float) ratio == 0
                 || !Double.isFinite(share) || share <= 0) {
             failures.add("invalid accumulated ratio/share at " + device.name()); return;
@@ -457,107 +590,166 @@ public final class BaselinePowertrainCompiler {
                 }
             }
             if (found == -1) failures.add("missing wheel '" + name + "'");
-            else links.add(new WheelLink(found, ratio, share));
+            else links.add(new WheelLink(found, ratio, share, primaryPath));
         } else if (Set.of("shaft", "torsionReactor", "rangeBox").contains(device.type())) {
             int port = outputPort(device);
             if (outputs.size() != 1 || outputs.getFirst().inputIndex() != port) failures.add(device.name() + " ideal connector requires one output on port " + port + " or a wheel endpoint");
-            else walk(outputs.getFirst(), ratio, share, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, failures);
+            else walk(outputs.getFirst(), ratio, share, primaryPath, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, couplings, failures);
+        } else if ("multiShaft".equals(device.type())) {
+            if (outputs.isEmpty()) { failures.add(device.name() + " multiShaft requires at least one output"); return; }
+            int declaredPorts = device.parameters().containsKey("numberOfOutputPorts")
+                    ? (int) number(device, "numberOfOutputPorts", 0) : Integer.MAX_VALUE;
+            Set<Integer> usedPorts = new HashSet<>();
+            for (Device child : outputs) {
+                if (child.inputIndex() < 1 || child.inputIndex() > declaredPorts || !usedPorts.add(child.inputIndex())) {
+                    failures.add(device.name() + " multiShaft requires distinct positive output ports");
+                    return;
+                }
+            }
+            List<Device> sorted = new ArrayList<>(outputs);
+            sorted.sort(java.util.Comparator.comparingInt(Device::inputIndex));
+            double childShare = share / sorted.size();
+            for (Device child : sorted) {
+                walk(child, ratio, childShare, primaryPath, children, wheels, seen, links, reactions,
+                        lsds, splits, centers, branchCarriers, couplings, failures);
+            }
         } else if ("splitShaft".equals(device.type())) {
-            if (share != 1 || outputs.size() != 2 || outputs.stream().filter(d -> d.inputIndex() == 1).count() != 1
+            if (outputs.size() != 2 || outputs.stream().filter(d -> d.inputIndex() == 1).count() != 1
                     || outputs.stream().filter(d -> d.inputIndex() == 2).count() != 1) {
-                failures.add(device.name() + " splitshaft requires exactly ports 1 and 2 and no upstream differential");
+                failures.add(device.name() + " splitshaft requires exactly ports 1 and 2");
                 return;
             }
             int primaryPort = (int) number(device, "primaryOutputID", 1);
             Device primary = outputs.stream().filter(d -> d.inputIndex() == primaryPort).findFirst().orElseThrow();
             Device secondary = outputs.stream().filter(d -> d != primary).findFirst().orElseThrow();
-            if (!symmetricAxleBranch(primary, children) || !symmetricAxleBranch(secondary, children)) {
-                failures.add(device.name() + " each splitshaft branch requires exactly one symmetric supported axle and two wheel endpoints");
-                return;
-            }
             int start = links.size();
-            walk(primary, ratio, 1, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, failures);
+            int couplingSlot = couplings.size();
+            walk(primary, ratio, share, primaryPath, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, couplings, failures);
             int secondaryStart = links.size();
-            walk(secondary, ratio, 1, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, failures);
-            if (secondaryStart != start + 2 || links.size() != start + 4) failures.add(device.name() + " requires two wheels per axle");
-            else splits.add(new SplitLink(device, ratio, start, secondaryStart));
+            walk(secondary, ratio, share, false, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, couplings, failures);
+            int end = links.size();
+            if (secondaryStart == start || end == secondaryStart) {
+                failures.add(device.name() + " splitshaft requires wheel endpoints on both branches");
+            } else {
+                couplings.add(couplingSlot, new CouplingLink(device, ratio, share, start, secondaryStart, end, 0.5, true, false));
+                if (share == 1 && symmetricAxleBranch(primary, children) && symmetricAxleBranch(secondary, children)
+                        && secondaryStart == start + 2 && end == start + 4) {
+                    splits.add(new SplitLink(device, ratio, start, secondaryStart));
+                }
+            }
         } else if ("differential".equals(device.type())) {
             if (outputs.size() != 2 || outputs.get(0).inputIndex() + outputs.get(1).inputIndex() != 3
                     || outputs.get(0).inputIndex() == outputs.get(1).inputIndex()
                     || outputs.stream().anyMatch(d -> d.inputIndex() < 1 || d.inputIndex() > 2))
                 failures.add(device.name() + " differential requires exactly ports 1 and 2");
-            else if (differentialRole(outputs, children) == DifferentialRole.CENTRAL) {
+            else {
                 Device left = outputs.get(0).inputIndex() == 1 ? outputs.get(0) : outputs.get(1);
                 Device right = outputs.get(0).inputIndex() == 2 ? outputs.get(0) : outputs.get(1);
                 String mode = differentialMode(device);
+                DifferentialRole role = differentialRole(outputs, children);
                 if ("open".equals(mode)) {
-                    int localCouplings=lsds.size();
-                    int start=links.size();
-                    walk(left, ratio, share * .5, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, failures);
-                    int second=links.size();
-                    walk(right, ratio, share * .5, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, failures);
+                    int localCouplings = lsds.size();
+                    int start = links.size();
+                    walk(left, ratio, share * .5, primaryPath, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, couplings, failures);
+                    int second = links.size();
+                    walk(right, ratio, share * .5, primaryPath, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, couplings, failures);
+                    int leftCount = second - start, rightCount = links.size() - second;
+                    if (lsds.size() > localCouplings && (leftCount < 2 || rightCount < 2)) {
+                        failures.add(device.name() + " open carrier with nested LSD requires at least two wheels per branch");
+                    }
                     // Pure open trees already flatten to the ordinary wheel map, at any depth.
                     // A branch descriptor is needed only to admit/route its local couplings.
-                    if(lsds.size()>localCouplings && second==start+2 && links.size()==second+2)
-                        branchCarriers.add(new BranchCarrierLink(device,ratio,start,second,.5));
+                    if (role == DifferentialRole.CENTRAL && lsds.size() > localCouplings && second == start + 2 && links.size() == second + 2)
+                        branchCarriers.add(new BranchCarrierLink(device, ratio, start, second, .5));
                     return;
                 }
-                if (device.parameters().containsKey("diffTorqueSplit")
-                        && (!finite(device.parameters().get("diffTorqueSplit"))
-                        || number(device,"diffTorqueSplit",0)<=0 || number(device,"diffTorqueSplit",1)>=1)) {
-                    failures.add(device.name() + " central diffTorqueSplit must be finite strictly between 0 and 1");
-                    return;
+                if (role == DifferentialRole.AXLE) {
+                    if (device.parameters().containsKey("diffTorqueSplit")
+                            && (!finite(device.parameters().get("diffTorqueSplit")) || number(device, "diffTorqueSplit", 0) != .5)) {
+                        failures.add(device.name() + " axle differential supports only symmetric diffTorqueSplit=0.5");
+                        return;
+                    }
+                    int leftIndex = links.size();
+                    walk(left, ratio, share * .5, primaryPath, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, couplings, failures);
+                    int rightIndex = links.size();
+                    walk(right, ratio, share * .5, primaryPath, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, couplings, failures);
+                    if (rightIndex != leftIndex + 1 || links.size() != rightIndex + 1)
+                        failures.add(device.name() + " LSD requires one wheel per output and no nested differential");
+                    else {
+                        lsds.add(new LsdLink(device, ratio, leftIndex, rightIndex,
+                                links.get(leftIndex).ratio() / ratio, links.get(rightIndex).ratio() / ratio));
+                        couplings.add(new CouplingLink(device, ratio, share, leftIndex, rightIndex, rightIndex + 1, 0.5, false, true));
+                    }
+                } else {
+                    if (!validWheelSubtree(left, children, new HashSet<>()) || !validWheelSubtree(right, children, new HashSet<>())) {
+                        failures.add(device.name() + " differential has unsupported topology for mode " + mode);
+                        return;
+                    }
+                    if ("dually".equals(mode)) {
+                        failures.add(device.name() + " dually mode is a local two-wheel lock, not a branch-carrier mode");
+                        return;
+                    }
+                    if (device.parameters().containsKey("diffTorqueSplit")
+                            && (!finite(device.parameters().get("diffTorqueSplit"))
+                            || number(device, "diffTorqueSplit", 0) <= 0 || number(device, "diffTorqueSplit", 1) >= 1)) {
+                        failures.add(device.name() + " central diffTorqueSplit must be finite strictly between 0 and 1");
+                        return;
+                    }
+                    if (DifferentialLockPolicy.applies(device.parameters())
+                            && device.parameters().containsKey("diffTorqueSplit") && number(device, "diffTorqueSplit", .5) != .5) {
+                        failures.add(device.name() + " central lock supports only symmetric diffTorqueSplit=0.5");
+                        return;
+                    }
+                    double weight = number(device, "diffTorqueSplit", .5);
+                    int start = links.size();
+                    int couplingSlot = couplings.size();
+                    walk(left, ratio, share * weight, primaryPath, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, couplings, failures);
+                    int second = links.size();
+                    walk(right, ratio, share * (1 - weight), primaryPath, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, couplings, failures);
+                    int end = links.size();
+                    if (second == start || end == second) {
+                        failures.add(device.name() + " differential has unsupported topology for mode " + mode);
+                    } else {
+                        couplings.add(couplingSlot, new CouplingLink(device, ratio, share, start, second, end, weight, false, false));
+                        if (role == DifferentialRole.CENTRAL && share == 1
+                                && symmetricAxleBranch(left, children) && symmetricAxleBranch(right, children)
+                                && second == start + 2 && end == start + 4) {
+                            centers.add(new CenterLink(device, ratio, start, second, weight));
+                        }
+                    }
                 }
-                if (!("lsd".equals(mode) || "viscous".equals(mode) || DifferentialLockPolicy.applies(device.parameters()))) {
-                    failures.add(device.name() + " central differential mode '" + mode + "' is unsupported");
-                    return;
-                }
-                if("dually".equals(mode)) {
-                    failures.add(device.name()+" dually mode is a local two-wheel lock, not a branch-carrier mode"); return;
-                }
-                if (DifferentialLockPolicy.applies(device.parameters())
-                        && device.parameters().containsKey("diffTorqueSplit") && number(device,"diffTorqueSplit",.5)!=.5) {
-                    failures.add(device.name() + " central lock supports only symmetric diffTorqueSplit=0.5");
-                    return;
-                }
-                if (share != 1 || !symmetricAxleBranch(left, children) || !symmetricAxleBranch(right, children)) {
-                    failures.add(device.name() + " central coupling requires two symmetric supported axles and no upstream differential");
-                    return;
-                }
-                double weight = number(device, "diffTorqueSplit", .5);
-                int start = links.size();
-                walk(left, ratio, weight, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, failures);
-                int second = links.size();
-                walk(right, ratio, 1 - weight, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, failures);
-                if (second != start + 2 || links.size() != start + 4) failures.add(device.name() + " requires two wheels per axle");
-                else centers.add(new CenterLink(device, ratio, start, second, weight));
-            } else if (differentialRole(outputs, children) == DifferentialRole.AXLE) {
-                String mode = differentialMode(device);
-                if (!("lsd".equals(mode) || "viscous".equals(mode) || DifferentialLockPolicy.applies(device.parameters()))) {
-                    for (Device output : outputs) walk(output, ratio, share * .5, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, failures);
-                    return;
-                }
-                if (device.parameters().containsKey("diffTorqueSplit")
-                        && (!finite(device.parameters().get("diffTorqueSplit")) || number(device,"diffTorqueSplit",0) != .5)) {
-                    failures.add(device.name() + " axle differential supports only symmetric diffTorqueSplit=0.5");
-                    return;
-                }
-                Device left = outputs.get(0).inputIndex() == 1 ? outputs.get(0) : outputs.get(1);
-                Device right = outputs.get(0).inputIndex() == 2 ? outputs.get(0) : outputs.get(1);
-                int leftIndex = links.size();
-                walk(left, ratio, share * .5, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, failures);
-                int rightIndex = links.size();
-                walk(right, ratio, share * .5, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, failures);
-                if (rightIndex != leftIndex + 1 || links.size() != rightIndex + 1)
-                    failures.add(device.name() + " LSD requires one wheel per output and no nested differential");
-                else lsds.add(new LsdLink(device, ratio, leftIndex, rightIndex,
-                        links.get(leftIndex).ratio() / ratio, links.get(rightIndex).ratio() / ratio));
-            } else if ("open".equals(differentialMode(device))) {
-                for (Device output : outputs) walk(output, ratio, share * .5, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, failures);
-            } else failures.add(device.name() + " differential has unsupported topology for mode " + differentialMode(device));
+            }
         } else failures.add("unsupported downstream topology at " + device.name());
         if ("torsionReactor".equals(device.type()) && links.size() > firstWheel)
             reactions.add(new ReactionLink(device, inputRatio, share, links.subList(firstWheel, links.size())));
+    }
+
+    /** Checks structural port integrity of a downstream wheel subtree before admitting a branch coupling. */
+    private static boolean validWheelSubtree(Device node, Map<Device, List<Device>> children, Set<Device> seen) {
+        if (!seen.add(node)) return false;
+        List<Device> outputs = children.get(node);
+        if ("wheel".equals(node.type()) || ("shaft".equals(node.type())
+                && (node.parameters().containsKey("wheelName") || node.parameters().containsKey("connectedWheel")))) {
+            return outputs.isEmpty();
+        }
+        if (Set.of("shaft", "torsionReactor", "rangeBox").contains(node.type())) {
+            int port = outputPort(node);
+            return port >= 1 && outputs.size() == 1 && outputs.getFirst().inputIndex() == port
+                    && validWheelSubtree(outputs.getFirst(), children, seen);
+        }
+        if ("multiShaft".equals(node.type())) {
+            if (outputs.isEmpty()) return false;
+            Set<Integer> ports = new HashSet<>();
+            for (Device c : outputs) if (c.inputIndex() < 1 || !ports.add(c.inputIndex()) || !validWheelSubtree(c, children, seen)) return false;
+            return true;
+        }
+        if ("differential".equals(node.type()) || "splitShaft".equals(node.type())) {
+            return outputs.size() == 2 && outputs.get(0).inputIndex() + outputs.get(1).inputIndex() == 3
+                    && outputs.get(0).inputIndex() != outputs.get(1).inputIndex()
+                    && validWheelSubtree(outputs.get(0), children, seen)
+                    && validWheelSubtree(outputs.get(1), children, seen);
+        }
+        return false;
     }
 
     private enum DifferentialRole { CENTRAL, AXLE, OTHER }
@@ -733,6 +925,13 @@ public final class BaselinePowertrainCompiler {
                     positive(device,"clutchStiffness",false,errors);
                     nonnegative(device,"clutchDampingRatio",false,errors);
                 }
+            }
+            case "multiShaft" -> {
+                if (device.parameters().containsKey("gearRatio") && (!finite(device.parameters().get("gearRatio")) || number(device, "gearRatio", 0) == 0))
+                    errors.add("gearRatio must be finite and nonzero");
+                if (device.parameters().containsKey("numberOfOutputPorts") && (!finite(device.parameters().get("numberOfOutputPorts"))
+                        || number(device, "numberOfOutputPorts", 0) < 1 || number(device, "numberOfOutputPorts", 0) != Math.rint(number(device, "numberOfOutputPorts", 0))))
+                    errors.add("numberOfOutputPorts must be a finite positive integer");
             }
             case "shaft", "differential", "torsionReactor" -> {
                 if (device.parameters().containsKey("gearRatio") && (!finite(device.parameters().get("gearRatio")) || number(device, "gearRatio", 0) == 0))
