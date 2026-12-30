@@ -143,6 +143,47 @@ class PowertrainFallbackTest {
         assertTrue(BaselinePowertrainCompiler.compile(inlineComp, wheels, CompilePolicy.DIAGNOSED_FALLBACK).drives().isEmpty());
     }
 
+    @Test void sharedPortDualOutputsCoupleViaSyntheticLockedDifferentialAndStepCleanly() {
+        var vehicle = SplitPowertrainRuntimeTest.body();
+        List<Device> devices = List.of(
+                new Device("combustionEngine", "engine", "dummy", 0,
+                        Map.of("inertia", 1, "idleRPM", 800, "maxRPM", 6000, "torque", 200)),
+                new Device("frictionClutch", "clutch", "engine", 1, Map.of("clutchTorque", 300)),
+                new Device("manualGearbox", "gearbox", "clutch", 1, Map.of("gearRatios", List.of(-2, 0, 2))),
+                new Device("differential", "diffR", "gearbox", 1, Map.of("gearRatio", 3, "diffType", "open")),
+                new Device("shaft", "wheelaxle_1RL", "diffR", 1, Map.of("wheelName", "W0")),
+                new Device("shaft", "axle_1RL", "diffR", 1, Map.of("wheelName", "W1")),
+                new Device("shaft", "wheelaxle_1RR", "diffR", 2, Map.of("wheelName", "W2")),
+                new Device("shaft", "axle_1RR", "diffR", 2, Map.of("wheelName", "W3")));
+
+        assertTrue(BaselinePowertrainCompiler.compile(devices, vehicle.wheels, CompilePolicy.STRICT).drives().isEmpty());
+        var build = BaselinePowertrainCompiler.compile(devices, vehicle.wheels, CompilePolicy.DIAGNOSED_FALLBACK);
+        assertEquals(1, build.drives().size(), build.diagnostics().toString());
+        assertEquals(4, build.drives().getFirst().wheels().size());
+        assertEquals(2, build.fallbacks().size(), build.fallbacks().toString());
+        assertTrue(build.fallbacks().stream().allMatch(s -> s.contains("shared-port outputs")));
+    }
+
+    @Test void unloadedDeadEndBranchPrunedAndSingleOutputDifferentialDowngraded() {
+        var wheels = SplitPowertrainRuntimeTest.body().wheels;
+        List<Device> devices = List.of(
+                new Device("combustionEngine", "engine", "dummy", 0,
+                        Map.of("inertia", 1, "idleRPM", 800, "maxRPM", 6000, "torque", 200)),
+                new Device("frictionClutch", "clutch", "engine", 1, Map.of("clutchTorque", 300)),
+                new Device("manualGearbox", "gearbox", "clutch", 1, Map.of("gearRatios", List.of(-2, 0, 2))),
+                new Device("differential", "transOutput", "gearbox", 1, Map.of("gearRatio", 1, "diffType", "locked")),
+                new Device("shaft", "ptoStub", "transOutput", 2, Map.of("gearRatio", 1)),
+                new Device("differential", "rearDiff", "transOutput", 1, Map.of("gearRatio", 3, "diffType", "open")),
+                new Device("shaft", "left", "rearDiff", 1, Map.of("wheelName", "W0")),
+                new Device("shaft", "right", "rearDiff", 2, Map.of("wheelName", "W1")));
+
+        assertTrue(BaselinePowertrainCompiler.compile(devices, wheels, CompilePolicy.STRICT).drives().isEmpty());
+        var build = BaselinePowertrainCompiler.compile(devices, wheels, CompilePolicy.DIAGNOSED_FALLBACK);
+        assertEquals(1, build.drives().size(), build.diagnostics().toString());
+        assertTrue(build.fallbacks().stream().anyMatch(s -> s.contains("unloaded dead-end branch")));
+        assertTrue(build.fallbacks().stream().anyMatch(s -> s.contains("single-output differential")));
+    }
+
     @Test void structuralAndNumericalCorruptionStillRejectsEvenInFallbackMode() {
         var wheels = SplitPowertrainRuntimeTest.body().wheels;
         // Missing wheel

@@ -141,10 +141,14 @@ public final class BaselinePowertrainCompiler {
             } else {
                 Device existing = names.putIfAbsent(device.name(), device);
                 if (existing != null) {
+                    String extra = "";
+                    if (!existing.inputNotices().isEmpty() || !device.inputNotices().isEmpty()) {
+                        extra = " notices=[existing:" + existing.inputNotices() + "; duplicate:" + device.inputNotices() + "]";
+                    }
                     diagnostics.add("Powertrain disabled: missing or duplicate device name '" + device.name()
                             + "'. Give every device a unique name. [existing: " + existing.type() + "<-"
                             + existing.inputName() + "#" + existing.inputIndex()
-                            + "; duplicate: " + device.type() + "<-" + device.inputName() + "#" + device.inputIndex() + "]");
+                            + "; duplicate: " + device.type() + "<-" + device.inputName() + "#" + device.inputIndex() + "]" + extra);
                 }
             }
         }
@@ -218,9 +222,13 @@ public final class BaselinePowertrainCompiler {
                 errors.get(device).add(device.type() + " attachment must be a valid terminal engine accessory on a uniquely occupied declared port >=2; unknown attachment topology disables the drive");
             }
         }
+        List<Device> workingDevices = new ArrayList<>(devices);
+        if (policy == CompilePolicy.DIAGNOSED_FALLBACK) {
+            normalizeFallbackTopology(workingDevices, names, children, neighbors, errors, isolatedAuxiliaries, fallbacks);
+        }
         List<Drive> candidates = new ArrayList<>();
         Set<Device> seen = new HashSet<>();
-        for (Device seed : devices) {
+        for (Device seed : workingDevices) {
             if (seen.contains(seed) || isolatedAuxiliaries.contains(seed)) { seen.add(seed); continue; }
             List<Device> component = new ArrayList<>();
             collect(seed, neighbors, seen, component);
@@ -712,8 +720,11 @@ public final class BaselinePowertrainCompiler {
                         couplings.add(new CouplingLink(device, ratio, share, leftIndex, rightIndex, rightIndex + 1, 0.5, false, true));
                     }
                 } else {
-                    if (!validWheelSubtree(left, children, new HashSet<>()) || !validWheelSubtree(right, children, new HashSet<>())) {
-                        failures.add(device.name() + " differential has unsupported topology for mode " + mode);
+                    String leftErr = wheelSubtreeError(left, children, new HashSet<>());
+                    String rightErr = leftErr == null ? wheelSubtreeError(right, children, new HashSet<>()) : null;
+                    if (leftErr != null || rightErr != null) {
+                        failures.add(device.name() + " differential has unsupported topology for mode " + mode
+                                + " (" + (leftErr != null ? "port 1: " + leftErr : "port 2: " + rightErr) + ")");
                         return;
                     }
                     if ("dually".equals(mode)) {
@@ -756,31 +767,254 @@ public final class BaselinePowertrainCompiler {
     }
 
     /** Checks structural port integrity of a downstream wheel subtree before admitting a branch coupling. */
-    private static boolean validWheelSubtree(Device node, Map<Device, List<Device>> children, Set<Device> seen) {
-        if (!seen.add(node)) return false;
+    private static String wheelSubtreeError(Device node, Map<Device, List<Device>> children, Set<Device> seen) {
+        if (!seen.add(node)) return "cycle at " + node.name();
         List<Device> outputs = children.get(node);
         if ("wheel".equals(node.type()) || ("shaft".equals(node.type())
                 && (node.parameters().containsKey("wheelName") || node.parameters().containsKey("connectedWheel")))) {
-            return outputs.isEmpty();
+            return outputs.isEmpty() ? null : node.name() + " wheel endpoint has downstream outputs [" + formatOutputs(outputs) + "]";
         }
         if (Set.of("shaft", "torsionReactor", "rangeBox").contains(node.type())) {
             int port = outputPort(node);
-            return port >= 1 && outputs.size() == 1 && outputs.getFirst().inputIndex() == port
-                    && validWheelSubtree(outputs.getFirst(), children, seen);
+            if (port < 1 || outputs.size() != 1 || outputs.getFirst().inputIndex() != port) {
+                return node.name() + " (" + node.type() + ") expected 1 output on port " + port + " but found [" + formatOutputs(outputs) + "]";
+            }
+            return wheelSubtreeError(outputs.getFirst(), children, seen);
         }
         if ("multiShaft".equals(node.type())) {
-            if (outputs.isEmpty()) return false;
+            if (outputs.isEmpty()) return node.name() + " multiShaft has no outputs";
             Set<Integer> ports = new HashSet<>();
-            for (Device c : outputs) if (c.inputIndex() < 1 || !ports.add(c.inputIndex()) || !validWheelSubtree(c, children, seen)) return false;
-            return true;
+            for (Device c : outputs) {
+                if (c.inputIndex() < 1 || !ports.add(c.inputIndex()))
+                    return node.name() + " multiShaft port conflict [" + formatOutputs(outputs) + "]";
+                String err = wheelSubtreeError(c, children, seen);
+                if (err != null) return err;
+            }
+            return null;
         }
         if ("differential".equals(node.type()) || "splitShaft".equals(node.type())) {
-            return outputs.size() == 2 && outputs.get(0).inputIndex() + outputs.get(1).inputIndex() == 3
-                    && outputs.get(0).inputIndex() != outputs.get(1).inputIndex()
-                    && validWheelSubtree(outputs.get(0), children, seen)
-                    && validWheelSubtree(outputs.get(1), children, seen);
+            if (outputs.size() != 2 || outputs.get(0).inputIndex() + outputs.get(1).inputIndex() != 3
+                    || outputs.get(0).inputIndex() == outputs.get(1).inputIndex()) {
+                return node.name() + " (" + node.type() + ") expected ports 1 and 2 but found [" + formatOutputs(outputs) + "]";
+            }
+            String leftErr = wheelSubtreeError(outputs.get(0), children, seen);
+            if (leftErr != null) return leftErr;
+            return wheelSubtreeError(outputs.get(1), children, seen);
+        }
+        return node.name() + " has unsupported downstream type '" + node.type() + "'";
+    }
+
+    /**
+     * DIAGNOSED_FALLBACK topology normalization:
+     * 1) Prune unloaded dead-end branches on multi-output carriers or shared ports when a wheel sibling exists.
+     * 2) Couple multiple wheel-bearing outputs sharing one downstream port via synthetic 1:1 locked coaxial differentials.
+     * 3) Downgrade single-output differentials/splitShafts (e.g. after pruning an unloaded PTO branch) to pass-through shafts.
+     */
+    private static void normalizeFallbackTopology(List<Device> workingDevices, Map<String, Device> names,
+                                                  Map<Device, List<Device>> children, Map<Device, List<Device>> neighbors,
+                                                  Map<Device, List<String>> errors, Set<Device> isolatedAuxiliaries,
+                                                  List<String> fallbacks) {
+        // Pass A: Fixed-point pruning of unloaded dead-end branches on multi-output/shared-port parents.
+        boolean pruned;
+        do {
+            pruned = false;
+            for (Device parent : List.copyOf(workingDevices)) {
+                if (isolatedAuxiliaries.contains(parent) || isPrimeMover(parent)) continue;
+                List<Device> outs = children.get(parent);
+                if (outs == null || outs.size() < 2) continue;
+                boolean multiCarrier = Set.of("differential", "splitShaft", "multiShaft").contains(parent.type());
+                Map<Integer, Long> portCounts = new HashMap<>();
+                for (Device c : outs) portCounts.merge(c.inputIndex(), 1L, Long::sum);
+                boolean hasWheelSibling = outs.stream().anyMatch(c -> containsWheelReference(c, children, new HashSet<>()));
+                if (!hasWheelSibling) continue;
+                for (Device child : List.copyOf(outs)) {
+                    boolean sharedPort = portCounts.getOrDefault(child.inputIndex(), 0L) > 1;
+                    if (!multiCarrier && !sharedPort) continue;
+                    if (!containsWheelReference(child, children, new HashSet<>())
+                            && !containsPrimeMover(child, children, new HashSet<>())
+                            && !hasSubtreeError(child, children, errors, new HashSet<>())) {
+                        pruneSubtree(parent, child, children, neighbors, isolatedAuxiliaries);
+                        fallbacks.add("[fallback] " + child.name() + ": unloaded dead-end branch on '"
+                                + parent.name() + "' port " + child.inputIndex() + " pruned");
+                        pruned = true;
+                    }
+                }
+            }
+        } while (pruned);
+
+        // Pass B: Couple multiple wheel-bearing children sharing one output port on a non-prime-mover device.
+        int syntheticCounter = 0;
+        for (Device parent : List.copyOf(workingDevices)) {
+            if (isolatedAuxiliaries.contains(parent) || isPrimeMover(parent)) continue;
+            List<Device> outs = children.get(parent);
+            if (outs == null || outs.size() < 2) continue;
+            Map<Integer, List<Device>> byPort = new LinkedHashMap<>();
+            for (Device child : outs) {
+                if (child.inputIndex() >= 1) byPort.computeIfAbsent(child.inputIndex(), ignored -> new ArrayList<>()).add(child);
+            }
+            for (Map.Entry<Integer, List<Device>> group : byPort.entrySet()) {
+                int port = group.getKey();
+                List<Device> shared = group.getValue();
+                if (shared.size() < 2) continue;
+                if (shared.stream().anyMatch(c -> !containsWheelReference(c, children, new HashSet<>())
+                        || containsPrimeMover(c, children, new HashSet<>())
+                        || hasSubtreeError(c, children, errors, new HashSet<>()))) {
+                    continue;
+                }
+                String childList = shared.stream().map(Device::name)
+                        .collect(java.util.stream.Collectors.joining(", "));
+                // Detach all shared children from parent and chain them through (m - 1) 1:1 locked coaxial differentials.
+                for (Device c : shared) {
+                    children.get(parent).remove(c);
+                    neighbors.get(parent).remove(c);
+                    neighbors.get(c).remove(parent);
+                }
+                Device attachParent = parent;
+                int attachPort = port;
+                for (int i = 0; i < shared.size() - 1; i++) {
+                    String synName;
+                    do {
+                        synName = "__tawami_coaxial_" + parent.name() + "_p" + port + "_" + (++syntheticCounter);
+                    } while (names.containsKey(synName));
+                    Device syn = new Device("differential", synName, attachParent.name(), attachPort,
+                            Map.of("gearRatio", 1.0, "diffType", "locked"));
+                    workingDevices.add(syn);
+                    names.put(synName, syn);
+                    children.put(syn, new ArrayList<>());
+                    neighbors.put(syn, new ArrayList<>());
+                    errors.put(syn, new ArrayList<>());
+                    children.get(attachParent).add(syn);
+                    neighbors.get(attachParent).add(syn);
+                    neighbors.get(syn).add(attachParent);
+
+                    Device first = shared.get(i);
+                    Device updatedFirst = new Device(first.type(), first.name(), synName, 1,
+                            first.parameters(), first.inputNotices());
+                    replaceDeviceInGraph(first, updatedFirst, workingDevices, names, children, neighbors, errors);
+                    children.get(syn).add(updatedFirst);
+                    neighbors.get(syn).add(updatedFirst);
+                    neighbors.get(updatedFirst).add(syn);
+
+                    if (i == shared.size() - 2) {
+                        Device last = shared.get(i + 1);
+                        Device updatedLast = new Device(last.type(), last.name(), synName, 2,
+                                last.parameters(), last.inputNotices());
+                        replaceDeviceInGraph(last, updatedLast, workingDevices, names, children, neighbors, errors);
+                        children.get(syn).add(updatedLast);
+                        neighbors.get(syn).add(updatedLast);
+                        neighbors.get(updatedLast).add(syn);
+                    } else {
+                        attachParent = syn;
+                        attachPort = 2;
+                    }
+                }
+                fallbacks.add("[fallback] " + parent.name() + " port " + port + ": " + shared.size()
+                        + " shared-port outputs [" + childList + "] coupled via synthetic 1:1 locked coaxial differential");
+            }
+        }
+
+        // Pass C: Downgrade single-output differentials/splitShafts to pass-through shafts.
+        for (Device device : List.copyOf(workingDevices)) {
+            if (isolatedAuxiliaries.contains(device)) continue;
+            if (!"differential".equals(device.type()) && !"splitShaft".equals(device.type())) continue;
+            if (!errors.get(device).isEmpty()) continue;
+            List<Device> outs = children.get(device);
+            if (outs == null || outs.size() != 1) continue;
+            Device sole = outs.getFirst();
+            if (sole.inputIndex() != 1 && sole.inputIndex() != 2) continue;
+            if (!containsWheelReference(sole, children, new HashSet<>())) continue;
+            int oldPort = sole.inputIndex();
+            double ratio = "differential".equals(device.type()) ? number(device, "gearRatio", 1.0) : 1.0;
+            if (!Double.isFinite(ratio) || ratio <= 0) ratio = 1.0;
+            Device passthrough = new Device("shaft", device.name(), device.inputName(), device.inputIndex(),
+                    Map.of("gearRatio", ratio), device.inputNotices());
+            replaceDeviceInGraph(device, passthrough, workingDevices, names, children, neighbors, errors);
+            if (oldPort != 1) {
+                Device updatedSole = new Device(sole.type(), sole.name(), passthrough.name(), 1,
+                        sole.parameters(), sole.inputNotices());
+                replaceDeviceInGraph(sole, updatedSole, workingDevices, names, children, neighbors, errors);
+            }
+            fallbacks.add("[fallback] " + device.name() + ": single-output " + device.type()
+                    + " (remaining output '" + sole.name() + "'@" + oldPort + ") downgraded to pass-through shaft");
+        }
+    }
+
+    private static boolean containsWheelReference(Device node, Map<Device, List<Device>> children, Set<Device> seen) {
+        if (!seen.add(node)) return false;
+        if ("wheel".equals(node.type()) || ("shaft".equals(node.type())
+                && (node.parameters().containsKey("wheelName") || node.parameters().containsKey("connectedWheel")))) {
+            return true;
+        }
+        List<Device> outs = children.get(node);
+        if (outs != null) {
+            for (Device c : outs) if (containsWheelReference(c, children, seen)) return true;
         }
         return false;
+    }
+
+    private static boolean containsPrimeMover(Device node, Map<Device, List<Device>> children, Set<Device> seen) {
+        if (!seen.add(node)) return false;
+        if (isPrimeMover(node)) return true;
+        List<Device> outs = children.get(node);
+        if (outs != null) {
+            for (Device c : outs) if (containsPrimeMover(c, children, seen)) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasSubtreeError(Device node, Map<Device, List<Device>> children,
+                                           Map<Device, List<String>> errors, Set<Device> seen) {
+        if (!seen.add(node)) return false;
+        List<String> errs = errors.get(node);
+        if (errs != null && !errs.isEmpty()) return true;
+        List<Device> outs = children.get(node);
+        if (outs != null) {
+            for (Device c : outs) if (hasSubtreeError(c, children, errors, seen)) return true;
+        }
+        return false;
+    }
+
+    private static void pruneSubtree(Device parent, Device child, Map<Device, List<Device>> children,
+                                     Map<Device, List<Device>> neighbors, Set<Device> isolatedAuxiliaries) {
+        children.get(parent).remove(child);
+        neighbors.get(parent).remove(child);
+        neighbors.get(child).remove(parent);
+        List<Device> queue = new ArrayList<>();
+        queue.add(child);
+        for (int i = 0; i < queue.size(); i++) {
+            Device cur = queue.get(i);
+            if (!isolatedAuxiliaries.add(cur)) continue;
+            List<Device> outs = children.get(cur);
+            if (outs != null) queue.addAll(outs);
+        }
+    }
+
+    private static void replaceDeviceInGraph(Device oldDev, Device newDev, List<Device> workingDevices,
+                                             Map<String, Device> names, Map<Device, List<Device>> children,
+                                             Map<Device, List<Device>> neighbors, Map<Device, List<String>> errors) {
+        int idx = workingDevices.indexOf(oldDev);
+        if (idx >= 0) workingDevices.set(idx, newDev);
+        names.put(newDev.name(), newDev);
+        List<Device> oldChildren = children.remove(oldDev);
+        if (oldChildren != null) children.put(newDev, oldChildren);
+        List<Device> oldNeighbors = neighbors.remove(oldDev);
+        if (oldNeighbors != null) {
+            neighbors.put(newDev, oldNeighbors);
+            for (Device neighbor : oldNeighbors) {
+                List<Device> nList = neighbors.get(neighbor);
+                if (nList != null) {
+                    int nIdx = nList.indexOf(oldDev);
+                    if (nIdx >= 0) nList.set(nIdx, newDev);
+                }
+                List<Device> cList = children.get(neighbor);
+                if (cList != null) {
+                    int cIdx = cList.indexOf(oldDev);
+                    if (cIdx >= 0) cList.set(cIdx, newDev);
+                }
+            }
+        }
+        List<String> oldErrors = errors.remove(oldDev);
+        if (oldErrors != null) errors.put(newDev, oldErrors);
     }
 
     private enum DifferentialRole { CENTRAL, AXLE, OTHER }
