@@ -101,6 +101,54 @@ class JBeamComponentsAssemblyTest {
         assertEquals(0.75f, vehicle.nodes.posX[right], 1e-5f);
     }
 
+    @Test
+    void slotNodeMoveAndOffsetResolveComponentsFromSiblingParts() {
+        JsonObject root = part("""
+                {
+                  "slots": [
+                    ["type", "default"],
+                    ["wheel_slot", "synthetic_wheel", {"nodeMove": {"x": 0.0, "y": 0.0, "z": "$=0.5 + $components.lift.height"}, "nodeOffset": {"x": "$=$components.lift.track", "y": 0.0, "z": 0.0}}],
+                    ["lift_slot", "synthetic_lift"]
+                  ]
+                }
+                """);
+        JsonObject lift = part("""
+                {
+                  "slotType": "lift_slot",
+                  "components": {
+                    "lift": {
+                      "height": 0.25,
+                      "track": 0.1
+                    }
+                  }
+                }
+                """);
+        JsonObject wheel = part("""
+                {
+                  "slotType": "wheel_slot",
+                  "nodes": [
+                    ["id", "posX", "posY", "posZ"],
+                    ["hubL", -0.5, 0.0, 0.0],
+                    ["hubR",  0.5, 0.0, 0.0]
+                  ]
+                }
+                """);
+        SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
+
+        assertTrue(new JBeamAssembler().assembleVehicle(
+                "root", Map.of(), Map.of("root", root, "synthetic_lift", lift, "synthetic_wheel", wheel), vehicle));
+
+        Integer left = vehicle.nodes.nameToIndex.get("hubL");
+        Integer right = vehicle.nodes.nameToIndex.get("hubR");
+        assertNotNull(left);
+        assertNotNull(right);
+        // JBeam X gets symmetric nodeOffset (+/-0.1), JBeam Z maps to Tawami Y (0.5 + 0.25 = 0.75).
+        assertEquals(-0.6f, vehicle.nodes.posX[left], 1e-5f);
+        assertEquals(0.6f, vehicle.nodes.posX[right], 1e-5f);
+        assertEquals(0.75f, vehicle.nodes.posY[left], 1e-5f);
+        assertEquals(0.75f, vehicle.nodes.posY[right], 1e-5f);
+    }
+
     private static JsonObject part(String json) {
         return JsonParser.parseString(json).getAsJsonObject();
     }
