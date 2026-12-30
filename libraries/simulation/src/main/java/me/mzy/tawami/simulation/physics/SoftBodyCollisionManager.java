@@ -51,21 +51,41 @@ public class SoftBodyCollisionManager {
     private final float[] separationRefCaz = new float[MAX_CONTACTS];
 
     // --- 批次数据结构 ---
-    public final int[][] batches = new int[MAX_BATCHES][MAX_CONTACTS];
-    public final int[] batchSize = new int[MAX_BATCHES];
+    public final int[][] batches;
+    public final int[] batchSize;
     public int activeBatchCount = 0;
 
     // --- 染色标记数组 ---
     /** Bit {@code n} means that this node is already used by normal batch {@code n}. */
-    public final int[] nodeUsedBatchMask = new int[MAX_GLOBAL_NODES];
+    public final int[] nodeUsedBatchMask;
 
     public SoftBodyCollisionManager() {
+        this(true);
+    }
+
+    SoftBodyCollisionManager(boolean allocateColoringBuffers) {
+        if (allocateColoringBuffers) {
+            this.batches = new int[MAX_BATCHES][MAX_CONTACTS];
+            this.batchSize = new int[MAX_BATCHES];
+            this.nodeUsedBatchMask = new int[MAX_GLOBAL_NODES];
+        } else {
+            this.batches = null;
+            this.batchSize = new int[0];
+            this.nodeUsedBatchMask = null;
+        }
         Arrays.fill(contactThickness, CollisionPipeline.SOFT_CONTACT_THICKNESS);
     }
 
     public void clearContacts() {
         delayedCandidateGeneration++;
         contactCount.set(0);
+    }
+
+    /** Clears contact count and releases retained vehicle references when resetting a world. */
+    void clearAndReleaseReferences() {
+        clearContacts();
+        Arrays.fill(contactNodeVeh, null);
+        Arrays.fill(contactTriVeh, null);
     }
 
     public boolean addContact(SoftBodyVehicle nodeVeh, int nodeId, SoftBodyVehicle triVeh, int nA, int nB, int nC) {
