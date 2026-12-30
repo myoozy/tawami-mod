@@ -5,11 +5,10 @@ import me.mzy.tawami.simulation.physics.electrics.ElectricBus;
 import me.mzy.tawami.simulation.physics.electrics.ElectricSignals;
 import me.mzy.tawami.simulation.physics.electrics.ElectricSnapshot;
 import me.mzy.tawami.simulation.physics.powertrain.PowertrainSystem;
-import org.joml.Vector3d;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,10 +37,7 @@ public class SoftBodyVehicle {
     boolean linearNormalHardening;
 
     public final CouplerContainer couplers = new CouplerContainer();
-    private final ArrayDeque<LatchToggle> pendingLatchToggles = new ArrayDeque<>();
-    private final List<ActiveLatchOpening> latchOpenings = new ArrayList<>();
-    private List<LatchHandle> latchHandles = List.of();
-    private List<LatchTrigger> latchTriggers = List.of();
+    private final VehicleLatchController latches = new VehicleLatchController(this);
     public final HydroContainer hydros = new HydroContainer();
     /** Support beams do not honour dampCutoffHz, matching the documented BeamNG beam types. */
     public final BeamContainer supportBeams = new BeamContainer(false);
@@ -87,8 +83,8 @@ public class SoftBodyVehicle {
     /** Adaptive damper controllers parsed during assembly; registered by {@link #finalizePhysicsSetup()}. */
     private List<AdaptiveDamperSpec> adaptiveDamperSpecs = List.of();
 
-    public java.util.Map<String, List<BeamPointer>> breakGroupMap = new java.util.HashMap<>();
-    private final java.util.Set<String> triggeredBreakGroups = new java.util.HashSet<>();
+    public Map<String, List<BeamPointer>> breakGroupMap = new HashMap<>();
+    private final Set<String> triggeredBreakGroups = new HashSet<>();
     private final Set<String> triggeredDeformGroups = ConcurrentHashMap.newKeySet();
     boolean physicsEventTraceEnabled;
     long physicsEventTraceBreakCommitNanos;
@@ -332,23 +328,20 @@ public class SoftBodyVehicle {
 
     public record LatchHandle(int node, double radius, String latchGroup, int pushFrom, float openSpeed) {}
 
-    private record LatchToggle(LatchHandle handle, boolean assistPanel, String mustReleaseFirst) {}
-    private record ActiveLatchOpening(String group, int panelPart, LatchOpeningAssist assist) {}
-
     public List<LatchHandle> latchHandles() {
-        return latchHandles;
+        return latches.handles();
     }
 
     public void setLatchHandles(List<LatchHandle> handles) {
-        latchHandles = List.copyOf(handles);
+        latches.setHandles(handles);
     }
 
     public List<LatchTrigger> latchTriggers() {
-        return latchTriggers;
+        return latches.triggers();
     }
 
     public void setLatchTriggers(List<LatchTrigger> triggers) {
-        latchTriggers = List.copyOf(triggers);
+        latches.setTriggers(triggers);
     }
 
     /** Enqueue from the host thread. The next prepared step applies each toggle once. */
@@ -357,75 +350,19 @@ public class SoftBodyVehicle {
     }
 
     public void queueLatchToggle(LatchHandle handle, boolean assistPanel) {
-        pendingLatchToggles.addLast(new LatchToggle(handle, assistPanel, null));
+        latches.queueToggle(handle, assistPanel, null);
     }
 
     public void queueLatchToggle(LatchTrigger trigger) {
-        pendingLatchToggles.addLast(new LatchToggle(
-                trigger.handle(), true, trigger.mustReleaseFirst()));
+        latches.queueToggle(trigger.handle(), true, trigger.mustReleaseFirst());
     }
 
     void applyLatchToggles() {
-        LatchToggle toggle;
-        while ((toggle = pendingLatchToggles.pollFirst()) != null) {
-            LatchHandle handle = toggle.handle();
-            String group = handle.latchGroup();
-            if (toggle.mustReleaseFirst() != null && couplers.isLatchGroupEngaged(group)
-                    && couplers.isLatchGroupEngaged(toggle.mustReleaseFirst())) continue;
-            int panelPart = nodes.partId[handle.node()];
-            latchOpenings.removeIf(opening -> opening.group().equals(group));
-            if (!couplers.toggleLatchGroup(group, toggle.assistPanel())) {
-                if (couplers.hasLatchGroup(group)) {
-                    // Closing any latch on a panel cancels lingering opening assist on that panel
-                    // (e.g. closing a two-stage hood via its primary latch).
-                    latchOpenings.removeIf(opening -> opening.panelPart() == panelPart);
-                }
-                continue;
-            }
-            if (toggle.assistPanel()) {
-                // Only assist full opening once every latch holding this panel has released.
-                if (!couplers.hasOtherEngagedLatchOnPart(group, panelPart, nodes)) {
-                    var assist = LatchOpeningAssist.find(this, handle.node(), handle.pushFrom());
-                    if (assist != null) latchOpenings.add(new ActiveLatchOpening(group, panelPart, assist));
-                }
-            } else if (handle.pushFrom() >= 0 && handle.openSpeed() > 0.0f) {
-                pushLatchOpen(handle);
-            }
-        }
+        latches.applyToggles();
     }
 
     void applyLatchOpeningForces(float dt) {
-        for (int i = 0; i < latchOpenings.size();) {
-            var opening = latchOpenings.get(i);
-            if (couplers.canPushLatchOpen(opening.group()) && opening.assist().apply(nodes, boundedBeams, dt)) {
-                i++;
-            } else {
-                latchOpenings.remove(i);
-            }
-        }
-    }
-
-    private void pushLatchOpen(LatchHandle handle) {
-        int door = handle.node();
-        int body = handle.pushFrom();
-        float doorMass = nodes.mass[door];
-        float bodyMass = nodes.mass[body];
-        if (!(doorMass > KINDA_SMALL_NUMBER) || !(bodyMass > KINDA_SMALL_NUMBER)) return;
-        Vector3d normal = new Vector3d(nodes.posX[door] - nodes.posX[body],
-                nodes.posY[door] - nodes.posY[body], nodes.posZ[door] - nodes.posZ[body]);
-        if (!(normal.lengthSquared() > KINDA_SMALL_NUMBER * KINDA_SMALL_NUMBER)
-                || !normal.isFinite()) return;
-        normal.normalize();
-
-        float speed = Math.min(handle.openSpeed(), MAX_NODE_SPEED);
-        float doorSpeed = speed * (bodyMass / (bodyMass + doorMass));
-        float bodySpeed = speed * (doorMass / (bodyMass + doorMass));
-        nodes.velX[door] += (float) (normal.x * doorSpeed);
-        nodes.velY[door] += (float) (normal.y * doorSpeed);
-        nodes.velZ[door] += (float) (normal.z * doorSpeed);
-        nodes.velX[body] -= (float) (normal.x * bodySpeed);
-        nodes.velY[body] -= (float) (normal.y * bodySpeed);
-        nodes.velZ[body] -= (float) (normal.z * bodySpeed);
+        latches.applyOpeningForces(dt);
     }
 
     public void addHydro(PhysicsSpecs.HydroSpec spec) {
@@ -500,7 +437,7 @@ public class SoftBodyVehicle {
             if (spec.breakGroups() != null && !spec.breakGroups().isEmpty()) {
                 for (String bg : spec.breakGroups()) {
                     this.breakGroupMap
-                            .computeIfAbsent(bg, k -> new java.util.ArrayList<>())
+                            .computeIfAbsent(bg, k -> new ArrayList<>())
                             .add(new BeamPointer(container, beamIdx));
                 }
             }
@@ -690,8 +627,7 @@ public class SoftBodyVehicle {
         nodes.reset();
         normalBeams.reset();
         couplers.reset();
-        pendingLatchToggles.clear();
-        latchOpenings.clear();
+        latches.reset();
         hydros.reset(normalBeams);
         supportBeams.reset();
         boundedBeams.reset();
@@ -722,10 +658,7 @@ public class SoftBodyVehicle {
         electrics.clear();
         normalBeams.clear();
         couplers.clear();
-        latchHandles = List.of();
-        latchTriggers = List.of();
-        pendingLatchToggles.clear();
-        latchOpenings.clear();
+        latches.clear();
         hydros.clear();
         supportBeams.clear();
         boundedBeams.clear();
