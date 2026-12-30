@@ -19,7 +19,6 @@ public class SoftBodyCollisionManager {
     public static final int MAX_GLOBAL_NODES = 32768;
 
     public final AtomicInteger contactCount = new AtomicInteger(0);
-    long delayedCandidateGeneration;
     /** Rare CCD resolutions; retained separately so packed narrow statistics stay compact. */
     public final AtomicInteger sweptResolvedCount = new AtomicInteger(0);
 
@@ -77,7 +76,6 @@ public class SoftBodyCollisionManager {
     }
 
     public void clearContacts() {
-        delayedCandidateGeneration++;
         contactCount.set(0);
     }
 
@@ -199,18 +197,6 @@ public class SoftBodyCollisionManager {
         contactSide[contactId] = side >= 0.0f ? (byte) 1 : (byte) -1;
         sideNodeResetRevision[contactId] = contactNodeVeh[contactId].collisionResetRevision;
         sideTriResetRevision[contactId] = contactTriVeh[contactId].collisionResetRevision;
-    }
-
-    float contactSide(int id, long nodeRevision, long triangleRevision) {
-        if (contactSide[id] != 0 && (sideNodeResetRevision[id] != nodeRevision
-                || sideTriResetRevision[id] != triangleRevision)) contactSide[id] = 0;
-        return contactSide[id];
-    }
-
-    void rememberContactSide(int id, float side, long nodeRevision, long triangleRevision) {
-        contactSide[id] = side >= 0.0f ? (byte) 1 : (byte) -1;
-        sideNodeResetRevision[id] = nodeRevision;
-        sideTriResetRevision[id] = triangleRevision;
     }
 
     public void buildAndColorBatches() {

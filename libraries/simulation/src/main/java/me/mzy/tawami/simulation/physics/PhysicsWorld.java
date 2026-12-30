@@ -83,19 +83,6 @@ public class PhysicsWorld {
     /** Shared collision pipeline: candidate generation, soft-contact solving and environment collision. */
     public final CollisionPipeline collisionPipeline = new CollisionPipeline(voxelSnapshot, collisionManager);
 
-    /** Opt-in one-substep delayed soft-contact stage; null in ordinary play. */
-    private final DelayedContactStage delayedContacts;
-
-    /** Package-private test seam for the opt-in wiring. */
-    DelayedContactStage delayedContactStage() {
-        return delayedContacts;
-    }
-
-    /** Read-only status for the client entry point and diagnostics. */
-    public boolean delayedContactsEnabled() {
-        return delayedContacts != null;
-    }
-
     private int nextVehicleId = 0;
 
     public final java.util.List<SoftBodyVehicle> vehicles = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -105,12 +92,9 @@ public class PhysicsWorld {
     public PhysicsWorld(PhysicsStepHost host) {
         this.host = java.util.Objects.requireNonNull(host);
         // Empty constructor, data will be injected by JBeam parser
-        delayedContacts = DelayedContactStage.enabledByProperty()
-                ? new DelayedContactStage(voxelSnapshot, collisionManager)
-                : null;
         if (Boolean.getBoolean("tawami.contactVelocityLimit")) {
-            if (delayedContacts != null || collisionPipeline.requiresContactColoring()) {
-                throw new IllegalArgumentException("Contact velocity limiting requires a buffered, non-delayed solver");
+            if (collisionPipeline.requiresContactColoring()) {
+                throw new IllegalArgumentException("Contact velocity limiting requires a buffered solver");
             }
             collisionPipeline.bufferedVelocityHook = new ContactVelocityLimiter();
         }
@@ -162,7 +146,7 @@ public class PhysicsWorld {
                 return false;
             }
             boolean auto = Boolean.getBoolean("tawami.traceFirstInterVehicle");
-            if (auto && (delayedContacts != null || collisionPipeline.requiresContactColoring())) {
+            if (auto && collisionPipeline.requiresContactColoring()) {
                 org.slf4j.LoggerFactory.getLogger("tawami").warn("Automatic collision trace requires the ordinary buffered solver");
                 return false;
             }
@@ -355,10 +339,6 @@ public class PhysicsWorld {
                 }
             }
 
-            if (delayedContacts != null) {
-                delayedContacts.beginSubstep(activeVehicles, subDt);
-            }
-
             long ti1 = detailedTimings ? System.nanoTime() : 0L;
 
             IntStream.range(0, activeVehicles.size()).parallel().forEach(index ->
@@ -372,14 +352,6 @@ public class PhysicsWorld {
             long substepSapNs = 0L, substepCandidateNs = 0L, substepColorNs = 0L;
             long narrowStats = 0L;
             long substepSoftNs = 0L;
-
-            if (delayedContacts != null) {
-                narrowChecks += collisionManager.contactCount.get();
-                collisionManager.sweptResolvedCount.set(0);
-                long delayedStarted = detailedTimings ? System.nanoTime() : 0L;
-                narrowStats = delayedContacts.applyAfterInternal(activeVehicles, subDt);
-                if (detailedTimings) substepSoftNs = System.nanoTime() - delayedStarted;
-            }
 
             if (s % broadphaseRate == 0) {
                 long tii1 = detailedTimings ? System.nanoTime() : 0L;
@@ -423,11 +395,7 @@ public class PhysicsWorld {
                     globalSAPMs += (tii2 - tii1) / 1_000_000.0;
                 }
 
-                if (delayedContacts != null) {
-                    delayedContacts.beginCandidateRebuild();
-                } else {
-                    collisionManager.clearContacts();
-                }
+                collisionManager.clearContacts();
 
                 long candidateGenerationStarted = detailedTimings ? System.nanoTime() : 0L;
                 int candidateTaskCount = configureCandidateTasks(activeVehicles);
@@ -439,15 +407,9 @@ public class PhysicsWorld {
                 long candidateParallelFinished = detailedTimings ? System.nanoTime() : 0L;
                 for (int task = 0; task < candidateTaskCount; task++) {
                     CollisionCandidateBuffer buffer = candidateTaskBuffers[task];
-                    if (delayedContacts != null) {
-                        delayedContacts.appendGeneratedCandidate(buffer);
-                        collisionPipeline.applyCandidateStats(
-                                buffer, buffer.count - buffer.dropped, buffer.dropped);
-                    } else {
-                        int stored = collisionManager.appendContacts(buffer);
-                        collisionPipeline.applyCandidateStats(
-                                buffer, stored, buffer.dropped + buffer.count - stored);
-                    }
+                    int stored = collisionManager.appendContacts(buffer);
+                    collisionPipeline.applyCandidateStats(
+                            buffer, stored, buffer.dropped + buffer.count - stored);
                 }
                 long candidateGenerationFinished = detailedTimings ? System.nanoTime() : 0L;
                 if (detailedTimings) {
@@ -476,13 +438,8 @@ public class PhysicsWorld {
                     lastChunkPairProductive += vehicle.collisionChunkPairProductive;
                     lastFinePairTests += vehicle.collisionFinePairTests;
                 }
-                if (delayedContacts != null) {
-                    lastCandidatesStored = delayedContacts.candidateCount();
-                    lastCandidatesDropped = (int) delayedContacts.candidateDropped();
-                }
-
                 long colorStarted = detailedTimings ? System.nanoTime() : 0L;
-                if (delayedContacts == null && collisionPipeline.requiresContactColoring()) {
+                if (collisionPipeline.requiresContactColoring()) {
                     collisionManager.buildAndColorBatches();
                 }
                 long colorFinished = detailedTimings ? System.nanoTime() : 0L;
@@ -495,21 +452,19 @@ public class PhysicsWorld {
                 if (detailedTimings) dyeCollisionMs += (tii3 - tii2) / 1_000_000.0;
             }
 
-            if (delayedContacts == null) {
-                narrowChecks += collisionManager.contactCount.get();
-                collisionManager.sweptResolvedCount.set(0);
-                long softStarted = detailedTimings ? System.nanoTime() : 0L;
-                boolean observeInterVehicle = eventTrace.automatic();
-                if (observeInterVehicle) collisionPipeline.observeInterVehicleResponses(true);
-                narrowStats = collisionPipeline.solveSoftBodyContacts(activeVehicles, subDt);
-                if (observeInterVehicle) {
-                    eventTrace.observeContact(s, collisionManager.contactCount.get(),
-                            collisionPipeline.observedParallelDetection(),
-                            collisionPipeline.observedInterVehicleResponses());
-                    collisionPipeline.observeInterVehicleResponses(false);
-                }
-                if (detailedTimings) substepSoftNs = System.nanoTime() - softStarted;
+            narrowChecks += collisionManager.contactCount.get();
+            collisionManager.sweptResolvedCount.set(0);
+            long softStarted = detailedTimings ? System.nanoTime() : 0L;
+            boolean observeInterVehicle = eventTrace.automatic();
+            if (observeInterVehicle) collisionPipeline.observeInterVehicleResponses(true);
+            narrowStats = collisionPipeline.solveSoftBodyContacts(activeVehicles, subDt);
+            if (observeInterVehicle) {
+                eventTrace.observeContact(s, collisionManager.contactCount.get(),
+                        collisionPipeline.observedParallelDetection(),
+                        collisionPipeline.observedInterVehicleResponses());
+                collisionPipeline.observeInterVehicleResponses(false);
             }
+            if (detailedTimings) substepSoftNs = System.nanoTime() - softStarted;
             int substepAabbPassed = (int) (narrowStats & CollisionPipeline.NARROW_STAT_MASK);
             int substepResolved = (int) ((narrowStats >>> CollisionPipeline.NARROW_STAT_BITS)
                     & CollisionPipeline.NARROW_STAT_MASK);
@@ -797,7 +752,6 @@ public class PhysicsWorld {
         return isolatedVehicleBlocksEnabled
                 && activeVehicles.size() > 1
                 && subSteps > 0
-                && delayedContacts == null
                 && diagnostics == null
                 && !eventTrace.enabled()
                 && !eventTrace.automatic()

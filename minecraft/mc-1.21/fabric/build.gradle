@@ -47,9 +47,6 @@ loom {
 			if (project.hasProperty('collisionSolver')) {
 				vmArg "-Dtawami.collisionSolver=${project.property('collisionSolver')}"
 			}
-			if (project.hasProperty('delayedContacts')) {
-				vmArg "-Dtawami.delayedContacts=${project.property('delayedContacts')}"
-			}
 		}
 	}
 

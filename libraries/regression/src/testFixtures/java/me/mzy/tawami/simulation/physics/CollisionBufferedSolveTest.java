@@ -14,18 +14,14 @@ class CollisionBufferedSolveTest {
     void velocityLimitIsOptInAndRejectsUnsupportedModes() {
         String key = "tawami.contactVelocityLimit";
         String solver = "tawami.collisionSolver";
-        String delayed = "tawami.delayedContacts";
-        String[] keys = {key, solver, delayed};
-        String[] saved = {System.getProperty(key), System.getProperty(solver), System.getProperty(delayed)};
+        String[] keys = {key, solver};
+        String[] saved = {System.getProperty(key), System.getProperty(solver)};
         try {
             for (String name : keys) System.clearProperty(name);
             assertTrue(new PhysicsWorld().collisionPipeline.bufferedVelocityHook == null);
             System.setProperty(key, "true");
             assertTrue(new PhysicsWorld().collisionPipeline.bufferedVelocityHook instanceof ContactVelocityLimiter);
             System.setProperty(solver, "baseline");
-            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, PhysicsWorld::new);
-            System.setProperty(solver, "serial");
-            System.setProperty(delayed, "true");
             org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, PhysicsWorld::new);
         } finally {
             for (int i = 0; i < keys.length; i++) {

@@ -50,11 +50,6 @@ public class TawamiClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 
-		if (PHYSICS_WORLD.delayedContactsEnabled()) {
-			Tawami.LOGGER.warn("Rejected delayed soft-contact stage enabled; both the original implementation and "
-					+ "geometry repairs failed in-game acceptance. Optimization stopped; use only for reproduction.");
-		}
-
 		// 加载配置文件，确定资产根列表并确保目录存在
 		TawamiConfig config = TawamiConfigManager.initialize(
 				FabricLoader.getInstance().getConfigDir(), GAME_DIR);
