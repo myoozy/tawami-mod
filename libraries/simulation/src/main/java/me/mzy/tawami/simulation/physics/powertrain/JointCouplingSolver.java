@@ -5,7 +5,7 @@ package me.mzy.tawami.simulation.physics.powertrain;
  * Model derivation and design inputs: docs/powertrain/powertrain-transmission-expansion-spec.md.
  * Current reuse and provenance boundaries: docs/provenance/powertrain-current-dependency-audit.md.
  *
- * Original backward-Euler solve for up to five bounded couplings with shared inertias.
+ * Original backward-Euler solve for up to twelve bounded couplings with shared inertias.
  * The caller supplies A = J M^-1 J^T and free slips J omega; torques oppose those slips.
  * A must be symmetric positive semidefinite. No device, shift, engagement or JBeam policy
  * is embedded here. Coefficients are held fixed during one step.
@@ -18,15 +18,20 @@ package me.mzy.tawami.simulation.physics.powertrain;
  * Disconnected channels (zero capacity, or k=c=0 on a non-dry channel) clear memory.
  * Changing k or engagement between steps is a caller-owned energy/control decision.
  *
- * <p>The equivalent convex box problem has Hessian dt*A + diag(1/(k*dt+c))
- * (zero diagonal contribution for dry friction). All 3^n active sets are tested.
- * Singular free systems are skipped; bounded singular PSD problems still admit an
- * optimal face with nonsingular free coordinates. Workspace makes stepping allocation-free.
+ * <p>The equivalent convex box problem has Hessian H = dt*A + diag(1/(k*dt+c))
+ * (zero diagonal contribution for dry friction). For n <= 5, all 3^n active sets are
+ * tested with active-set caching. For 6 <= n <= 12, a zero-allocation symmetric
+ * Projected Gauss-Seidel (PGS) solver iterates on the same convex box QP until KKT
+ * complementarity tolerance is met. Workspace makes stepping allocation-free.
  * Linear viscous and dry friction are supported; nonlinear viscosity is not approximated.
  */
 public final class JointCouplingSolver {
-    public static final int MAX_CHANNELS = 5;
-    private static final int AUGMENTED_STRIDE = MAX_CHANNELS + 1;
+    public static final int MAX_CHANNELS = 12;
+    static final int EXACT_ACTIVE_SET_LIMIT = 5;
+    private static final int AUGMENTED_STRIDE = EXACT_ACTIVE_SET_LIMIT + 1;
+    private static final int PGS_MAX_SWEEPS = 512;
+    private static final double PGS_STRICT_TOL = 1e-10;
+    private static final double PGS_FALLBACK_TOL = 1e-5;
 
     private JointCouplingSolver() { }
 
@@ -50,9 +55,9 @@ public final class JointCouplingSolver {
         private final double[] candidate = new double[MAX_CHANNELS];
         private final double[] limit = new double[MAX_CHANNELS];
         private final double[] h = new double[MAX_CHANNELS];
-        private final double[] augmented = new double[MAX_CHANNELS * AUGMENTED_STRIDE];
-        private final int[] active = new int[MAX_CHANNELS];
-        private final int[] free = new int[MAX_CHANNELS];
+        private final double[] augmented = new double[EXACT_ACTIVE_SET_LIMIT * AUGMENTED_STRIDE];
+        private final int[] active = new int[EXACT_ACTIVE_SET_LIMIT];
+        private final int[] free = new int[EXACT_ACTIVE_SET_LIMIT];
         private int cachedActiveSet = -1;
         private int cachedChannelCount;
     }
@@ -61,6 +66,19 @@ public final class JointCouplingSolver {
     public static void solve(int n, double dt, double[] response, double[] freeSlip,
                              double[] stiffness, double[] damping, double[] capacity,
                              boolean[] dry, double[] angle, Workspace w) {
+        solveInternal(n, dt, response, freeSlip, stiffness, damping, capacity, dry, angle, w, false);
+    }
+
+    /** Package-local hook for comparing the iterative PGS solver against exact active-set on n <= 5. */
+    static void solveIterative(int n, double dt, double[] response, double[] freeSlip,
+                               double[] stiffness, double[] damping, double[] capacity,
+                               boolean[] dry, double[] angle, Workspace w) {
+        solveInternal(n, dt, response, freeSlip, stiffness, damping, capacity, dry, angle, w, true);
+    }
+
+    private static void solveInternal(int n, double dt, double[] response, double[] freeSlip,
+                                      double[] stiffness, double[] damping, double[] capacity,
+                                      boolean[] dry, double[] angle, Workspace w, boolean forceIterative) {
         if (n < 1 || n > MAX_CHANNELS || !Double.isFinite(dt) || dt <= 0)
             throw new IllegalArgumentException("Invalid coupling count or timestep");
         if (response.length < n * n || freeSlip.length < n || stiffness.length < n
@@ -85,18 +103,25 @@ public final class JointCouplingSolver {
             }
             if (!Double.isFinite(w.rhs[i])) throw new IllegalArgumentException("Coupling demand overflow");
         }
-        int combinations = 1;
-        for (int i = 0; i < n; i++) combinations *= 3;
-        int solution = -1;
-        if (w.cachedChannelCount == n && w.cachedActiveSet >= 0
-                && tryActiveSet(n, w.cachedActiveSet, w)) solution = w.cachedActiveSet;
-        for (int encoded = 0; solution < 0 && encoded < combinations; encoded++) {
-            if (w.cachedChannelCount == n && encoded == w.cachedActiveSet) continue;
-            if (tryActiveSet(n, encoded, w)) solution = encoded;
+        if (!forceIterative && n <= EXACT_ACTIVE_SET_LIMIT) {
+            int combinations = 1;
+            for (int i = 0; i < n; i++) combinations *= 3;
+            int solution = -1;
+            if (w.cachedChannelCount == n && w.cachedActiveSet >= 0
+                    && tryActiveSet(n, w.cachedActiveSet, w)) solution = w.cachedActiveSet;
+            for (int encoded = 0; solution < 0 && encoded < combinations; encoded++) {
+                if (w.cachedChannelCount == n && encoded == w.cachedActiveSet) continue;
+                if (tryActiveSet(n, encoded, w)) solution = encoded;
+            }
+            if (solution < 0) throw new ArithmeticException("No bounded joint coupling solution");
+            w.cachedChannelCount = n;
+            w.cachedActiveSet = solution;
+        } else {
+            if (!solveProjectedGaussSeidel(n, w))
+                throw new ArithmeticException("No bounded joint coupling solution");
+            w.cachedChannelCount = n;
+            w.cachedActiveSet = -1;
         }
-        if (solution < 0) throw new ArithmeticException("No bounded joint coupling solution");
-        w.cachedChannelCount = n;
-        w.cachedActiveSet = solution;
         for (int i = 0; i < n; i++) w.torque[i] = Math.clamp(w.candidate[i], -w.limit[i], w.limit[i]);
         for (int i = 0; i < n; i++) {
             double correction = 0;
@@ -178,6 +203,76 @@ public final class JointCouplingSolver {
             if (w.active[i] == 0 && Math.abs(residual) > tolerance
                     || w.active[i] == 1 && residual < -tolerance
                     || w.active[i] == 2 && residual > tolerance) return false;
+        }
+        return true;
+    }
+
+    private static boolean solveProjectedGaussSeidel(int n, Workspace w) {
+        boolean warm = w.cachedChannelCount == n;
+        for (int i = 0; i < n; i++) {
+            double lim = w.limit[i];
+            w.candidate[i] = lim == 0 ? 0 : warm && Double.isFinite(w.torque[i]) ? Math.clamp(w.torque[i], -lim, lim) : 0;
+        }
+        for (int sweep = 0; sweep < PGS_MAX_SWEEPS; sweep++) {
+            double maxDelta = 0, maxMag = 0;
+            for (int i = 0; i < n; i++) {
+                double d = pgsUpdateCoordinate(n, i, w);
+                maxDelta = Math.max(maxDelta, d);
+                maxMag = Math.max(maxMag, Math.abs(w.candidate[i]));
+            }
+            for (int i = n - 1; i >= 0; i--) {
+                double d = pgsUpdateCoordinate(n, i, w);
+                maxDelta = Math.max(maxDelta, d);
+                maxMag = Math.max(maxMag, Math.abs(w.candidate[i]));
+            }
+            if (maxDelta <= 1e-12 * (1 + maxMag) && pgsConverged(n, w, PGS_STRICT_TOL)) return true;
+        }
+        return pgsConverged(n, w, PGS_FALLBACK_TOL);
+    }
+
+    private static double pgsUpdateCoordinate(int n, int i, Workspace w) {
+        double lim = w.limit[i];
+        double prev = w.candidate[i];
+        if (lim == 0) {
+            w.candidate[i] = 0;
+            return Math.abs(prev);
+        }
+        int row = i * n;
+        double diag = w.matrix[row + i];
+        double rhs = w.rhs[i];
+        for (int j = 0; j < n; j++) if (j != i) rhs -= w.matrix[row + j] * w.candidate[j];
+        double next;
+        if (diag > 0) next = Math.clamp(rhs / diag, -lim, lim);
+        else next = rhs > 0 ? lim : rhs < 0 ? -lim : 0;
+        w.candidate[i] = next;
+        return Math.abs(next - prev);
+    }
+
+    private static boolean pgsConverged(int n, Workspace w, double toleranceFactor) {
+        for (int i = 0; i < n; i++) {
+            double t = w.candidate[i];
+            double lim = w.limit[i];
+            if (!Double.isFinite(t) || Math.abs(t) > lim + 1e-9 * (1 + lim)) return false;
+            if (lim == 0) continue;
+            double residual = -w.rhs[i];
+            double scale = 1 + Math.abs(w.rhs[i]);
+            int row = i * n;
+            for (int j = 0; j < n; j++) {
+                double term = w.matrix[row + j] * w.candidate[j];
+                if (!Double.isFinite(term)) return false;
+                residual += term;
+                scale += Math.abs(term);
+            }
+            if (!Double.isFinite(residual) || !Double.isFinite(scale)) return false;
+            double tol = toleranceFactor * scale;
+            double boundEps = 1e-12 * (1 + lim);
+            if (t <= -lim + boundEps) {
+                if (residual < -tol) return false;
+            } else if (t >= lim - boundEps) {
+                if (residual > tol) return false;
+            } else if (Math.abs(residual) > tol) {
+                return false;
+            }
         }
         return true;
     }
