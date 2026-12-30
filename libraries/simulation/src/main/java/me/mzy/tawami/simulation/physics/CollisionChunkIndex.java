@@ -338,6 +338,29 @@ final class CollisionChunkIndex {
                 nodes.allNodesMaxX, nodes.allNodesMaxY, nodes.allNodesMaxZ);
     }
 
+    /**
+     * Early-exit check whether any active meshlet of this vehicle overlaps any
+     * node chunk of {@code nodes}. Uses the vehicle-wide AABB as a fast reject,
+     * then probes the sorted node-chunk SAP so detached flying parts that
+     * inflate the vehicle AABB do not falsely couple unrelated vehicles.
+     */
+    boolean hasAnyChunkOverlap(CollisionChunkIndex nodes) {
+        if (!meshletsOverlapVehicleNodes(nodes)) return false;
+        int meshletCount = triangleMeshletCount();
+        int nodeChunkCount = nodes.nodeChunkCount();
+        if (meshletCount == 0 || nodeChunkCount == 0) return false;
+        for (int meshlet = 0; meshlet < meshletCount; meshlet++) {
+            if (!meshletActive(meshlet)) continue;
+            int firstNodeChunk = firstNodeChunkCandidate(meshlet, nodes);
+            for (int sortedChunk = firstNodeChunk; sortedChunk < nodeChunkCount; sortedChunk++) {
+                if (nodeChunkStartsAfterMeshlet(meshlet, nodes, sortedChunk)) break;
+                int nodeChunk = sortedNodeChunkAt(nodes, sortedChunk);
+                if (chunksOverlap(meshlet, nodes, nodeChunk)) return true;
+            }
+        }
+        return false;
+    }
+
     boolean chunksOverlap(int meshlet, CollisionChunkIndex nodes, int nodeChunk) {
         return overlaps(meshletMinX[meshlet], meshletMinY[meshlet], meshletMinZ[meshlet],
                 meshletMaxX[meshlet], meshletMaxY[meshlet], meshletMaxZ[meshlet],

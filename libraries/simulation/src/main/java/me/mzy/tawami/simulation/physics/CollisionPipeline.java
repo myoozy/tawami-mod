@@ -146,27 +146,6 @@ public final class CollisionPipeline {
         return narrowStats;
     }
 
-    long solveSelfBodyContacts(SoftBodyVehicle vehicle, float dt) {
-        if (honorAttachedCouplers) {
-            vehicle.couplers.prepareSelfCollisionMask();
-        }
-        int count = collisionManager.contactCount.get();
-        if (count < 0 || count > SoftBodyCollisionManager.MAX_CONTACTS) {
-            throw new IllegalStateException("Invalid soft-contact count: " + count);
-        }
-        long stats = detectContactRange(0, count, dt);
-        vehicle.nodes.clearCollisionDeltas();
-        int swept = 0;
-        for (int id = 0; id < count; id++) {
-            if (contactResults.result[id] != 2) continue;
-            contactResults.accumulate(id, collisionManager);
-            if (contactResults.swept[id]) swept++;
-        }
-        collisionManager.sweptResolvedCount.addAndGet(swept);
-        vehicle.nodes.applyCollisionDeltas();
-        return stats;
-    }
-
     private long solveBufferedContacts(List<SoftBodyVehicle> activeVehicles, float dt) {
         int count = collisionManager.contactCount.get();
         if (count < 0 || count > SoftBodyCollisionManager.MAX_CONTACTS) {
@@ -760,60 +739,6 @@ public final class CollisionPipeline {
         int stored = collisionManager.appendContacts(buffer);
         clearCandidateStats(triangleVehicle);
         applyCandidateStats(buffer, stored, buffer.dropped + buffer.count - stored);
-    }
-
-    void generateSelfChunkCollisionCandidates(SoftBodyVehicle vehicle,
-                                              CollisionCandidateBuffer buffer) {
-        CollisionChunkIndex chunks = vehicle.collisionChunks;
-        TriangleContainer triangles = vehicle.triangles;
-        buffer.reset(vehicle);
-
-        int meshletCount = chunks.triangleMeshletCount();
-        for (int meshlet = 0; meshlet < meshletCount; meshlet++) {
-            if (!chunks.meshletActive(meshlet)) continue;
-            int firstNodeChunk = chunks.firstNodeChunkCandidate(meshlet, chunks);
-            for (int sortedChunk = firstNodeChunk;
-                 sortedChunk < chunks.nodeChunkCount(); sortedChunk++) {
-                if (chunks.nodeChunkStartsAfterMeshlet(meshlet, chunks, sortedChunk)) break;
-                int nodeChunk = chunks.sortedNodeChunkAt(chunks, sortedChunk);
-                if (!chunks.nodeChunkHasSelfCollision(nodeChunk)) continue;
-                if (chunks.sameSuperIsland(meshlet, chunks, nodeChunk)) continue;
-                buffer.chunkPairTests++;
-                if (!chunks.chunksOverlap(meshlet, chunks, nodeChunk)) continue;
-                buffer.chunkPairOverlaps++;
-                int localSweepAxis = chunks.localSweepAxis(meshlet, nodeChunk, chunks);
-                boolean productivePair = false;
-
-                for (int triangleMember = chunks.triangleMeshletStart(meshlet);
-                     triangleMember < chunks.triangleMeshletEnd(meshlet); triangleMember++) {
-                    int triangle = chunks.triangleAt(triangleMember);
-                    if (triangles.broken[triangle]) continue;
-                    int nA = triangles.node1[triangle];
-                    int nB = triangles.node2[triangle];
-                    int nC = triangles.node3[triangle];
-
-                    int firstNode = chunks.firstNodeCandidate(
-                            triangle, nodeChunk, chunks, localSweepAxis);
-                    for (int sortedNode = firstNode;
-                         sortedNode < chunks.sortedNodeEnd(
-                                 nodeChunk, chunks, localSweepAxis); sortedNode++) {
-                        if (chunks.nodeStartsAfterTriangle(
-                                triangle, chunks, sortedNode, localSweepAxis)) break;
-                        int node = chunks.sortedNodeAt(chunks, sortedNode);
-                        if (!vehicle.nodes.selfCollision[node]) continue;
-                        buffer.finePairTests++;
-                        if (!chunks.triangleOverlapsNode(triangle, chunks, node)) continue;
-                        productivePair = true;
-                        buffer.rawHits++;
-
-                        if (vehicle.excludesSelfContact(node, nA, nB, nC)) continue;
-                        float thickness = vehicle.selfContactClearance.thickness(triangle, node);
-                        buffer.add(vehicle, node, vehicle, nA, nB, nC, thickness);
-                    }
-                }
-                if (productivePair) buffer.chunkPairProductive++;
-            }
-        }
     }
 
     void generateChunkCollisionCandidates(SoftBodyVehicle triangleVehicle,

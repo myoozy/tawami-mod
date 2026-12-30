@@ -78,7 +78,7 @@ public class PhysicsWorld {
     private int[] candidateTaskMeshletStarts = new int[0];
     private int[] candidateTaskMeshletEnds = new int[0];
     boolean isolatedVehicleBlocksEnabled = true;
-    private IsolatedVehicleWorkspace[] isolatedWorkspaces = new IsolatedVehicleWorkspace[0];
+    private final VehicleIslandStepper islandStepper = new VehicleIslandStepper(voxelSnapshot);
 
     /** Shared collision pipeline: candidate generation, soft-contact solving and environment collision. */
     public final CollisionPipeline collisionPipeline = new CollisionPipeline(voxelSnapshot, collisionManager);
@@ -238,9 +238,7 @@ public class PhysicsWorld {
 
         vehicles.remove(vehicle);
         vehicle.clear();
-        for (IsolatedVehicleWorkspace workspace : isolatedWorkspaces) {
-            workspace.collisionManager.clearAndReleaseReferences();
-        }
+        islandStepper.clearAndReleaseReferences();
 
         System.out.println("Vehicle removed safely. ID: " + vehicle.vehicleId);
 
@@ -252,9 +250,7 @@ public class PhysicsWorld {
         }
         vehicles.clear();
         collisionManager.clearAndReleaseReferences();
-        for (IsolatedVehicleWorkspace workspace : isolatedWorkspaces) {
-            workspace.collisionManager.clearAndReleaseReferences();
-        }
+        islandStepper.clearAndReleaseReferences();
         System.out.println("Physics world data cleared");
     }
 
@@ -315,7 +311,7 @@ public class PhysicsWorld {
         int subSteps = preparedStep.subSteps();
         boolean detailedTimings = detailedTimingsEnabled();
         if (canUseIsolatedVehicleBlocks(activeVehicles, subSteps, diagnostics)) {
-            return simulateIsolatedOrMixedBlocks(preparedStep, detailedTimings);
+            return islandStepper.simulate(preparedStep, detailedTimings);
         }
         long[] snapshotNsByVehicle = detailedTimings ? new long[activeVehicles.size()] : null;
         float subDt = (float) (dt / subSteps);
@@ -782,13 +778,17 @@ public class PhysicsWorld {
     public record StepResult(PreparedStep preparedStep, double[] timings, long finishedNanos) {
     }
 
-    private static boolean isRenderSnapshotBoundary(int completedSubSteps, int totalSubSteps) {
+    static boolean isRenderSnapshotBoundary(int completedSubSteps, int totalSubSteps) {
         return completedSubSteps == totalSubSteps
                 || completedSubSteps % RENDER_SNAPSHOT_SUBSTEP_INTERVAL == 0;
     }
 
-    private static int renderSnapshotIndexFor(int completedSubSteps) {
+    static int renderSnapshotIndexFor(int completedSubSteps) {
         return Math.ceilDiv(completedSubSteps, RENDER_SNAPSHOT_SUBSTEP_INTERVAL);
+    }
+
+    int lastIslandCount() {
+        return islandStepper.lastIslandCount;
     }
 
     private boolean canUseIsolatedVehicleBlocks(List<SoftBodyVehicle> activeVehicles,
@@ -804,443 +804,5 @@ public class PhysicsWorld {
                 && !collisionPipeline.requiresContactColoring()
                 && collisionPipeline.bufferedVelocityHook == null
                 && !collisionPipeline.hasContactDiagnostics();
-    }
-
-    private void ensureIsolatedWorkspaceCapacity(int required) {
-        if (required <= isolatedWorkspaces.length) return;
-        int oldCapacity = isolatedWorkspaces.length;
-        isolatedWorkspaces = Arrays.copyOf(isolatedWorkspaces, required);
-        for (int i = oldCapacity; i < required; i++) {
-            isolatedWorkspaces[i] = new IsolatedVehicleWorkspace(voxelSnapshot);
-        }
-    }
-
-    private StepResult simulateIsolatedOrMixedBlocks(PreparedStep preparedStep, boolean detailedTimings) {
-        List<SoftBodyVehicle> activeVehicles = preparedStep.activeVehicles();
-        List<PhysicsRenderTimeline.Writer> renderWriters = preparedStep.renderWriters();
-        int vehicleCount = activeVehicles.size();
-        double dt = preparedStep.dt();
-        int subSteps = preparedStep.subSteps();
-        float subDt = (float) (dt / subSteps);
-        float plasticRelaxation = 1.0f;
-        int broadphaseRate = 10;
-
-        ensureIsolatedWorkspaceCapacity(vehicleCount);
-        for (int i = 0; i < vehicleCount; i++) {
-            isolatedWorkspaces[i].resetStepMetrics();
-        }
-        ElectricSnapshot[] electricSnapshots = preparedStep.electricSnapshots()
-                .toArray(new ElectricSnapshot[0]);
-
-        double coupledInternalForceMs = 0.0, coupledCandidateMs = 0.0;
-        double coupledSoftMs = 0.0, coupledEnvMs = 0.0;
-        double candidateParallelMs = 0.0, candidateMergeMs = 0.0;
-        int lastCandidateTaskCount = 0;
-        double refitNodeBoundsMs = 0.0, refitNodeChunkBoundsMs = 0.0, refitChunkSapMs = 0.0;
-        double refitLocalSapsMs = 0.0, refitTriangleBoundsMs = 0.0, refitMeshletBoundsMs = 0.0;
-        double refitLocalKeyFillMs = 0.0, refitLocalSortMs = 0.0, refitLocalPrefixMs = 0.0;
-        long narrowChecks = 0L, narrowAabbPassed = 0L, narrowResolved = 0L, narrowCertificateSkipped = 0L;
-        int lastSapHits = 0, lastCandidatesStored = 0, lastCandidatesDropped = 0;
-        int lastChunkPairTests = 0, lastChunkPairOverlaps = 0, lastChunkPairProductive = 0;
-        long lastFinePairTests = 0L;
-        int lastNodeChunkCount = 0, lastInflatedNodeChunkCount = 0;
-        int lastMeshletCount = 0, lastInflatedMeshletCount = 0;
-        double lastMaxNodeChunkInflation = 1.0, lastMaxMeshletInflation = 1.0;
-
-        // Pass 0: substep 0 internal forces + initial broadphase refit in parallel across all vehicles.
-        IntStream.range(0, vehicleCount).parallel().forEach(i -> {
-            SoftBodyVehicle vehicle = activeVehicles.get(i);
-            vehicle.physicsEventTraceEnabled = false;
-            IsolatedVehicleWorkspace ws = isolatedWorkspaces[i];
-            long t0 = detailedTimings ? System.nanoTime() : 0L;
-            vehicle.solveInternalForces(subDt, plasticRelaxation, electricSnapshots[i]);
-            long t1 = detailedTimings ? System.nanoTime() : 0L;
-            vehicle.collisionChunks.refit(subDt * broadphaseRate, detailedTimings);
-            long t2 = detailedTimings ? System.nanoTime() : 0L;
-            if (detailedTimings) {
-                ws.internalNs += t1 - t0;
-                ws.refitNs += t2 - t1;
-            }
-        });
-
-        boolean[] isolated = new boolean[vehicleCount];
-        int[] isolatedIndices = new int[vehicleCount];
-        int[] coupledIndices = new int[vehicleCount];
-        List<SoftBodyVehicle> coupledVehicles = new ArrayList<>(vehicleCount);
-
-        for (int blockStart = 0; blockStart < subSteps; blockStart += broadphaseRate) {
-            int blockEnd = Math.min(subSteps, blockStart + broadphaseRate);
-
-            int activeOffset = 0;
-            lastNodeChunkCount = 0;
-            lastInflatedNodeChunkCount = 0;
-            lastMeshletCount = 0;
-            lastInflatedMeshletCount = 0;
-            lastMaxNodeChunkInflation = 1.0;
-            lastMaxMeshletInflation = 1.0;
-            for (int i = 0; i < vehicleCount; i++) {
-                SoftBodyVehicle vehicle = activeVehicles.get(i);
-                if (vehicle.nodes.count > SoftBodyCollisionManager.MAX_GLOBAL_NODES - activeOffset) {
-                    throw new IllegalStateException("Total vehicle node count exceeds collision capacity "
-                            + SoftBodyCollisionManager.MAX_GLOBAL_NODES);
-                }
-                vehicle.globalNodeOffset = activeOffset;
-                activeOffset += vehicle.nodes.count;
-                if (detailedTimings) {
-                    refitNodeBoundsMs += vehicle.collisionChunks.refitNodeBoundsNanos / 1_000_000.0;
-                    refitNodeChunkBoundsMs += vehicle.collisionChunks.refitNodeChunkBoundsNanos / 1_000_000.0;
-                    refitChunkSapMs += vehicle.collisionChunks.refitChunkSapNanos / 1_000_000.0;
-                    refitLocalSapsMs += vehicle.collisionChunks.refitLocalSapsNanos / 1_000_000.0;
-                    refitLocalKeyFillMs += vehicle.collisionChunks.refitLocalKeyFillNanos / 1_000_000.0;
-                    refitLocalSortMs += vehicle.collisionChunks.refitLocalSortNanos / 1_000_000.0;
-                    refitLocalPrefixMs += vehicle.collisionChunks.refitLocalPrefixNanos / 1_000_000.0;
-                    refitTriangleBoundsMs += vehicle.collisionChunks.refitTriangleBoundsNanos / 1_000_000.0;
-                    refitMeshletBoundsMs += vehicle.collisionChunks.refitMeshletBoundsNanos / 1_000_000.0;
-                }
-                lastNodeChunkCount += vehicle.collisionChunks.regroupableNodeChunkCount();
-                lastInflatedNodeChunkCount += vehicle.collisionChunks.stretchedNodeChunkCount();
-                lastMeshletCount += vehicle.collisionChunks.regroupableMeshletCount();
-                lastInflatedMeshletCount += vehicle.collisionChunks.stretchedMeshletCount();
-                lastMaxNodeChunkInflation = Math.max(lastMaxNodeChunkInflation,
-                        vehicle.collisionChunks.maxNodeChunkSpanRatio());
-                lastMaxMeshletInflation = Math.max(lastMaxMeshletInflation,
-                        vehicle.collisionChunks.maxMeshletSpanRatio());
-            }
-
-            Arrays.fill(isolated, true);
-            for (int i = 0; i < vehicleCount; i++) {
-                CollisionChunkIndex ci = activeVehicles.get(i).collisionChunks;
-                for (int j = i + 1; j < vehicleCount; j++) {
-                    CollisionChunkIndex cj = activeVehicles.get(j).collisionChunks;
-                    if (ci.meshletsOverlapVehicleNodes(cj) || cj.meshletsOverlapVehicleNodes(ci)) {
-                        isolated[i] = false;
-                        isolated[j] = false;
-                    }
-                }
-            }
-
-            int isolatedCount = 0;
-            int coupledCount = 0;
-            coupledVehicles.clear();
-            for (int i = 0; i < vehicleCount; i++) {
-                if (isolated[i]) {
-                    isolatedIndices[isolatedCount++] = i;
-                } else {
-                    coupledIndices[coupledCount++] = i;
-                    coupledVehicles.add(activeVehicles.get(i));
-                }
-            }
-
-            final int bStart = blockStart;
-            final int bEnd = blockEnd;
-            if (isolatedCount > 0) {
-                IntStream.range(0, isolatedCount).parallel().forEach(slot -> {
-                    int idx = isolatedIndices[slot];
-                    runIsolatedVehicleBlock(
-                            activeVehicles.get(idx),
-                            renderWriters.get(idx),
-                            electricSnapshots,
-                            idx,
-                            isolatedWorkspaces[idx],
-                            bStart, bEnd, subSteps, broadphaseRate,
-                            dt, subDt, plasticRelaxation, detailedTimings);
-                });
-            }
-
-            if (coupledCount > 0) {
-                collisionManager.clearContacts();
-                long candStarted = detailedTimings ? System.nanoTime() : 0L;
-                int candidateTaskCount = configureCandidateTasks(coupledVehicles);
-                IntStream.range(0, candidateTaskCount).parallel().forEach(task ->
-                        collisionPipeline.generateChunkCollisionCandidates(
-                                candidateTaskVehicles[task], coupledVehicles,
-                                candidateTaskMeshletStarts[task], candidateTaskMeshletEnds[task],
-                                candidateTaskBuffers[task]));
-                long candParallelDone = detailedTimings ? System.nanoTime() : 0L;
-                for (int task = 0; task < candidateTaskCount; task++) {
-                    CollisionCandidateBuffer buffer = candidateTaskBuffers[task];
-                    int stored = collisionManager.appendContacts(buffer);
-                    CollisionPipeline.applyCandidateStats(
-                            buffer, stored, buffer.dropped + buffer.count - stored);
-                }
-                long candFinished = detailedTimings ? System.nanoTime() : 0L;
-                lastCandidateTaskCount = candidateTaskCount;
-                if (detailedTimings) {
-                    candidateParallelMs += (candParallelDone - candStarted) / 1_000_000.0;
-                    candidateMergeMs += (candFinished - candParallelDone) / 1_000_000.0;
-                    coupledCandidateMs += (candFinished - candStarted) / 1_000_000.0;
-                }
-
-                for (int s = blockStart; s < blockEnd; s++) {
-                    if (s > blockStart) {
-                        if (s % ELECTRIC_SNAPSHOT_SUBSTEP_INTERVAL == 0) {
-                            for (int slot = 0; slot < coupledCount; slot++) {
-                                int idx = coupledIndices[slot];
-                                electricSnapshots[idx] = activeVehicles.get(idx).electrics.snapshot();
-                            }
-                        }
-                        long ti1 = detailedTimings ? System.nanoTime() : 0L;
-                        IntStream.range(0, coupledCount).parallel().forEach(slot -> {
-                            int idx = coupledIndices[slot];
-                            activeVehicles.get(idx).solveInternalForces(
-                                    subDt, plasticRelaxation, electricSnapshots[idx]);
-                        });
-                        if (detailedTimings) coupledInternalForceMs += (System.nanoTime() - ti1) / 1_000_000.0;
-                    }
-
-                    narrowChecks += collisionManager.contactCount.get();
-                    collisionManager.sweptResolvedCount.set(0);
-                    long softStart = detailedTimings ? System.nanoTime() : 0L;
-                    long narrowStats = collisionPipeline.solveSoftBodyContacts(coupledVehicles, subDt);
-                    if (detailedTimings) coupledSoftMs += (System.nanoTime() - softStart) / 1_000_000.0;
-                    narrowAabbPassed += (int) (narrowStats & CollisionPipeline.NARROW_STAT_MASK);
-                    narrowResolved += (int) ((narrowStats >>> CollisionPipeline.NARROW_STAT_BITS)
-                            & CollisionPipeline.NARROW_STAT_MASK);
-                    narrowCertificateSkipped += (int) (narrowStats >>> (CollisionPipeline.NARROW_STAT_BITS * 2));
-
-                    long envStart = detailedTimings ? System.nanoTime() : 0L;
-                    int completedSubSteps = s + 1;
-                    if (isRenderSnapshotBoundary(completedSubSteps, subSteps)) {
-                        int snapshotIndex = renderSnapshotIndexFor(completedSubSteps);
-                        long offsetNs = Math.round((double) completedSubSteps / subSteps * dt * 1_000_000_000.0);
-                        IntStream.range(0, coupledCount).parallel().forEach(slot -> {
-                            int idx = coupledIndices[slot];
-                            SoftBodyVehicle vehicle = activeVehicles.get(idx);
-                            collisionPipeline.solveEnvironmentCollisions(vehicle, subDt);
-                            long snapStart = detailedTimings ? System.nanoTime() : 0L;
-                            NodeContainer nodes = vehicle.nodes;
-                            renderWriters.get(idx).publish(snapshotIndex, offsetNs,
-                                    nodes.posX, nodes.posY, nodes.posZ, nodes.velX, nodes.velY, nodes.velZ);
-                            if (detailedTimings) isolatedWorkspaces[idx].snapshotNs += System.nanoTime() - snapStart;
-                        });
-                    } else {
-                        IntStream.range(0, coupledCount).parallel().forEach(slot ->
-                                collisionPipeline.solveEnvironmentCollisions(
-                                        activeVehicles.get(coupledIndices[slot]), subDt));
-                    }
-                    if (detailedTimings) coupledEnvMs += (System.nanoTime() - envStart) / 1_000_000.0;
-                }
-
-                if (blockEnd < subSteps) {
-                    boolean refreshElectrics = blockEnd % ELECTRIC_SNAPSHOT_SUBSTEP_INTERVAL == 0;
-                    IntStream.range(0, coupledCount).parallel().forEach(slot -> {
-                        int idx = coupledIndices[slot];
-                        SoftBodyVehicle vehicle = activeVehicles.get(idx);
-                        if (refreshElectrics) {
-                            electricSnapshots[idx] = vehicle.electrics.snapshot();
-                        }
-                        long t0 = detailedTimings ? System.nanoTime() : 0L;
-                        vehicle.solveInternalForces(subDt, plasticRelaxation, electricSnapshots[idx]);
-                        long t1 = detailedTimings ? System.nanoTime() : 0L;
-                        vehicle.collisionChunks.refit(subDt * broadphaseRate, detailedTimings);
-                        long t2 = detailedTimings ? System.nanoTime() : 0L;
-                        if (detailedTimings) {
-                            isolatedWorkspaces[idx].internalNs += t1 - t0;
-                            isolatedWorkspaces[idx].refitNs += t2 - t1;
-                        }
-                    });
-                }
-            }
-
-            lastSapHits = 0;
-            lastCandidatesStored = 0;
-            lastCandidatesDropped = 0;
-            lastChunkPairTests = 0;
-            lastChunkPairOverlaps = 0;
-            lastChunkPairProductive = 0;
-            lastFinePairTests = 0L;
-            for (int i = 0; i < vehicleCount; i++) {
-                SoftBodyVehicle vehicle = activeVehicles.get(i);
-                lastSapHits += vehicle.collisionCandidateSapHits;
-                lastCandidatesStored += vehicle.collisionCandidateStored;
-                lastCandidatesDropped += vehicle.collisionCandidateDropped;
-                lastChunkPairTests += vehicle.collisionChunkPairTests;
-                lastChunkPairOverlaps += vehicle.collisionChunkPairOverlaps;
-                lastChunkPairProductive += vehicle.collisionChunkPairProductive;
-                lastFinePairTests += vehicle.collisionFinePairTests;
-            }
-        }
-
-        long maxIsolatedInternalNs = 0L, maxIsolatedRefitNs = 0L, maxIsolatedCandNs = 0L;
-        long maxIsolatedSoftNs = 0L, maxIsolatedEnvNs = 0L, totalSnapshotNs = 0L;
-        for (int i = 0; i < vehicleCount; i++) {
-            IsolatedVehicleWorkspace ws = isolatedWorkspaces[i];
-            narrowChecks += ws.narrowChecks;
-            narrowAabbPassed += ws.narrowAabbPassed;
-            narrowResolved += ws.narrowResolved;
-            narrowCertificateSkipped += ws.narrowCertificateSkipped;
-            if (detailedTimings) {
-                if (ws.internalNs > maxIsolatedInternalNs) maxIsolatedInternalNs = ws.internalNs;
-                if (ws.refitNs > maxIsolatedRefitNs) maxIsolatedRefitNs = ws.refitNs;
-                if (ws.candidateNs > maxIsolatedCandNs) maxIsolatedCandNs = ws.candidateNs;
-                if (ws.softNs > maxIsolatedSoftNs) maxIsolatedSoftNs = ws.softNs;
-                if (ws.envNs > maxIsolatedEnvNs) maxIsolatedEnvNs = ws.envNs;
-                totalSnapshotNs += ws.snapshotNs;
-            }
-        }
-
-        long t3 = detailedTimings ? System.nanoTime() : 0L;
-        activeVehicles.parallelStream().forEach(vehicle -> {
-            vehicle.updateLocalOriginCache();
-            vehicle.updateBeamPrecompression(dt);
-            vehicle.sampleMotion(dt);
-        });
-        long t4 = detailedTimings ? System.nanoTime() : 0L;
-        double postUpdateMs = detailedTimings ? (t4 - t3) / 1_000_000.0 : 0.0;
-
-        double[] timings = new double[TIMING_COUNT];
-        if (detailedTimings) {
-            timings[2] = coupledInternalForceMs + maxIsolatedInternalNs / 1_000_000.0;
-            timings[3] = maxIsolatedRefitNs / 1_000_000.0;
-            double totalCandidateMs = coupledCandidateMs + maxIsolatedCandNs / 1_000_000.0;
-            timings[4] = totalCandidateMs;
-            timings[5] = coupledSoftMs + maxIsolatedSoftNs / 1_000_000.0;
-            timings[6] = coupledEnvMs + maxIsolatedEnvNs / 1_000_000.0;
-            timings[7] = postUpdateMs;
-            timings[RENDER_SNAPSHOT_MS] = totalSnapshotNs / 1_000_000.0;
-            timings[9] = totalCandidateMs;
-            timings[12] = 0.0;
-            timings[42] = refitNodeBoundsMs;
-            timings[43] = refitNodeChunkBoundsMs;
-            timings[44] = refitChunkSapMs;
-            timings[45] = refitLocalSapsMs;
-            timings[46] = refitTriangleBoundsMs;
-            timings[47] = refitMeshletBoundsMs;
-            timings[48] = refitLocalKeyFillMs;
-            timings[49] = refitLocalSortMs;
-            timings[50] = refitLocalPrefixMs;
-            timings[52] = candidateParallelMs;
-            timings[53] = candidateMergeMs;
-        }
-        timings[13] = lastSapHits;
-        timings[14] = lastCandidatesStored;
-        timings[15] = lastCandidatesDropped;
-        timings[16] = narrowChecks;
-        timings[17] = narrowAabbPassed;
-        timings[18] = narrowResolved;
-        timings[37] = narrowCertificateSkipped;
-        timings[38] = lastChunkPairTests;
-        timings[39] = lastChunkPairOverlaps;
-        timings[40] = lastFinePairTests;
-        timings[41] = lastChunkPairProductive;
-        timings[51] = lastCandidateTaskCount;
-        timings[54] = lastNodeChunkCount;
-        timings[55] = lastInflatedNodeChunkCount;
-        timings[56] = lastMaxNodeChunkInflation;
-        timings[57] = lastMeshletCount;
-        timings[58] = lastInflatedMeshletCount;
-        timings[59] = lastMaxMeshletInflation;
-        return new StepResult(preparedStep, timings, System.nanoTime());
-    }
-
-    private void runIsolatedVehicleBlock(SoftBodyVehicle vehicle,
-                                         PhysicsRenderTimeline.Writer renderWriter,
-                                         ElectricSnapshot[] electricSnapshots,
-                                         int vehicleIndex,
-                                         IsolatedVehicleWorkspace ws,
-                                         int blockStart,
-                                         int blockEnd,
-                                         int subSteps,
-                                         int broadphaseRate,
-                                         double dt,
-                                         float subDt,
-                                         float plasticRelaxation,
-                                         boolean detailedTimings) {
-        long tCand = detailedTimings ? System.nanoTime() : 0L;
-        ws.collisionManager.clearContacts();
-        ws.collisionPipeline.generateSelfChunkCollisionCandidates(vehicle, ws.candidateBuffer);
-        int stored = ws.collisionManager.appendContacts(ws.candidateBuffer);
-        CollisionPipeline.clearCandidateStats(vehicle);
-        CollisionPipeline.applyCandidateStats(
-                ws.candidateBuffer, stored, ws.candidateBuffer.dropped + ws.candidateBuffer.count - stored);
-        if (detailedTimings) ws.candidateNs += System.nanoTime() - tCand;
-
-        ElectricSnapshot electricSnapshot = electricSnapshots[vehicleIndex];
-        for (int s = blockStart; s < blockEnd; s++) {
-            if (s > blockStart) {
-                if (s % ELECTRIC_SNAPSHOT_SUBSTEP_INTERVAL == 0) {
-                    electricSnapshot = vehicle.electrics.snapshot();
-                    electricSnapshots[vehicleIndex] = electricSnapshot;
-                }
-                long tInt = detailedTimings ? System.nanoTime() : 0L;
-                vehicle.solveInternalForces(subDt, plasticRelaxation, electricSnapshot);
-                if (detailedTimings) ws.internalNs += System.nanoTime() - tInt;
-            }
-
-            ws.narrowChecks += ws.collisionManager.contactCount.get();
-            ws.collisionManager.sweptResolvedCount.set(0);
-            long tSoft = detailedTimings ? System.nanoTime() : 0L;
-            long narrowStats = ws.collisionPipeline.solveSelfBodyContacts(vehicle, subDt);
-            if (detailedTimings) ws.softNs += System.nanoTime() - tSoft;
-            ws.narrowAabbPassed += (int) (narrowStats & CollisionPipeline.NARROW_STAT_MASK);
-            ws.narrowResolved += (int) ((narrowStats >>> CollisionPipeline.NARROW_STAT_BITS)
-                    & CollisionPipeline.NARROW_STAT_MASK);
-            ws.narrowCertificateSkipped += (int) (narrowStats >>> (CollisionPipeline.NARROW_STAT_BITS * 2));
-
-            long tEnv = detailedTimings ? System.nanoTime() : 0L;
-            ws.collisionPipeline.solveEnvironmentCollisions(vehicle, subDt);
-            int completedSubSteps = s + 1;
-            if (isRenderSnapshotBoundary(completedSubSteps, subSteps)) {
-                int snapshotIndex = renderSnapshotIndexFor(completedSubSteps);
-                long offsetNs = Math.round((double) completedSubSteps / subSteps * dt * 1_000_000_000.0);
-                long tSnap = detailedTimings ? System.nanoTime() : 0L;
-                NodeContainer nodes = vehicle.nodes;
-                renderWriter.publish(snapshotIndex, offsetNs,
-                        nodes.posX, nodes.posY, nodes.posZ, nodes.velX, nodes.velY, nodes.velZ);
-                if (detailedTimings) ws.snapshotNs += System.nanoTime() - tSnap;
-            }
-            if (detailedTimings) ws.envNs += System.nanoTime() - tEnv;
-        }
-
-        if (blockEnd < subSteps) {
-            if (blockEnd % ELECTRIC_SNAPSHOT_SUBSTEP_INTERVAL == 0) {
-                electricSnapshot = vehicle.electrics.snapshot();
-                electricSnapshots[vehicleIndex] = electricSnapshot;
-            }
-            long t0 = detailedTimings ? System.nanoTime() : 0L;
-            vehicle.solveInternalForces(subDt, plasticRelaxation, electricSnapshot);
-            long t1 = detailedTimings ? System.nanoTime() : 0L;
-            vehicle.collisionChunks.refit(subDt * broadphaseRate, detailedTimings);
-            long t2 = detailedTimings ? System.nanoTime() : 0L;
-            if (detailedTimings) {
-                ws.internalNs += t1 - t0;
-                ws.refitNs += t2 - t1;
-            }
-        }
-    }
-
-    private static final class IsolatedVehicleWorkspace {
-        final SoftBodyCollisionManager collisionManager;
-        final CollisionPipeline collisionPipeline;
-        final CollisionCandidateBuffer candidateBuffer = new CollisionCandidateBuffer();
-        long narrowChecks;
-        long narrowAabbPassed;
-        long narrowResolved;
-        long narrowCertificateSkipped;
-        long internalNs;
-        long refitNs;
-        long candidateNs;
-        long softNs;
-        long envNs;
-        long snapshotNs;
-
-        IsolatedVehicleWorkspace(VoxelSnapshot voxelSnapshot) {
-            this.collisionManager = new SoftBodyCollisionManager(false);
-            this.collisionPipeline = new CollisionPipeline(
-                    voxelSnapshot, collisionManager, CollisionPipeline.SoftContactMode.BUFFERED_SERIAL);
-        }
-
-        void resetStepMetrics() {
-            narrowChecks = 0L;
-            narrowAabbPassed = 0L;
-            narrowResolved = 0L;
-            narrowCertificateSkipped = 0L;
-            internalNs = 0L;
-            refitNs = 0L;
-            candidateNs = 0L;
-            softNs = 0L;
-            envNs = 0L;
-            snapshotNs = 0L;
-        }
     }
 }

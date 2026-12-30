@@ -34,6 +34,7 @@ class PhysicsWorldIsolatedVehicleBlocksTest {
             isolatedWorld.step(0.05, isolatedTimings);
             lockStepWorld.step(0.05, lockStepTimings);
             assertExactCounters(lockStepTimings, isolatedTimings);
+            assertEquals(3, isolatedWorld.lastIslandCount(), "separated bodies must stay in 3 islands");
         }
 
         assertWorldsBitIdentical(lockStepWorld, isolatedWorld);
@@ -89,6 +90,64 @@ class PhysicsWorldIsolatedVehicleBlocksTest {
             assertExactCounters(lockStepTimings, isolatedTimings);
         }
 
+        assertWorldsBitIdentical(lockStepWorld, isolatedWorld);
+    }
+
+    @Test
+    void detachedPartInflatingVehicleAabbDoesNotCoupleUnrelatedVehicle() {
+        PhysicsWorld isolatedWorld = createFloorWorld(true);
+        PhysicsWorld lockStepWorld = createFloorWorld(false);
+
+        // Vehicle A has its body at x=0 and a detached part at x=50, inflating its
+        // vehicle-wide AABB across Vehicle B at x=25 without any chunk overlap.
+        SoftBodyVehicle isolatedA = createBodyWithDetachedPartAt(0.0, 1.0, 0.0, 50.0f);
+        SoftBodyVehicle isolatedB = createSyntheticSelfCollidingBody(25.0, 1.0, 0.0, 0.0f, 0.0f);
+        isolatedWorld.addVehicle(isolatedA);
+        isolatedWorld.addVehicle(isolatedB);
+
+        lockStepWorld.addVehicle(createBodyWithDetachedPartAt(0.0, 1.0, 0.0, 50.0f));
+        lockStepWorld.addVehicle(createSyntheticSelfCollidingBody(25.0, 1.0, 0.0, 0.0f, 0.0f));
+
+        double[] isolatedTimings = new double[PhysicsWorld.TIMING_COUNT];
+        double[] lockStepTimings = new double[PhysicsWorld.TIMING_COUNT];
+        for (int tick = 0; tick < 6; tick++) {
+            isolatedWorld.step(0.05, isolatedTimings);
+            lockStepWorld.step(0.05, lockStepTimings);
+            assertExactCounters(lockStepTimings, isolatedTimings);
+            assertEquals(2, isolatedWorld.lastIslandCount(),
+                    "detached part inflating vehicle AABB must not couple unrelated vehicle");
+        }
+
+        assertTrue(isolatedA.collisionChunks.meshletsOverlapVehicleNodes(isolatedB.collisionChunks),
+                "coarse vehicle AABB should overlap to exercise chunk-exact filtering");
+        assertTrue(!isolatedA.collisionChunks.hasAnyChunkOverlap(isolatedB.collisionChunks),
+                "chunk-exact overlap check must reject inflated vehicle AABB");
+        assertWorldsBitIdentical(lockStepWorld, isolatedWorld);
+    }
+
+    @Test
+    void twoSeparateCrashPairsFormTwoIndependentIslandsBitForBit() {
+        PhysicsWorld isolatedWorld = createFloorWorld(true);
+        PhysicsWorld lockStepWorld = createFloorWorld(false);
+
+        double[] xs = {-0.45, 0.45, 29.55, 30.45};
+        float[] vxs = {6.0f, -6.0f, 6.0f, -6.0f};
+        for (int i = 0; i < xs.length; i++) {
+            isolatedWorld.addVehicle(createSyntheticSelfCollidingBody(xs[i], 1.0, 0.0, vxs[i], 0.0f));
+            lockStepWorld.addVehicle(createSyntheticSelfCollidingBody(xs[i], 1.0, 0.0, vxs[i], 0.0f));
+        }
+
+        double[] isolatedTimings = new double[PhysicsWorld.TIMING_COUNT];
+        double[] lockStepTimings = new double[PhysicsWorld.TIMING_COUNT];
+        boolean observedTwoIslands = false;
+        for (int tick = 0; tick < 6; tick++) {
+            isolatedWorld.step(0.05, isolatedTimings);
+            lockStepWorld.step(0.05, lockStepTimings);
+            assertExactCounters(lockStepTimings, isolatedTimings);
+            if (isolatedWorld.lastIslandCount() == 2) observedTwoIslands = true;
+        }
+
+        assertTrue(observedTwoIslands, "two distant crash pairs must form two independent islands");
         assertWorldsBitIdentical(lockStepWorld, isolatedWorld);
     }
 
@@ -191,6 +250,46 @@ class PhysicsWorldIsolatedVehicleBlocksTest {
         t.collision[0] = true;
         t.broken[0] = false;
 
+        return v;
+    }
+
+    private static SoftBodyVehicle createBodyWithDetachedPartAt(
+            double entityX, double entityY, double entityZ, float detachedOffsetX) {
+        SoftBodyVehicle v = createSyntheticSelfCollidingBody(entityX, entityY, entityZ, 0.0f, 0.0f);
+        NodeContainer n = v.nodes;
+        int base = n.count;
+        n.count = base + 3;
+        setNode(n, base, detachedOffsetX - 0.3f, 0.25f, -0.3f, 0.0f, 0.0f, 0.0f, 5.0f, 2);
+        setNode(n, base + 1, detachedOffsetX + 0.3f, 0.25f, -0.3f, 0.0f, 0.0f, 0.0f, 5.0f, 2);
+        setNode(n, base + 2, detachedOffsetX, 0.25f, 0.3f, 0.0f, 0.0f, 0.0f, 5.0f, 2);
+
+        BeamContainer b = v.normalBeams;
+        int[][] edges = {{base, base + 1}, {base + 1, base + 2}, {base + 2, base}};
+        for (int[] edge : edges) {
+            int i = b.count++;
+            int a = edge[0], c = edge[1];
+            float dx = n.posX[c] - n.posX[a];
+            float dy = n.posY[c] - n.posY[a];
+            float dz = n.posZ[c] - n.posZ[a];
+            b.node1[i] = a;
+            b.node2[i] = c;
+            b.restLength[i] = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+            b.actuationRatio[i] = 1.0f;
+            b.spring[i] = 25000.0f;
+            b.damp[i] = 250.0f;
+            b.baseDeform[i] = b.deform[i] = 100000.0f;
+            b.maxDeform[i] = 100000.0f;
+            b.strength[i] = 1_000_000.0f;
+            b.wheelId[i] = -1;
+        }
+
+        TriangleContainer t = v.triangles;
+        int ti = t.count++;
+        t.node1[ti] = base;
+        t.node2[ti] = base + 1;
+        t.node3[ti] = base + 2;
+        t.collision[ti] = true;
+        t.broken[ti] = false;
         return v;
     }
 
