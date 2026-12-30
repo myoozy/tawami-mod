@@ -78,13 +78,11 @@ public final class VehicleInternalForceSolver {
         prepareDampingFilters(dt);
         if (tracing) profile.endPhase(PREPARE);
 
-        // ==========================================
-        // ==========================================
+        // Tire pressure
         solveTirePressure();
         if (tracing) profile.endPhase(PRESSURE);
 
-        // ==========================================
-        // ==========================================
+        // Beam constraints
         solveNormalBeams(plasticRelaxation);
         if (tracing) profile.endPhase(NORMAL);
 
@@ -94,10 +92,8 @@ public final class VehicleInternalForceSolver {
         solveBoundedBeams(plasticRelaxation);
         if (tracing) profile.endPhase(BOUNDED);
 
-        // ========== 4. LBeams ==========
-        solveLBeams(plasticRelaxation, invDt);
-
-        solveAnisotropicBeams(plasticRelaxation, invDt);
+        solveLBeams(plasticRelaxation);
+        solveAnisotropicBeams(plasticRelaxation);
         if (tracing) profile.endPhase(OTHER_BEAMS);
 
         // Commit fracture topology only after every beam family has evaluated
@@ -115,13 +111,9 @@ public final class VehicleInternalForceSolver {
         v.updateDeformGroupTriggers();
         if (tracing) profile.endPhase(DEFORM_TRIGGER);
 
-        // ==========================================
-        // ==========================================
+        // Torsion bars and slide nodes
         solveTorsionBars(plasticRelaxation, invDt);
-
-        // ==========================================
-        // ==========================================
-        solveSlideNodes(dt, invDt);
+        solveSlideNodes(invDt);
 
         // Powertrain only touches primitive physics state and is safe on the
         // dedicated worker. Run it before node integration so driven-wheel
@@ -133,8 +125,7 @@ public final class VehicleInternalForceSolver {
                 dt);
         v.applyLatchOpeningForces(dt);
 
-        // ==========================================
-        // ==========================================
+        // Semi-implicit Euler integration with coupler velocity constraints
         for (int i = 0; i < nodes.count; i++) {
             if (nodes.mass[i] < PhysicsWorld.KINDA_SMALL_NUMBER) continue;
             nodes.forceY[i] += gravityY * nodes.mass[i];
@@ -300,30 +291,6 @@ public final class VehicleInternalForceSolver {
         return currentDeform + Math.min(remainingHardening, stiffness * permanentDelta);
     }
 
-    /**
-     * BeamNG's two-slope damper branch for a bounded beam.
-     *
-     * <p>Below {@code split} the force follows {@code slowDamp}; above it
-     * {@code fastDamp} takes over, but only the force <em>increment</em> beyond the
-     * split, so the value reached at the knee is preserved. The curve therefore
-     * stays continuous and monotonic: digressive when {@code fastDamp < slowDamp}
-     * (the road-car tuning these vehicles use) and progressive when it is larger.
-     * Comparing the plain coefficients instead would make the force fall at the
-     * knee, which is what a damper emphatically does not do.
-     *
-     * <p>An unbounded split — {@code beamDampVelocitySplit} unauthored, which the
-     * parser stores as {@link Float#MAX_VALUE} — degenerates to a plain linear
-     * damper, so beams without a split behave exactly as before.
-     */
-    private static float twoSlopeDampingForce(BoundedBeamContainer beams, int beam, boolean rebound,
-                                              float slowDamp, float split, float velocity) {
-        float excess = Math.max(0.0f, Math.abs(velocity) - split);
-        if (excess <= 0.0f) return slowDamp * velocity;
-        // Most beams stay on the slow branch; load its other channel only when needed.
-        float fastDamp = rebound ? beams.dampReboundFast[beam] : beams.dampFast[beam];
-        return slowDamp * velocity + Math.signum(velocity) * (fastDamp - slowDamp) * excess;
-    }
-
     private static double hardenDeform(double currentDeform, double maxDeform,
                                        double stiffness, double permanentDelta) {
         double remainingHardening = Math.max(0.0, maxDeform - currentDeform);
@@ -331,13 +298,9 @@ public final class VehicleInternalForceSolver {
     }
 
     void solveNormalBeams(float plasticRelaxation) {
-        solveNormalBeamScalarRange(0, v.normalBeams.count, plasticRelaxation);
-    }
-
-    private void solveNormalBeamScalarRange(int start, int end, float plasticRelaxation) {
         NodeContainer nodes = v.nodes;
         BeamContainer normalBeams = v.normalBeams;
-        for (int i = start; i < end; i++) {
+        for (int i = 0; i < normalBeams.count; i++) {
             if (normalBeams.broken[i]) continue;
 
             int n1 = normalBeams.node1[i];
@@ -379,7 +342,7 @@ public final class VehicleInternalForceSolver {
             float absSpringForce = Math.abs(springForce);
             if (activeSpring > KINDA_SMALL_NUMBER && absSpringForce > yieldLoad) {
                 applyPlasticity(v, normalBeams, i, springForce, activeSpring, plasticRelaxation,
-                        normalBeams.actuationRatio[i], v.normalHardeningRatio, NORMAL_PLASTIC);
+                        rawActuationRatio, v.normalHardeningRatio, NORMAL_PLASTIC);
             }
 
             float fx = totalForce * dx * invDist;
@@ -448,6 +411,30 @@ public final class VehicleInternalForceSolver {
             nodes.forceX[n1] += fx; nodes.forceY[n1] += fy; nodes.forceZ[n1] += fz;
             nodes.forceX[n2] -= fx; nodes.forceY[n2] -= fy; nodes.forceZ[n2] -= fz;
         }
+    }
+
+    /**
+     * BeamNG's two-slope damper branch for a bounded beam.
+     *
+     * <p>Below {@code split} the force follows {@code slowDamp}; above it
+     * {@code fastDamp} takes over, but only the force <em>increment</em> beyond the
+     * split, so the value reached at the knee is preserved. The curve therefore
+     * stays continuous and monotonic: digressive when {@code fastDamp < slowDamp}
+     * (the road-car tuning these vehicles use) and progressive when it is larger.
+     * Comparing the plain coefficients instead would make the force fall at the
+     * knee, which is what a damper emphatically does not do.
+     *
+     * <p>An unbounded split — {@code beamDampVelocitySplit} unauthored, which the
+     * parser stores as {@link Float#MAX_VALUE} — degenerates to a plain linear
+     * damper, so beams without a split behave exactly as before.
+     */
+    private static float twoSlopeDampingForce(BoundedBeamContainer beams, int beam, boolean rebound,
+                                              float slowDamp, float split, float velocity) {
+        float excess = Math.max(0.0f, Math.abs(velocity) - split);
+        if (excess <= 0.0f) return slowDamp * velocity;
+        // Most beams stay on the slow branch; load its other channel only when needed.
+        float fastDamp = rebound ? beams.dampReboundFast[beam] : beams.dampFast[beam];
+        return slowDamp * velocity + Math.signum(velocity) * (fastDamp - slowDamp) * excess;
     }
 
     private void solveBoundedBeams(float plasticRelaxation) {
@@ -558,7 +545,7 @@ public final class VehicleInternalForceSolver {
         }
     }
 
-    private void solveLBeams(float plasticRelaxation, float invDt) {
+    private void solveLBeams(float plasticRelaxation) {
         NodeContainer nodes = v.nodes;
         LBeamContainer lBeams = v.lBeams;
 
@@ -674,7 +661,7 @@ public final class VehicleInternalForceSolver {
         }
     }
 
-    private void solveAnisotropicBeams(float plasticRelaxation, float invDt) {
+    private void solveAnisotropicBeams(float plasticRelaxation) {
         NodeContainer nodes = v.nodes;
         AnisotropicBeamContainer anisotropicBeams = v.anisotropicBeams;
 
@@ -901,7 +888,7 @@ public final class VehicleInternalForceSolver {
         }
     }
 
-    private void solveSlideNodes(float dt, float invDt) {
+    private void solveSlideNodes(float invDt) {
         NodeContainer nodes = v.nodes;
         SlideNodeContainer slidenodes = v.slidenodes;
 
