@@ -93,9 +93,6 @@ public class PhysicsWorld {
         this.host = java.util.Objects.requireNonNull(host);
         // Empty constructor, data will be injected by JBeam parser
         if (Boolean.getBoolean("tawami.contactVelocityLimit")) {
-            if (collisionPipeline.requiresContactColoring()) {
-                throw new IllegalArgumentException("Contact velocity limiting requires a buffered solver");
-            }
             collisionPipeline.bufferedVelocityHook = new ContactVelocityLimiter();
         }
     }
@@ -146,10 +143,6 @@ public class PhysicsWorld {
                 return false;
             }
             boolean auto = Boolean.getBoolean("tawami.traceFirstInterVehicle");
-            if (auto && collisionPipeline.requiresContactColoring()) {
-                org.slf4j.LoggerFactory.getLogger("tawami").warn("Automatic collision trace requires the ordinary buffered solver");
-                return false;
-            }
             eventTrace.start(auto);
             impacts = auto ? null : new ImpactTrace();
             org.slf4j.LoggerFactory.getLogger("tawami").info("Tawami manual physics trace recording started");
@@ -302,7 +295,7 @@ public class PhysicsWorld {
         float plasticRelaxation = 1.0f;
         int broadphaseRate = 10;
         double internalForceMs = 0.0, globalSAPMs = 0.0, dyeCollisionMs = 0.0, softCollisionMs = 0.0, mcCollisionMs = 0.0;
-        double candidateGenerationMs = 0.0, colorMs = 0.0;
+        double candidateGenerationMs = 0.0;
         double candidateParallelMs = 0.0, candidateMergeMs = 0.0;
         int lastCandidateTaskCount = 0;
         double refitNodeBoundsMs = 0.0, refitNodeChunkBoundsMs = 0.0, refitChunkSapMs = 0.0;
@@ -349,7 +342,7 @@ public class PhysicsWorld {
             if (diagnostics != null) diagnostics.sample(activeVehicles, 0);
             long substepInternalNs = detailedTimings ? ti2 - ti1 : 0L;
             if (detailedTimings) internalForceMs += substepInternalNs / 1_000_000.0;
-            long substepSapNs = 0L, substepCandidateNs = 0L, substepColorNs = 0L;
+            long substepSapNs = 0L, substepCandidateNs = 0L;
             long narrowStats = 0L;
             long substepSoftNs = 0L;
 
@@ -438,16 +431,6 @@ public class PhysicsWorld {
                     lastChunkPairProductive += vehicle.collisionChunkPairProductive;
                     lastFinePairTests += vehicle.collisionFinePairTests;
                 }
-                long colorStarted = detailedTimings ? System.nanoTime() : 0L;
-                if (collisionPipeline.requiresContactColoring()) {
-                    collisionManager.buildAndColorBatches();
-                }
-                long colorFinished = detailedTimings ? System.nanoTime() : 0L;
-                if (detailedTimings) {
-                    substepColorNs = colorFinished - colorStarted;
-                    colorMs += substepColorNs / 1_000_000.0;
-                }
-
                 long tii3 = detailedTimings ? System.nanoTime() : 0L;
                 if (detailedTimings) dyeCollisionMs += (tii3 - tii2) / 1_000_000.0;
             }
@@ -515,7 +498,7 @@ public class PhysicsWorld {
                 eventTrace.record(s,
                         System.nanoTime() - substepStartedNanos,
                         substepInternalNs, breakCommitNs, substepSapNs, substepCandidateNs,
-                        substepColorNs, substepSoftNs, substepEnvironmentNs,
+                        0L, substepSoftNs, substepEnvironmentNs,
                         collisionManager.contactCount.get(), substepCertificateSkipped,
                         substepAabbPassed, substepResolved, collisionManager.sweptResolvedCount.get(),
                         Math.max(0, brokenBeamsAfter - brokenBeamsBefore),
@@ -546,7 +529,6 @@ public class PhysicsWorld {
             for (long ns : snapshotNsByVehicle) renderSnapshotNs += ns;
             timings[RENDER_SNAPSHOT_MS] = renderSnapshotNs / 1_000_000.0;
             timings[9] = candidateGenerationMs;
-            timings[12] = colorMs;
         }
         timings[13] = lastSapHits;
         timings[14] = lastCandidatesStored;
@@ -581,14 +563,6 @@ public class PhysicsWorld {
         timings[57] = lastMeshletCount;
         timings[58] = lastInflatedMeshletCount;
         timings[59] = lastMaxMeshletInflation;
-        timings[19] = collisionManager.activeBatchCount;
-        int largestBatch = 0;
-        for (int batch = 0; batch < collisionManager.activeBatchCount; batch++) {
-            int size = collisionManager.batchSize[batch];
-            timings[21 + batch] = size;
-            if (size > largestBatch) largestBatch = size;
-        }
-        timings[20] = largestBatch;
         return new StepResult(preparedStep, timings, System.nanoTime());
     }
 
@@ -755,7 +729,6 @@ public class PhysicsWorld {
                 && diagnostics == null
                 && !eventTrace.enabled()
                 && !eventTrace.automatic()
-                && !collisionPipeline.requiresContactColoring()
                 && collisionPipeline.bufferedVelocityHook == null
                 && !collisionPipeline.hasContactDiagnostics();
     }

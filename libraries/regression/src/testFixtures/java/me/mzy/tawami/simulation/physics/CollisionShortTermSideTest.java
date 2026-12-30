@@ -64,7 +64,6 @@ class CollisionShortTermSideTest {
         manager.rememberContactSide(0, -1.0f);
         manager.clearContacts();
         manager.addContact(point, 0, triangle, 0, 1, 2);
-        manager.buildAndColorBatches();
 
         pipeline(manager).solveSoftBodyContacts(List.of(point, triangle), 0.0005f);
         assertEquals(1, manager.sweptResolvedCount.get());
@@ -96,7 +95,6 @@ class CollisionShortTermSideTest {
     private static SoftBodyCollisionManager contact(SoftBodyVehicle point, SoftBodyVehicle triangle) {
         SoftBodyCollisionManager manager = new SoftBodyCollisionManager();
         manager.addContact(point, 0, triangle, 0, 1, 2);
-        manager.buildAndColorBatches();
         return manager;
     }
 

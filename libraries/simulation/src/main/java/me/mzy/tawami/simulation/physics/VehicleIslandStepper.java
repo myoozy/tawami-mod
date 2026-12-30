@@ -525,7 +525,7 @@ final class VehicleIslandStepper {
         long blockEnvNs;
 
         IslandWorkspace(VoxelSnapshot voxelSnapshot) {
-            this.collisionManager = new SoftBodyCollisionManager(false);
+            this.collisionManager = new SoftBodyCollisionManager();
             this.collisionPipeline = new CollisionPipeline(
                     voxelSnapshot, collisionManager, CollisionPipeline.SoftContactMode.BUFFERED_PARALLEL_512);
         }

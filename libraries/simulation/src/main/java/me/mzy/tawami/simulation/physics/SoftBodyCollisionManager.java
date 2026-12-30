@@ -4,18 +4,13 @@ import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 软体碰撞调度与着色分批
- * 处理车与车、车自身的碰撞接触，输出无冲突的并行批次
+ * 软体碰撞候选管理与分离证书缓存
+ * 处理车与车、车自身的碰撞候选缓存
  */
 public class SoftBodyCollisionManager {
     public static final int MAX_CONTACTS = 16384;
-    public static final int MAX_BATCHES = 16;
-    /** The last batch is a correctness fallback and must always be solved serially. */
-    public static final int OVERFLOW_BATCH_INDEX = MAX_BATCHES - 1;
-    private static final int NORMAL_BATCH_COUNT = OVERFLOW_BATCH_INDEX;
-    private static final int NORMAL_BATCH_MASK = (1 << NORMAL_BATCH_COUNT) - 1;
 
-    // 全局节点最大数量 (按需调整；32768 可容纳十余辆结构复杂的车)
+    // 全局节点最大数量 (供全局节点索引结构按需使用)
     public static final int MAX_GLOBAL_NODES = 32768;
 
     public final AtomicInteger contactCount = new AtomicInteger(0);
@@ -49,29 +44,7 @@ public class SoftBodyCollisionManager {
     private final float[] separationRefCay = new float[MAX_CONTACTS];
     private final float[] separationRefCaz = new float[MAX_CONTACTS];
 
-    // --- 批次数据结构 ---
-    public final int[][] batches;
-    public final int[] batchSize;
-    public int activeBatchCount = 0;
-
-    // --- 染色标记数组 ---
-    /** Bit {@code n} means that this node is already used by normal batch {@code n}. */
-    public final int[] nodeUsedBatchMask;
-
     public SoftBodyCollisionManager() {
-        this(true);
-    }
-
-    SoftBodyCollisionManager(boolean allocateColoringBuffers) {
-        if (allocateColoringBuffers) {
-            this.batches = new int[MAX_BATCHES][MAX_CONTACTS];
-            this.batchSize = new int[MAX_BATCHES];
-            this.nodeUsedBatchMask = new int[MAX_GLOBAL_NODES];
-        } else {
-            this.batches = null;
-            this.batchSize = new int[0];
-            this.nodeUsedBatchMask = null;
-        }
         Arrays.fill(contactThickness, CollisionPipeline.SOFT_CONTACT_THICKNESS);
     }
 
@@ -197,51 +170,5 @@ public class SoftBodyCollisionManager {
         contactSide[contactId] = side >= 0.0f ? (byte) 1 : (byte) -1;
         sideNodeResetRevision[contactId] = contactNodeVeh[contactId].collisionResetRevision;
         sideTriResetRevision[contactId] = contactTriVeh[contactId].collisionResetRevision;
-    }
-
-    public void buildAndColorBatches() {
-        activeBatchCount = 0;
-        Arrays.fill(batchSize, 0);
-        Arrays.fill(nodeUsedBatchMask, 0);
-
-        int currentCount = contactCount.get(); // 当前实际数量
-        if (currentCount == 0) return;
-
-        for (int i = 0; i < currentCount; i++) {
-            SoftBodyVehicle nVeh = contactNodeVeh[i];
-            SoftBodyVehicle tVeh = contactTriVeh[i];
-
-            // 用偏移量计算全局唯一 ID
-            int globalHit = nVeh.globalNodeOffset + contactNodeId[i];
-            int globalA   = tVeh.globalNodeOffset + contactTriA[i];
-            int globalB   = tVeh.globalNodeOffset + contactTriB[i];
-            int globalC   = tVeh.globalNodeOffset + contactTriC[i];
-
-            int usedBatchMask = nodeUsedBatchMask[globalHit]
-                    | nodeUsedBatchMask[globalA]
-                    | nodeUsedBatchMask[globalB]
-                    | nodeUsedBatchMask[globalC];
-            int availableBatchMask = (~usedBatchMask) & NORMAL_BATCH_MASK;
-            int targetBatch = availableBatchMask != 0
-                    ? Integer.numberOfTrailingZeros(availableBatchMask)
-                    : OVERFLOW_BATCH_INDEX;
-
-            batches[targetBatch][batchSize[targetBatch]] = i;
-            batchSize[targetBatch]++;
-
-            if (targetBatch + 1 > activeBatchCount) {
-                activeBatchCount = targetBatch + 1;
-            }
-
-            // Overflow contacts execute serially, so they neither need a color nor
-            // reserve one. A later contact can still reuse any safe normal batch.
-            if (targetBatch != OVERFLOW_BATCH_INDEX) {
-                int targetBatchBit = 1 << targetBatch;
-                nodeUsedBatchMask[globalHit] |= targetBatchBit;
-                nodeUsedBatchMask[globalA]   |= targetBatchBit;
-                nodeUsedBatchMask[globalB]   |= targetBatchBit;
-                nodeUsedBatchMask[globalC]   |= targetBatchBit;
-            }
-        }
     }
 }

@@ -46,7 +46,7 @@ public final class CollisionPipeline {
     private boolean observedParallelDetection;
 
     enum SoftContactMode {
-        COLORED(0), BUFFERED_SERIAL(0), BUFFERED_PARALLEL_512(512), BUFFERED_PARALLEL_1024(1024);
+        BUFFERED_SERIAL(0), BUFFERED_PARALLEL_512(512), BUFFERED_PARALLEL_1024(1024);
 
         final int blockSize;
 
@@ -56,7 +56,6 @@ public final class CollisionPipeline {
 
         static SoftContactMode configured() {
             return switch (System.getProperty("tawami.collisionSolver", "parallel512")) {
-                case "baseline" -> COLORED;
                 case "serial" -> BUFFERED_SERIAL;
                 case "parallel512" -> BUFFERED_PARALLEL_512;
                 case "parallel1024" -> BUFFERED_PARALLEL_1024;
@@ -82,11 +81,7 @@ public final class CollisionPipeline {
         this.collisionManager = collisionManager;
         this.softContactMode = softContactMode;
         this.honorAttachedCouplers = honorAttachedCouplers;
-        this.contactResults = softContactMode == SoftContactMode.COLORED ? null : new SoftContactResults();
-    }
-
-    boolean requiresContactColoring() {
-        return softContactMode == SoftContactMode.COLORED;
+        this.contactResults = new SoftContactResults();
     }
 
     /** Configure only at a quiescent stage boundary; disabled in ordinary play. */
@@ -106,44 +101,16 @@ public final class CollisionPipeline {
     boolean observedParallelDetection() { return observedParallelDetection; }
 
     /**
-     * Evaluate cached soft-body contacts batch by batch, then commit the
-     * accumulated node deltas once so every contact observes the same state.
+     * Evaluate cached soft-body contacts into per-contact slots, then reduce
+     * and commit the accumulated node deltas once so every contact observes
+     * the same start-of-substep state.
      */
     public long solveSoftBodyContacts(List<SoftBodyVehicle> activeVehicles, float dt) {
         if (honorAttachedCouplers) {
             for (SoftBodyVehicle vehicle : activeVehicles) vehicle.couplers.prepareSelfCollisionMask();
         }
         if (contactDiagnostics != null) contactDiagnostics.beginStep(collisionManager.contactCount.get());
-        if (!requiresContactColoring()) return solveBufferedContacts(activeVehicles, dt);
-        final int PARALLEL_THRESHOLD = 1024;
-        long narrowStats = 0L;
-
-        for (SoftBodyVehicle vehicle : activeVehicles) {
-            vehicle.nodes.clearCollisionDeltas();
-        }
-
-        for (int b = 0; b < collisionManager.activeBatchCount; b++) {
-            int currentBatchSize = collisionManager.batchSize[b];
-            if (currentBatchSize == 0) continue;
-
-            final int batchIndex = b;
-
-            if (!canSolveBatchInParallel(b, currentBatchSize, PARALLEL_THRESHOLD)) {
-                for (int idx = 0; idx < currentBatchSize; idx++) {
-                    int contactId = collisionManager.batches[batchIndex][idx];
-                    narrowStats += packNarrowResult(resolveSingleContact(contactId, dt));
-                }
-            } else {
-                narrowStats += IntStream.range(0, currentBatchSize).parallel().mapToLong(idx -> {
-                    int contactId = collisionManager.batches[batchIndex][idx];
-                    return packNarrowResult(resolveSingleContact(contactId, dt));
-                }).sum();
-            }
-        }
-        for (SoftBodyVehicle vehicle : activeVehicles) {
-            vehicle.nodes.applyCollisionDeltas();
-        }
-        return narrowStats;
+        return solveBufferedContacts(activeVehicles, dt);
     }
 
     private long solveBufferedContacts(List<SoftBodyVehicle> activeVehicles, float dt) {
@@ -193,11 +160,6 @@ public final class CollisionPipeline {
         return stats;
     }
 
-    static boolean canSolveBatchInParallel(int batchIndex, int batchSize, int parallelThreshold) {
-        return batchIndex != SoftBodyCollisionManager.OVERFLOW_BATCH_INDEX
-                && batchSize >= parallelThreshold;
-    }
-
     private static long packNarrowResult(int result) {
         long aabbPassed = result == 1 || result == 2 ? 1L : 0L;
         long resolved = result == 2 ? 1L : 0L;
@@ -210,10 +172,6 @@ public final class CollisionPipeline {
     /**
      * Resolve one node-vs-triangle soft-body contact in triangle-local coordinates.
      */
-    private int resolveSingleContact(int contactId, float dt) {
-        return resolveSingleContact(contactId, dt, null);
-    }
-
     private int resolveSingleContact(int contactId, float dt, SoftContactResults output) {
         SoftBodyVehicle nVeh = collisionManager.contactNodeVeh[contactId];
         int nHit = collisionManager.contactNodeId[contactId];
@@ -517,28 +475,9 @@ public final class CollisionPipeline {
                     approachSpeed, jn, equivalentJn, dpX, dpY, dpZ, dvX, dvY, dvZ,
                     wA, wB, wC, swept);
         }
-        if (output != null) {
-            output.store(contactId, dpX, dpY, dpZ, dvX, dvY, dvZ,
-                    wA, wB, wC, swept);
-        } else {
-            nVeh.nodes.accumulateCollisionDelta(nHit,
-                    dpX / massNode, dpY / massNode, dpZ / massNode,
-                    dvX / massNode, dvY / massNode, dvZ / massNode);
-
-            tVeh.nodes.accumulateCollisionDelta(nA,
-                    -dpX * (wA / massA), -dpY * (wA / massA), -dpZ * (wA / massA),
-                    -dvX * (wA / massA), -dvY * (wA / massA), -dvZ * (wA / massA));
-
-            tVeh.nodes.accumulateCollisionDelta(nB,
-                    -dpX * (wB / massB), -dpY * (wB / massB), -dpZ * (wB / massB),
-                    -dvX * (wB / massB), -dvY * (wB / massB), -dvZ * (wB / massB));
-
-            tVeh.nodes.accumulateCollisionDelta(nC,
-                    -dpX * (wC / massC), -dpY * (wC / massC), -dpZ * (wC / massC),
-                    -dvX * (wC / massC), -dvY * (wC / massC), -dvZ * (wC / massC));
-        }
+        output.store(contactId, dpX, dpY, dpZ, dvX, dvY, dvZ,
+                wA, wB, wC, swept);
         collisionManager.invalidateSeparationCertificate(contactId);
-        if (output == null && swept) collisionManager.sweptResolvedCount.incrementAndGet();
         return 2;
     }
 
