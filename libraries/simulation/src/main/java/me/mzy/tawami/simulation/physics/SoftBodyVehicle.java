@@ -9,7 +9,6 @@ import org.joml.Vector3d;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -81,7 +80,7 @@ public class SoftBodyVehicle {
     final SelfCollisionIslandIndex selfCollisionIslands = new SelfCollisionIslandIndex(this);
     private BeamGraph beamGraph;
 
-    private TerrainBounds[] terrainBounds = new TerrainBounds[0];
+    private final VehicleTerrainScanner terrainScanner = new VehicleTerrainScanner(this);
 
     SelfContactClearance selfContactClearance = SelfContactClearance.EMPTY;
 
@@ -754,79 +753,7 @@ public class SoftBodyVehicle {
     }
 
     public void scanVoxelSnapshot(double dt, VoxelBlockSampler sampler) {
-        if (nodes.count == 0) return;
-        int count = selfCollisionIslands.prepareTerrainIslands();
-        if (terrainBounds.length < count) {
-            int oldSize = terrainBounds.length;
-            terrainBounds = Arrays.copyOf(terrainBounds, Math.max(count, oldSize * 2));
-            for (int i = oldSize; i < terrainBounds.length; i++) terrainBounds[i] = new TerrainBounds();
-        }
-        for (int i = 0; i < count; i++) terrainBounds[i].reset();
-        for (int i = 0; i < nodes.count; i++) {
-            TerrainBounds bounds = terrainBounds[selfCollisionIslands.terrainIsland(i)];
-            double x = entityX + nodes.posX[i], y = entityY + nodes.posY[i], z = entityZ + nodes.posZ[i];
-            bounds.include(x, y, z);
-            bounds.include(x + dt * nodes.velX[i], y + dt * nodes.velY[i], z + dt * nodes.velZ[i]);
-        }
-        boolean split = false;
-        for (int i = 0; i < count; i++) {
-            TerrainBounds b = terrainBounds[i];
-            if (b.oversized()) split = true;
-            else b.scan(sampler);
-        }
-        if (!split) return;
-
-        // A center clamp can drop both ends. Cover only swept paths in large islands.
-        for (int i = 0; i < nodes.count; i++) {
-            if (!terrainBounds[selfCollisionIslands.terrainIsland(i)].oversized()) continue;
-            double x = entityX + nodes.posX[i], y = entityY + nodes.posY[i], z = entityZ + nodes.posZ[i];
-            double dx = dt * nodes.velX[i], dy = dt * nodes.velY[i], dz = dt * nodes.velZ[i];
-            double span = Math.max(Math.abs(dx), Math.max(Math.abs(dy), Math.abs(dz)));
-            if (!Double.isFinite(span)) continue;
-            int steps = Math.max(1, (int)Math.ceil(span / MAX_AABB_SIZE));
-            for (int j = 0; j < steps; j++) {
-                double from = (double)j / steps, to = (double)(j + 1) / steps;
-                pathBounds.reset();
-                pathBounds.include(x + dx * from, y + dy * from, z + dz * from);
-                pathBounds.include(x + dx * to, y + dy * to, z + dz * to);
-                pathBounds.scan(sampler);
-            }
-        }
-    }
-
-    private final TerrainBounds pathBounds = new TerrainBounds();
-
-    private static final class TerrainBounds {
-        double minX, minY, minZ, maxX, maxY, maxZ;
-
-        void reset() {
-            minX = minY = minZ = Double.POSITIVE_INFINITY;
-            maxX = maxY = maxZ = Double.NEGATIVE_INFINITY;
-        }
-
-        void include(double x, double y, double z) {
-            minX = Math.min(minX, x);
-            minY = Math.min(minY, y);
-            minZ = Math.min(minZ, z);
-            maxX = Math.max(maxX, x);
-            maxY = Math.max(maxY, y);
-            maxZ = Math.max(maxZ, z);
-        }
-
-        boolean oversized() {
-            return maxX - minX > MAX_AABB_SIZE || maxY - minY > MAX_AABB_SIZE || maxZ - minZ > MAX_AABB_SIZE;
-        }
-
-        void scan(VoxelBlockSampler sampler) {
-            int endX = (int)Math.ceil(maxX) + 1;
-            int endY = (int)Math.ceil(maxY) + 1;
-            int endZ = (int)Math.ceil(maxZ) + 1;
-            for (int x = (int)Math.floor(minX) - 1; x <= endX; x++) {
-                for (int y = (int)Math.floor(minY) - 1; y <= endY; y++) {
-                    for (int z = (int)Math.floor(minZ) - 1; z <= endZ; z++) sampler.sampleBlock(x, y, z);
-                }
-            }
-        }
+        terrainScanner.scan(dt, sampler);
     }
 
     public interface VoxelBlockSampler {
