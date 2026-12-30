@@ -184,6 +184,52 @@ class PowertrainFallbackTest {
         assertTrue(build.fallbacks().stream().anyMatch(s -> s.contains("single-output differential")));
     }
 
+    @Test void duplicateVariantRowWithAbsentInputDisambiguatesWhileAmbiguousDuplicateStillRejects() {
+        var wheels = SplitPowertrainRuntimeTest.body().wheels;
+        List<Device> devices = new ArrayList<>(basicManual());
+        devices.add(new Device("differential", "diff", "absentPassThrough", 1,
+                Map.of("gearRatio", 3, "diffType", "open")));
+
+        assertTrue(BaselinePowertrainCompiler.compile(devices, wheels, CompilePolicy.STRICT).drives().isEmpty());
+        var build = BaselinePowertrainCompiler.compile(devices, wheels, CompilePolicy.DIAGNOSED_FALLBACK);
+        assertEquals(1, build.drives().size(), build.diagnostics().toString());
+        assertTrue(build.fallbacks().stream().anyMatch(s -> s.contains("referencing absent input(s) [absentPassThrough]")));
+
+        // Two duplicates that both reference existing inputs are genuinely ambiguous and must reject.
+        List<Device> ambiguous = new ArrayList<>(basicManual());
+        ambiguous.add(new Device("differential", "diff", "gearbox", 1,
+                Map.of("gearRatio", 4, "diffType", "open")));
+        assertTrue(BaselinePowertrainCompiler.compile(ambiguous, wheels, CompilePolicy.DIAGNOSED_FALLBACK).drives().isEmpty());
+    }
+
+    @Test void redundantSharedPortSingleBranchCoveredByDuallySiblingIsPruned() {
+        var wheels = SplitPowertrainRuntimeTest.body().wheels;
+        List<Device> devices = List.of(
+                new Device("combustionEngine", "engine", "dummy", 0,
+                        Map.of("inertia", 1, "idleRPM", 800, "maxRPM", 6000, "torque", 200)),
+                new Device("frictionClutch", "clutch", "engine", 1, Map.of("clutchTorque", 300)),
+                new Device("manualGearbox", "gearbox", "clutch", 1, Map.of("gearRatios", List.of(-2, 0, 2))),
+                new Device("differential", "diffR", "gearbox", 1, Map.of("gearRatio", 3, "diffType", "open")),
+                // Redundant single-tire shafts sharing ports 1 and 2 with dually sub-diffs covering the same inner wheels.
+                new Device("shaft", "wheelaxle_1RL", "diffR", 1, Map.of("wheelName", "W0")),
+                new Device("shaft", "wheelaxle_1RR", "diffR", 2, Map.of("wheelName", "W2")),
+                new Device("shaft", "axle_1RL", "diffR", 1, Map.of("gearRatio", 1)),
+                new Device("differential", "diff_1RL", "axle_1RL", 1, Map.of("diffType", "dually", "lockTorque", 5000)),
+                new Device("shaft", "wheelaxle_1RL1", "diff_1RL", 1, Map.of("wheelName", "W0")),
+                new Device("shaft", "wheelaxle_1RL2", "diff_1RL", 2, Map.of("wheelName", "W1")),
+                new Device("shaft", "axle_1RR", "diffR", 2, Map.of("gearRatio", 1)),
+                new Device("differential", "diff_1RR", "axle_1RR", 1, Map.of("diffType", "dually", "lockTorque", 5000)),
+                new Device("shaft", "wheelaxle_1RR1", "diff_1RR", 1, Map.of("wheelName", "W2")),
+                new Device("shaft", "wheelaxle_1RR2", "diff_1RR", 2, Map.of("wheelName", "W3")));
+
+        assertTrue(BaselinePowertrainCompiler.compile(devices, wheels, CompilePolicy.STRICT).drives().isEmpty());
+        var build = BaselinePowertrainCompiler.compile(devices, wheels, CompilePolicy.DIAGNOSED_FALLBACK);
+        assertEquals(1, build.drives().size(), build.diagnostics().toString());
+        assertEquals(4, build.drives().getFirst().wheels().size());
+        assertEquals(2, build.fallbacks().size(), build.fallbacks().toString());
+        assertTrue(build.fallbacks().stream().allMatch(s -> s.contains("redundant shared-port branch")));
+    }
+
     @Test void structuralAndNumericalCorruptionStillRejectsEvenInFallbackMode() {
         var wheels = SplitPowertrainRuntimeTest.body().wheels;
         // Missing wheel

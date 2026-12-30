@@ -58,9 +58,17 @@ bounded fallback rules are:
   combustion-engine port 2 or higher (with no children), as well as terminal
   `compressor` or `hydraulicPump` leaves attached to any resolved parent
   without parser-error markers, are isolated (not simulated);
+- duplicate device declarations without parser-error markers where exactly one
+  declaration references a present input (or root) and the remaining
+  declaration(s) reference absent upstream device names drop the disconnected
+  variant row(s) (genuinely ambiguous duplicates where zero or multiple
+  declarations are connected still reject);
 - unloaded dead-end branches (no wheel reference, no prime mover, no parser or
   validation errors) attached to a multi-output carrier or sharing a port with
   a wheel-bearing sibling are pruned;
+- redundant shared-port branches whose resolved wheel set is already covered by
+  a more specific sibling on the same port (for example a single-tire shaft
+  alongside a dually sub-differential covering the same wheel) are pruned;
 - multiple wheel-bearing outputs sharing one downstream port on a non-prime-mover
   device are coupled via synthetic 1:1 `locked` coaxial differentials;
 - single-output `differential` or `splitShaft` devices (for example after

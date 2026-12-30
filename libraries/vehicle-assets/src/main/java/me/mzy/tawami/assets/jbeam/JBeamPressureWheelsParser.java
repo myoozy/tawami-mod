@@ -89,24 +89,41 @@ public final class JBeamPressureWheelsParser {
     private static PreparedWheel prepare(Fields f, SoftBodyVehicle vehicle) {
         String name = f.string("name", "");
         int n1 = f.node("node1", vehicle), n2 = f.node("node2", vehicle);
-        if (name.isBlank() || n1 < 0 || n2 < 0 || n1 == n2) return null;
+        if (name.isBlank()) return null;
+        if (n1 < 0 || n2 < 0 || n1 == n2) {
+            System.err.println("[pressureWheels] skipped wheel '" + name + "': invalid axle nodes (node1="
+                    + f.value("node1") + "->" + n1 + ", node2=" + f.value("node2") + "->" + n2 + ")");
+            return null;
+        }
         NodeContainer nodes = vehicle.nodes;
         double dx = nodes.posX[n2] - (double) nodes.posX[n1];
         double dy = nodes.posY[n2] - (double) nodes.posY[n1];
         double dz = nodes.posZ[n2] - (double) nodes.posZ[n1];
         double axleWidth = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (!Double.isFinite(axleWidth) || axleWidth <= 1e-9) return null;
+        if (!Double.isFinite(axleWidth) || axleWidth <= 1e-9) {
+            System.err.println("[pressureWheels] skipped wheel '" + name + "': zero/nonfinite axleWidth");
+            return null;
+        }
         double authoredRays = f.number("numRays", 10);
-        if (authoredRays != Math.rint(authoredRays) || authoredRays < 4 || authoredRays % 2 != 0) return null;
+        if (authoredRays != Math.rint(authoredRays) || authoredRays < 4 || authoredRays % 2 != 0) {
+            System.err.println("[pressureWheels] skipped wheel '" + name + "': invalid numRays=" + authoredRays);
+            return null;
+        }
         int rays = (int) Math.min(authoredRays, WheelContainer.MAX_RAYS);
         Integer existing = vehicle.wheels.nameToIndex.get(name);
         if (existing != null) {
             // Reuse is only meaningful for the same axle; never cross-wire a second row's tire.
-            if (vehicle.wheels.node1[existing] != n1 || vehicle.wheels.node2[existing] != n2) return null;
+            if (vehicle.wheels.node1[existing] != n1 || vehicle.wheels.node2[existing] != n2) {
+                System.err.println("[pressureWheels] skipped wheel '" + name + "': existing wheel axle mismatch");
+                return null;
+            }
             rays = vehicle.wheels.numRays[existing];
         }
         int direction = (int) f.number("wheelDir", 1);
-        if (f.number("wheelDir", 1) != direction || Math.abs(direction) != 1) return null;
+        if (f.number("wheelDir", 1) != direction || Math.abs(direction) != 1) {
+            System.err.println("[pressureWheels] skipped wheel '" + name + "': invalid wheelDir=" + f.value("wheelDir"));
+            return null;
+        }
         double radius = f.positive("radius", 0.5);
         double hubRadius = f.positive("hubRadius", radius * 0.65);
         double hubWidth = f.positive("hubWidth", axleWidth);
@@ -118,10 +135,16 @@ public final class JBeamPressureWheelsParser {
         hubMass = f.positive("hubWeight", hubMass);
         double transfer = tireMass * f.unit("hubWeightGainRatio", 0);
         boolean hasTire = f.bool("hasTire", true);
-        if (hasTire && radius <= hubRadius) return null;
+        if (hasTire && radius <= hubRadius) {
+            System.err.println("[pressureWheels] skipped wheel '" + name + "': radius(" + radius + ") <= hubRadius(" + hubRadius + ")");
+            return null;
+        }
         if (hasTire) { hubMass += transfer; tireMass -= transfer; }
         // A ratio of one would make massless solver nodes; keep the authored row out of the solver.
-        if (hasTire && tireMass <= 0) return null;
+        if (hasTire && tireMass <= 0) {
+            System.err.println("[pressureWheels] skipped wheel '" + name + "': nonpositive tireMass(" + tireMass + ")");
+            return null;
+        }
         double friction = f.nonnegative("frictionCoef", 1);
         double spring = f.nonnegative("beamSpring", 4_300_000);
         double damp = f.nonnegative("beamDamp", 580);

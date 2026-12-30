@@ -133,6 +133,9 @@ public final class BaselinePowertrainCompiler {
                                        CompilePolicy policy, List<String> fallbacks) {
         devices = devices.stream().map(d -> EngineAuxiliaryPolicy.naturallyAspirated(d).device()).toList();
         List<String> diagnostics = new ArrayList<>();
+        if (policy == CompilePolicy.DIAGNOSED_FALLBACK) {
+            devices = resolveDuplicateDevicesByConnectivity(devices, fallbacks);
+        }
         Map<String, Device> names = new LinkedHashMap<>();
         // Ambiguous identifiers prevent any trustworthy connectivity reconstruction.
         for (Device device : devices) {
@@ -224,7 +227,7 @@ public final class BaselinePowertrainCompiler {
         }
         List<Device> workingDevices = new ArrayList<>(devices);
         if (policy == CompilePolicy.DIAGNOSED_FALLBACK) {
-            normalizeFallbackTopology(workingDevices, names, children, neighbors, errors, isolatedAuxiliaries, fallbacks);
+            normalizeFallbackTopology(workingDevices, names, children, neighbors, errors, isolatedAuxiliaries, wheels, fallbacks);
         }
         List<Drive> candidates = new ArrayList<>();
         Set<Device> seen = new HashSet<>();
@@ -435,8 +438,14 @@ public final class BaselinePowertrainCompiler {
         for (Drive drive : candidates) for (WheelLink link : drive.wheels()) owners.merge(link.wheelIndex(), 1, Integer::sum);
         List<Drive> result = new ArrayList<>();
         for (Drive drive : candidates) {
-            if (drive.wheels().stream().anyMatch(link -> owners.get(link.wheelIndex()) > 1))
-                diagnostics.add("Drive '" + drive.engine().name() + "' disabled: a wheel has multiple powertrain paths. Give each wheel one owner.");
+            List<String> sharedWheels = drive.wheels().stream()
+                    .filter(link -> owners.get(link.wheelIndex()) > 1)
+                    .map(link -> wheels.name[link.wheelIndex()])
+                    .distinct()
+                    .toList();
+            if (!sharedWheels.isEmpty())
+                diagnostics.add("Drive '" + drive.engine().name() + "' disabled: a wheel has multiple powertrain paths ("
+                        + String.join(", ", sharedWheels) + "). Give each wheel one owner.");
             else result.add(drive);
         }
         for (Drive drive : result) {
@@ -805,15 +814,58 @@ public final class BaselinePowertrainCompiler {
     }
 
     /**
+     * In DIAGNOSED_FALLBACK mode, if a device name is declared multiple times (e.g. variant
+     * rows in the same part targeting alternative upstream assemblies) and exactly one
+     * declaration references a present input (or root), keep that unique connected declaration
+     * and drop the disconnected variant row(s) with an explicit fallback notice.
+     */
+    private static List<Device> resolveDuplicateDevicesByConnectivity(List<Device> devices, List<String> fallbacks) {
+        Map<String, List<Device>> byName = new LinkedHashMap<>();
+        for (Device d : devices) {
+            if (d.name() != null && !d.name().isBlank()) {
+                byName.computeIfAbsent(d.name(), ignored -> new ArrayList<>()).add(d);
+            }
+        }
+        Set<String> allDeclared = byName.keySet();
+        Map<String, Device> resolvedWinners = new HashMap<>();
+        for (Map.Entry<String, List<Device>> entry : byName.entrySet()) {
+            List<Device> group = entry.getValue();
+            if (group.size() < 2) continue;
+            if (group.stream().anyMatch(d -> d.parameters().keySet().stream().anyMatch(k -> k.startsWith("!")))) continue;
+            List<Device> connected = group.stream()
+                    .filter(d -> rootInput(d) || allDeclared.contains(d.inputName()))
+                    .toList();
+            if (connected.size() == 1) {
+                Device winner = connected.getFirst();
+                resolvedWinners.put(entry.getKey(), winner);
+                String droppedInputs = group.stream()
+                        .filter(d -> d != winner)
+                        .map(Device::inputName)
+                        .collect(java.util.stream.Collectors.joining(", "));
+                fallbacks.add("[fallback] " + entry.getKey() + ": duplicate declaration(s) referencing absent input(s) ["
+                        + droppedInputs + "] dropped; keeping connected declaration from '" + winner.inputName() + "'");
+            }
+        }
+        if (resolvedWinners.isEmpty()) return devices;
+        List<Device> filtered = new ArrayList<>(devices.size());
+        for (Device d : devices) {
+            Device winner = d.name() == null ? null : resolvedWinners.get(d.name());
+            if (winner == null || winner == d) filtered.add(d);
+        }
+        return filtered;
+    }
+
+    /**
      * DIAGNOSED_FALLBACK topology normalization:
      * 1) Prune unloaded dead-end branches on multi-output carriers or shared ports when a wheel sibling exists.
-     * 2) Couple multiple wheel-bearing outputs sharing one downstream port via synthetic 1:1 locked coaxial differentials.
-     * 3) Downgrade single-output differentials/splitShafts (e.g. after pruning an unloaded PTO branch) to pass-through shafts.
+     * 2) Prune redundant shared-port branches whose existing wheel set is already covered by a sibling on the same port.
+     * 3) Couple multiple wheel-bearing outputs sharing one downstream port via synthetic 1:1 locked coaxial differentials.
+     * 4) Downgrade single-output differentials/splitShafts (e.g. after pruning an unloaded PTO branch) to pass-through shafts.
      */
     private static void normalizeFallbackTopology(List<Device> workingDevices, Map<String, Device> names,
                                                   Map<Device, List<Device>> children, Map<Device, List<Device>> neighbors,
                                                   Map<Device, List<String>> errors, Set<Device> isolatedAuxiliaries,
-                                                  List<String> fallbacks) {
+                                                  WheelContainer wheels, List<String> fallbacks) {
         // Pass A: Fixed-point pruning of unloaded dead-end branches on multi-output/shared-port parents.
         boolean pruned;
         do {
@@ -841,6 +893,48 @@ public final class BaselinePowertrainCompiler {
                 }
             }
         } while (pruned);
+
+        // Pass B0: On shared ports, prune any branch whose resolved wheel set is already covered
+        // by a more specific sibling on the same port (e.g. single-tire axle alongside a dually sub-diff).
+        for (Device parent : List.copyOf(workingDevices)) {
+            if (isolatedAuxiliaries.contains(parent) || isPrimeMover(parent)) continue;
+            List<Device> outs = children.get(parent);
+            if (outs == null || outs.size() < 2) continue;
+            Map<Integer, List<Device>> byPort = new LinkedHashMap<>();
+            for (Device child : outs) {
+                if (child.inputIndex() >= 1) byPort.computeIfAbsent(child.inputIndex(), ignored -> new ArrayList<>()).add(child);
+            }
+            for (Map.Entry<Integer, List<Device>> group : byPort.entrySet()) {
+                int port = group.getKey();
+                List<Device> shared = group.getValue();
+                if (shared.size() < 2) continue;
+                Map<Device, Set<String>> wheelSets = new HashMap<>();
+                for (Device c : shared) {
+                    Set<String> set = new HashSet<>();
+                    collectExistingWheelNames(c, children, wheels, new HashSet<>(), set);
+                    wheelSets.put(c, set);
+                }
+                for (Device candidate : List.copyOf(shared)) {
+                    Set<String> cWheels = wheelSets.get(candidate);
+                    if (cWheels.isEmpty() || hasSubtreeError(candidate, children, errors, new HashSet<>())) continue;
+                    Device cover = null;
+                    for (Device other : shared) {
+                        if (other == candidate || isolatedAuxiliaries.contains(other)) continue;
+                        Set<String> oWheels = wheelSets.get(other);
+                        if (oWheels.containsAll(cWheels) && (oWheels.size() > cWheels.size()
+                                || (oWheels.size() == cWheels.size() && children.get(other).size() > children.get(candidate).size()))) {
+                            cover = other;
+                            break;
+                        }
+                    }
+                    if (cover != null) {
+                        pruneSubtree(parent, candidate, children, neighbors, isolatedAuxiliaries);
+                        fallbacks.add("[fallback] " + candidate.name() + ": redundant shared-port branch on '"
+                                + parent.name() + "' port " + port + " covered by '" + cover.name() + "' pruned");
+                    }
+                }
+            }
+        }
 
         // Pass B: Couple multiple wheel-bearing children sharing one output port on a non-prime-mover device.
         int syntheticCounter = 0;
@@ -936,6 +1030,23 @@ public final class BaselinePowertrainCompiler {
             }
             fallbacks.add("[fallback] " + device.name() + ": single-output " + device.type()
                     + " (remaining output '" + sole.name() + "'@" + oldPort + ") downgraded to pass-through shaft");
+        }
+    }
+
+    private static void collectExistingWheelNames(Device node, Map<Device, List<Device>> children,
+                                                  WheelContainer wheels, Set<Device> seen, Set<String> out) {
+        if (!seen.add(node)) return;
+        if ("wheel".equals(node.type()) || ("shaft".equals(node.type())
+                && (node.parameters().containsKey("wheelName") || node.parameters().containsKey("connectedWheel")))) {
+            Object raw = node.parameters().getOrDefault("wheelName", node.parameters().get("connectedWheel"));
+            if (raw instanceof String wheelName && wheels != null && wheels.nameToIndex.containsKey(wheelName)) {
+                out.add(wheelName);
+            }
+            return;
+        }
+        List<Device> outs = children.get(node);
+        if (outs != null) {
+            for (Device c : outs) collectExistingWheelNames(c, children, wheels, seen, out);
         }
     }
 
