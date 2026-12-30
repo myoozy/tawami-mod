@@ -37,6 +37,7 @@ public class JBeamAssembler {
         SlotTransform transform;
 
         public Map<String, Double> variables;
+        public BeamExpressionContext expressionContext;
 
         public PartEntry(JsonObject j, int id, String name, SlotTransform transform, Map<String, Double> variables) {
             this.json = j;
@@ -44,6 +45,11 @@ public class JBeamAssembler {
             this.partName = name;
             this.transform = transform;
             this.variables = variables;
+            this.expressionContext = BeamExpressionContext.ofVariables(variables);
+        }
+
+        public BeamExpressionContext expressionContext() {
+            return expressionContext != null ? expressionContext : BeamExpressionContext.ofVariables(variables);
         }
     }
 
@@ -102,6 +108,11 @@ public class JBeamAssembler {
             GlowMapCompiler.load(assembledData, vehicle.lamps);
             BeamExpressionContext expressionContext = BeamExpressionContext.of(
                     globalVariables, expressionRoot(assembledData));
+            for (PartEntry entry : activeParts) {
+                entry.expressionContext = entry.transform.seatVariables.isEmpty()
+                        ? expressionContext
+                        : BeamExpressionContext.overlay(entry.transform.seatVariables, expressionContext);
+            }
 
             System.out.println("Starting multi-Pass Assembly");
             System.out.println("Collected " + activeParts.size() + " valid part modules.");
@@ -111,7 +122,7 @@ public class JBeamAssembler {
                 if (entry.json.has("nodes")) {
                     JBeamParser.parseNodes(entry.json.getAsJsonArray("nodes"), vehicle, entry, couplerRegistry);
                 }
-                JBeamParser.parseAdvancedCouplers(entry.json, entry.variables, couplerRegistry);
+                JBeamParser.parseAdvancedCouplers(entry.json, entry.expressionContext(), couplerRegistry);
             }
             // Internal camera rows define their own nodes and link to ordinary
             // nodes from any active part, so parse them after the node pass.
@@ -154,11 +165,11 @@ public class JBeamAssembler {
                 if (entry.json.has("flexbodies")) {
                     // Flexbody 也需要接受空间变换矩阵以正确渲染位移
                     JBeamParser.parseFlexbodies(entry.json.getAsJsonArray("flexbodies"),
-                            vehicle, rootPartName, entry, expressionContext);
+                            vehicle, rootPartName, entry, entry.expressionContext());
                 }
                 if (entry.json.has("props")) {
                     JBeamParser.parseProps(entry.json.getAsJsonArray("props"),
-                            vehicle, rootPartName, entry, expressionContext);
+                            vehicle, rootPartName, entry, entry.expressionContext());
                 }
             }
             int beamsCount = vehicle.normalBeams.count + vehicle.supportBeams.count + vehicle.boundedBeams.count;

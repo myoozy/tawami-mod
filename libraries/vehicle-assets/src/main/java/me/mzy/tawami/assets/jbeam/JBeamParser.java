@@ -43,6 +43,10 @@ public class JBeamParser {
      * 兼容语义保持不变：裸 "$var"（未定义 → 0.0f）；非 $= 的非数字串 → null。
      */
     public static Float evaluateBeamNGExpression(String expr, Map<String, Double> variables) {
+        return evaluateBeamNGExpression(expr, JBeamExpressionEvaluator.contextOf(variables));
+    }
+
+    public static Float evaluateBeamNGExpression(String expr, BeamExpressionContext context) {
         if (expr == null) return null;
         expr = expr.trim();
         if (expr.isEmpty()) return null;
@@ -52,26 +56,28 @@ public class JBeamParser {
             try { return Float.parseFloat(expr); } catch (NumberFormatException e) { return null; }
         }
 
+        BeamExpressionContext ctx = context != null ? context : BeamExpressionContext.empty();
         // 兼容路径：仅当整个字符串就是裸 "$var"（无 $=、无运算符）时才走"未定义→0.0f"逻辑；
         // "$var + 1" 这类即使没有 $= 也按完整表达式求值。
         if (!expr.startsWith("$=")) {
             if (isBareVariable(expr)) {
                 String varName = expr.substring(1);
-                if (variables != null && variables.containsKey(varName)) {
-                    return variables.get(varName).floatValue();
+                Object val = ctx.get(varName);
+                if (val instanceof Number n) {
+                    return n.floatValue();
                 }
                 // Original 2026-11-06 fixture observations returned x=0 for a
                 // missing bare variable; scope is limited to the captured input.
                 return 0.0f;
             }
             // 形如 "$a+1" / "$components.foo"（dotted）的表达式交给 evaluator
-            EvalOutcome out = JBeamExpressionEvaluator.evaluate(expr, JBeamExpressionEvaluator.contextOf(variables));
+            EvalOutcome out = JBeamExpressionEvaluator.evaluate(expr, ctx);
             if (out.status() == EvalStatus.OK && out.value() instanceof Number n) return n.floatValue();
             if (out.status() != EvalStatus.OK) ExpressionDiagnostics.warn(expr, out.reason());
             return null;
         }
 
-        EvalOutcome out = JBeamExpressionEvaluator.evaluate(expr, JBeamExpressionEvaluator.contextOf(variables));
+        EvalOutcome out = JBeamExpressionEvaluator.evaluate(expr, ctx);
         if (out.status() == EvalStatus.OK && out.value() instanceof Number n) {
             return n.floatValue();
         }
@@ -86,8 +92,12 @@ public class JBeamParser {
      * 求值结果为 String 时返回该字符串；nil/数值/布尔等非字符串结果视为"未设置"返回 null。
      */
     public static String getStringEvalSafe(JsonObject obj, String key, String defaultValue, Map<String, Double> vars) {
+        return getStringEvalSafe(obj, key, defaultValue, JBeamExpressionEvaluator.contextOf(vars));
+    }
+
+    public static String getStringEvalSafe(JsonObject obj, String key, String defaultValue, BeamExpressionContext context) {
         String raw = getStringSafe(obj, key, defaultValue);
-        return evalStringValue(raw, vars);
+        return evalStringValue(raw, context);
     }
 
     /**
@@ -127,13 +137,17 @@ public class JBeamParser {
      * 无法解析时返回 null（调用方跳过该节点）。
      */
     static Double parseNodeCoordinate(JsonElement cell, Map<String, Double> vars) {
+        return parseNodeCoordinate(cell, JBeamExpressionEvaluator.contextOf(vars));
+    }
+
+    static Double parseNodeCoordinate(JsonElement cell, BeamExpressionContext context) {
         if (cell == null || !cell.isJsonPrimitive()) return null;
         com.google.gson.JsonPrimitive p = cell.getAsJsonPrimitive();
         if (p.isNumber()) return p.getAsDouble();
         String s = p.getAsString().trim();
         if (s.isEmpty()) return null;
         if (s.startsWith("$")) {
-            Float f = evaluateBeamNGExpression(s, vars);
+            Float f = evaluateBeamNGExpression(s, context);
             return f != null ? f.doubleValue() : null;
         }
         try {
@@ -163,7 +177,15 @@ public class JBeamParser {
         return getFloatSafe(obj, key, (float) defaultValue, vars);
     }
 
+    public static double getDoubleSafe(JsonObject obj, String key, double defaultValue, BeamExpressionContext context) {
+        return getFloatSafe(obj, key, (float) defaultValue, context);
+    }
+
     public static float getFloatSafe(JsonObject obj, String key, float defaultValue, Map<String, Double> vars) {
+        return getFloatSafe(obj, key, defaultValue, JBeamExpressionEvaluator.contextOf(vars));
+    }
+
+    public static float getFloatSafe(JsonObject obj, String key, float defaultValue, BeamExpressionContext context) {
         if (obj == null || !obj.has(key)) return defaultValue;
         JsonElement el = obj.get(key);
         if (el.isJsonNull()) return defaultValue;
@@ -175,13 +197,13 @@ public class JBeamParser {
         if (str.contains("FLT_MIN") || str.contains("MIN_FLT")) return Float.MIN_VALUE;
 
         if (str.startsWith("$=")) {
-            Float val = evaluateBeamNGExpression(str, vars);
+            Float val = evaluateBeamNGExpression(str, context);
             return val != null ? val : defaultValue;
         }
 
         if (str.startsWith("$")) {
-            Double val = vars != null ? vars.get(str.substring(1)) : null;
-            return val != null ? val.floatValue() : defaultValue;
+            Object val = context != null ? context.get(str.substring(1)) : null;
+            return val instanceof Number n ? n.floatValue() : defaultValue;
         }
 
         try {
@@ -197,14 +219,14 @@ public class JBeamParser {
      * distinguish these cases; other numeric channels share this parser policy.
      */
     private static float getScopedBeamFloat(JsonObject obj, String key, float currentValue,
-                                            float schemaDefault, Map<String, Double> vars) {
+                                            float schemaDefault, BeamExpressionContext context) {
         if (obj == null || !obj.has(key)) return currentValue;
         JsonElement element = obj.get(key);
         if (element == null || element.isJsonNull()) return currentValue;
         if (element.isJsonPrimitive() && element.getAsString().trim().isEmpty()) {
             return schemaDefault;
         }
-        return getFloatSafe(obj, key, schemaDefault, vars);
+        return getFloatSafe(obj, key, schemaDefault, context);
     }
 
     /**
@@ -263,13 +285,17 @@ public class JBeamParser {
 
     /** Shared numeric cell conversion, including JBeam expressions. */
     public static double getDoubleCell(JsonElement cell, double defaultValue, Map<String, Double> variables) {
+        return getDoubleCell(cell, defaultValue, JBeamExpressionEvaluator.contextOf(variables));
+    }
+
+    public static double getDoubleCell(JsonElement cell, double defaultValue, BeamExpressionContext context) {
         if (cell == null || !cell.isJsonPrimitive()) return defaultValue;
         com.google.gson.JsonPrimitive primitive = cell.getAsJsonPrimitive();
         if (primitive.isNumber()) return primitive.getAsDouble();
         String value = primitive.getAsString().trim();
         if (value.isEmpty()) return defaultValue;
         if (value.startsWith("$")) {
-            Float evaluated = evaluateBeamNGExpression(value, variables);
+            Float evaluated = evaluateBeamNGExpression(value, context);
             return evaluated != null ? evaluated : defaultValue;
         }
         try {
@@ -360,7 +386,7 @@ public class JBeamParser {
     }
 
     public static java.util.List<String> parseGroups(JsonElement el) {
-        return parseGroups(el, null);
+        return parseGroups(el, BeamExpressionContext.empty());
     }
 
     /**
@@ -368,25 +394,29 @@ public class JBeamParser {
      * 求值得到非空字符串才作为 group 加入；nil/布尔/数值结果被丢弃。
      */
     public static java.util.List<String> parseGroups(JsonElement el, Map<String, Double> vars) {
+        return parseGroups(el, JBeamExpressionEvaluator.contextOf(vars));
+    }
+
+    public static java.util.List<String> parseGroups(JsonElement el, BeamExpressionContext context) {
         java.util.List<String> list = new java.util.ArrayList<>();
         if (el == null || el.isJsonNull()) return list;
 
         if (el.isJsonPrimitive()) {
-            addGroup(list, el.getAsString(), vars);
+            addGroup(list, el.getAsString(), context);
         } else if (el.isJsonArray()) {
             for (JsonElement item : el.getAsJsonArray()) {
                 if (item.isJsonPrimitive()) {
-                    addGroup(list, item.getAsString(), vars);
+                    addGroup(list, item.getAsString(), context);
                 }
             }
         }
         return list;
     }
 
-    private static void addGroup(java.util.List<String> list, String raw, Map<String, Double> vars) {
+    private static void addGroup(java.util.List<String> list, String raw, BeamExpressionContext context) {
         String g = raw.trim();
         if (g.isEmpty()) return;
-        String evaluated = evalStringValue(g, vars);
+        String evaluated = evalStringValue(g, context);
         if (evaluated != null && !evaluated.isEmpty()) {
             list.add(evaluated);
         }
@@ -426,30 +456,30 @@ public class JBeamParser {
         for (JsonElement element : nodes) {
             if (element.isJsonObject()) {
                 JsonObject modifier = element.getAsJsonObject();
-                state.weight = getFloatSafe(modifier, "nodeWeight", state.weight, entry.variables);
-                state.friction = getFloatSafe(modifier, "frictionCoef", state.friction, entry.variables);
-                state.slidingFriction = getFloatSafe(modifier, "slidingFrictionCoef", state.slidingFriction, entry.variables);
+                state.weight = getFloatSafe(modifier, "nodeWeight", state.weight, entry.expressionContext());
+                state.friction = getFloatSafe(modifier, "frictionCoef", state.friction, entry.expressionContext());
+                state.slidingFriction = getFloatSafe(modifier, "slidingFrictionCoef", state.slidingFriction, entry.expressionContext());
                 state.collision = getBooleanSafe(modifier, "collision", state.collision);
                 state.selfCollision = getBooleanSafe(modifier, "selfCollision", state.selfCollision);
 
                 if (modifier.has("group")) {
-                    state.groups = parseGroups(modifier.get("group"), entry.variables);
+                    state.groups = parseGroups(modifier.get("group"), entry.expressionContext());
                 }
-                state.tag = getStringEvalSafe(modifier, "tag", state.tag, entry.variables);
-                state.couplerTag = getStringEvalSafe(modifier, "couplerTag", state.couplerTag, entry.variables);
+                state.tag = getStringEvalSafe(modifier, "tag", state.tag, entry.expressionContext());
+                state.couplerTag = getStringEvalSafe(modifier, "couplerTag", state.couplerTag, entry.expressionContext());
                 state.couplerStartRadius = getFloatSafe(
-                        modifier, "couplerStartRadius", state.couplerStartRadius, entry.variables);
+                        modifier, "couplerStartRadius", state.couplerStartRadius, entry.expressionContext());
                 state.couplerStrength = getFloatSafe(
-                        modifier, "couplerStrength", state.couplerStrength, entry.variables);
+                        modifier, "couplerStrength", state.couplerStrength, entry.expressionContext());
                 if (modifier.has("couplerWeld")) {
                     state.couplerWeld = getBooleanSafe(modifier, "couplerWeld", state.couplerWeld);
                 } else if (modifier.has("couplerLock")) {
                     state.couplerWeld = getBooleanSafe(modifier, "couplerLock", state.couplerWeld);
                 }
                 state.couplerLatchSpeed = getFloatSafe(
-                        modifier, "couplerLatchSpeed", state.couplerLatchSpeed, entry.variables);
+                        modifier, "couplerLatchSpeed", state.couplerLatchSpeed, entry.expressionContext());
                 state.couplerLockRadius = getFloatSafe(
-                        modifier, "couplerLockRadius", state.couplerLockRadius, entry.variables);
+                        modifier, "couplerLockRadius", state.couplerLockRadius, entry.expressionContext());
                 continue;
             }
 
@@ -489,32 +519,32 @@ public class JBeamParser {
 
         if (row.get(row.size() - 1).isJsonObject()) {
             JsonObject inline = row.get(row.size() - 1).getAsJsonObject();
-            inlineWeight = getFloatSafe(inline, "nodeWeight", inlineWeight, entry.variables);
-            inlineFriction = getFloatSafe(inline, "frictionCoef", inlineFriction, entry.variables);
-            inlineSlidingFriction = getFloatSafe(inline, "slidingFrictionCoef", inlineSlidingFriction, entry.variables);
+            inlineWeight = getFloatSafe(inline, "nodeWeight", inlineWeight, entry.expressionContext());
+            inlineFriction = getFloatSafe(inline, "frictionCoef", inlineFriction, entry.expressionContext());
+            inlineSlidingFriction = getFloatSafe(inline, "slidingFrictionCoef", inlineSlidingFriction, entry.expressionContext());
             inlineCollision = getBooleanSafe(inline, "collision", inlineCollision);
             inlineSelfCollision = getBooleanSafe(inline, "selfCollision", inlineSelfCollision);
 
             if (inline.has("group")) {
-                inlineGroups = parseGroups(inline.get("group"), entry.variables);
+                inlineGroups = parseGroups(inline.get("group"), entry.expressionContext());
             }
 
-            inlineTag = getStringEvalSafe(inline, "tag", inlineTag, entry.variables);
-            inlineCouplerTag = getStringEvalSafe(inline, "couplerTag", inlineCouplerTag, entry.variables);
-            inlineStartRadius = getFloatSafe(inline, "couplerStartRadius", inlineStartRadius, entry.variables);
-            inlineCouplerStrength = getFloatSafe(inline, "couplerStrength", inlineCouplerStrength, entry.variables);
+            inlineTag = getStringEvalSafe(inline, "tag", inlineTag, entry.expressionContext());
+            inlineCouplerTag = getStringEvalSafe(inline, "couplerTag", inlineCouplerTag, entry.expressionContext());
+            inlineStartRadius = getFloatSafe(inline, "couplerStartRadius", inlineStartRadius, entry.expressionContext());
+            inlineCouplerStrength = getFloatSafe(inline, "couplerStrength", inlineCouplerStrength, entry.expressionContext());
             if (inline.has("couplerWeld")) inlineCouplerWeld = getBooleanSafe(inline, "couplerWeld", inlineCouplerWeld);
             else if (inline.has("couplerLock")) inlineCouplerWeld = getBooleanSafe(inline, "couplerLock", inlineCouplerWeld);
-            inlineCouplerLatchSpeed = getFloatSafe(inline, "couplerLatchSpeed", inlineCouplerLatchSpeed, entry.variables);
-            inlineCouplerLockRadius = getFloatSafe(inline, "couplerLockRadius", inlineCouplerLockRadius, entry.variables);
+            inlineCouplerLatchSpeed = getFloatSafe(inline, "couplerLatchSpeed", inlineCouplerLatchSpeed, entry.expressionContext());
+            inlineCouplerLockRadius = getFloatSafe(inline, "couplerLockRadius", inlineCouplerLockRadius, entry.expressionContext());
         }
 
         String id = row.get(0).getAsString();
 
         // 提取原始 BeamNG 空间位置；$= 坐标由 evaluator 求值，未定义/非法 → null → 跳过该节点
-        Double rawX = parseNodeCoordinate(row.get(1), entry.variables);
-        Double rawY = parseNodeCoordinate(row.get(2), entry.variables);
-        Double rawZ = parseNodeCoordinate(row.get(3), entry.variables);
+        Double rawX = parseNodeCoordinate(row.get(1), entry.expressionContext());
+        Double rawY = parseNodeCoordinate(row.get(2), entry.expressionContext());
+        Double rawZ = parseNodeCoordinate(row.get(3), entry.expressionContext());
         if (rawX == null || rawY == null || rawZ == null) {
             System.err.println("⚠️ Failed to parse node coordinates, skipping: " + id);
             return null;
@@ -544,6 +574,11 @@ public class JBeamParser {
      */
     static void parseAdvancedCouplers(JsonObject part, Map<String, Double> variables,
                                       CouplerRegistry registry) {
+        parseAdvancedCouplers(part, JBeamExpressionEvaluator.contextOf(variables), registry);
+    }
+
+    static void parseAdvancedCouplers(JsonObject part, BeamExpressionContext context,
+                                      CouplerRegistry registry) {
         if (part == null || registry == null || !part.has("controller")
                 || !part.get("controller").isJsonArray()) {
             return;
@@ -558,14 +593,14 @@ public class JBeamParser {
             for (int i = 1; i < row.size(); i++) {
                 if (row.get(i).isJsonObject()) options = row.get(i).getAsJsonObject();
             }
-            String controllerName = getStringEvalSafe(options, "name", null, variables);
+            String controllerName = getStringEvalSafe(options, "name", null, context);
             if (controllerName == null || !part.has(controllerName)
                     || !part.get(controllerName).isJsonObject()) continue;
 
             JsonElement couplerNodes = part.getAsJsonObject(controllerName).get("couplerNodes");
             if (couplerNodes == null || !couplerNodes.isJsonArray()) continue;
             parseAdvancedCouplerRows(
-                    controllerName, couplerNodes.getAsJsonArray(), variables, registry);
+                    controllerName, couplerNodes.getAsJsonArray(), context, registry);
         }
     }
 
@@ -576,17 +611,17 @@ public class JBeamParser {
         for (JsonElement definition : definitions.getAsJsonArray()) {
             if (!definition.isJsonObject()) continue;
             JsonObject handle = definition.getAsJsonObject();
-            String node = getStringEvalSafe(handle, "node", "", entry.variables);
-            String group = getStringEvalSafe(handle, "group", null, entry.variables);
+            String node = getStringEvalSafe(handle, "node", "", entry.expressionContext());
+            String group = getStringEvalSafe(handle, "group", null, entry.expressionContext());
             if (group == null) continue;
             group = group.trim();
-            float radius = getFloatSafe(handle, "radius", 0.1f, entry.variables);
+            float radius = getFloatSafe(handle, "radius", 0.1f, entry.expressionContext());
             Integer index = vehicle.nodes.nameToIndex.get(node);
             if (index != null && vehicle.couplers.hasLatchGroup(group)
                     && Float.isFinite(radius) && radius > 0.0f) {
-                String pushFrom = getStringEvalSafe(handle, "pushFrom", null, entry.variables);
+                String pushFrom = getStringEvalSafe(handle, "pushFrom", null, entry.expressionContext());
                 Integer bodyNode = vehicle.nodes.nameToIndex.get(pushFrom);
-                float openSpeed = getFloatSafe(handle, "openSpeed", 0.0f, entry.variables);
+                float openSpeed = getFloatSafe(handle, "openSpeed", 0.0f, entry.expressionContext());
                 handles.add(new SoftBodyVehicle.LatchHandle(index, radius, group,
                         bodyNode == null ? -1 : bodyNode, Float.isFinite(openSpeed) ? openSpeed : 0.0f));
             }
@@ -594,7 +629,7 @@ public class JBeamParser {
     }
 
     private static void parseAdvancedCouplerRows(String controllerName, JsonArray rows,
-                                                 Map<String, Double> variables,
+                                                 BeamExpressionContext context,
                                                  CouplerRegistry registry) {
         Map<String, Integer> columns = new java.util.HashMap<>();
         boolean headerSeen = false;
@@ -613,14 +648,14 @@ public class JBeamParser {
             String node1 = advancedCellString(row, columns, "cid1");
             String node2 = advancedCellString(row, columns, "cid2");
             double strength = advancedCellDouble(
-                    row, columns, "autocouplingstrength", PhysicsWorld.KINDA_BIG_NUMBER, variables);
+                    row, columns, "autocouplingstrength", PhysicsWorld.KINDA_BIG_NUMBER, context);
             double lockRadius = advancedCellDouble(
-                    row, columns, "autocouplinglockradius", DEFAULT_COUPLER_LOCK_RADIUS, variables);
+                    row, columns, "autocouplinglockradius", DEFAULT_COUPLER_LOCK_RADIUS, context);
             double speed = advancedCellDouble(
-                    row, columns, "autocouplingspeed", DEFAULT_COUPLER_LATCH_SPEED, variables);
+                    row, columns, "autocouplingspeed", DEFAULT_COUPLER_LATCH_SPEED, context);
             // Some authored tables provide only the automatic capture range.
-            double captureRadius = advancedCellDouble(row, columns, "autocouplingradius", 0.0, variables);
-            double startRadius = advancedCellDouble(row, columns, "couplingstartradius", captureRadius, variables);
+            double captureRadius = advancedCellDouble(row, columns, "autocouplingradius", 0.0, context);
+            double startRadius = advancedCellDouble(row, columns, "couplingstartradius", captureRadius, context);
             String breakGroup = advancedCellString(row, columns, "breakgroup");
             registry.registerDirect(controllerName, node1, node2, startRadius,
                     speed, strength, lockRadius, breakGroup);
@@ -633,10 +668,10 @@ public class JBeamParser {
     }
 
     private static double advancedCellDouble(JsonArray row, Map<String, Integer> columns, String name,
-                                             double defaultValue, Map<String, Double> variables) {
+                                             double defaultValue, BeamExpressionContext context) {
         Integer index = columns.get(name);
         return index == null || index < 0 || index >= row.size()
-                ? defaultValue : getDoubleCell(row.get(index), defaultValue, variables);
+                ? defaultValue : getDoubleCell(row.get(index), defaultValue, context);
     }
 
     // --- 2. Beam Parsing ---
@@ -708,48 +743,48 @@ public class JBeamParser {
                     else if (bt.equals("|ANISOTROPIC")) currentType = BeamContainer.BEAM_ANISOTROPIC;
                 }
 
-                currentPrecomp = getScopedBeamFloat(modifier, "beamPrecompression", currentPrecomp, 1.0f, entry.variables);
-                currentPrecompRange = getScopedBeamFloat(modifier, "precompressionRange", currentPrecompRange, 0.0f, entry.variables);
+                currentPrecomp = getScopedBeamFloat(modifier, "beamPrecompression", currentPrecomp, 1.0f, entry.expressionContext());
+                currentPrecompRange = getScopedBeamFloat(modifier, "precompressionRange", currentPrecompRange, 0.0f, entry.expressionContext());
                 currentPrecompRangeDefined = getScopedBeamDefined(modifier, "precompressionRange", currentPrecompRangeDefined);
-                currentPrecompTime = getScopedBeamFloat(modifier, "beamPrecompressionTime", currentPrecompTime, 0.0f, entry.variables);
-                currentSpring = getScopedBeamFloat(modifier, "beamSpring", currentSpring, DEFAULT_BEAM_SPRING, entry.variables);
-                currentDamp = getScopedBeamFloat(modifier, "beamDamp", currentDamp, DEFAULT_BEAM_DAMP, entry.variables);
-                currentDampCutoffHz = getScopedBeamFloat(modifier, "dampCutoffHz", currentDampCutoffHz, -1.0f, entry.variables);
-                currentDeform = getScopedBeamFloat(modifier, "beamDeform", currentDeform, DEFAULT_BEAM_DEFORM, entry.variables);
-                currentStrength = getScopedBeamFloat(modifier, "beamStrength", currentStrength, DEFAULT_BEAM_STRENGTH, entry.variables);
-                currentDeformLimitStress = getScopedBeamFloat(modifier, "deformLimitStress", currentDeformLimitStress, Float.MAX_VALUE, entry.variables);
-                currentCompression = getScopedBeamFloat(modifier, "deformLimit", currentCompression, Float.MAX_VALUE, entry.variables);
-                currentExpansion = getScopedBeamFloat(modifier, "deformLimitExpansion", currentExpansion, Float.NaN, entry.variables);
+                currentPrecompTime = getScopedBeamFloat(modifier, "beamPrecompressionTime", currentPrecompTime, 0.0f, entry.expressionContext());
+                currentSpring = getScopedBeamFloat(modifier, "beamSpring", currentSpring, DEFAULT_BEAM_SPRING, entry.expressionContext());
+                currentDamp = getScopedBeamFloat(modifier, "beamDamp", currentDamp, DEFAULT_BEAM_DAMP, entry.expressionContext());
+                currentDampCutoffHz = getScopedBeamFloat(modifier, "dampCutoffHz", currentDampCutoffHz, -1.0f, entry.expressionContext());
+                currentDeform = getScopedBeamFloat(modifier, "beamDeform", currentDeform, DEFAULT_BEAM_DEFORM, entry.expressionContext());
+                currentStrength = getScopedBeamFloat(modifier, "beamStrength", currentStrength, DEFAULT_BEAM_STRENGTH, entry.expressionContext());
+                currentDeformLimitStress = getScopedBeamFloat(modifier, "deformLimitStress", currentDeformLimitStress, Float.MAX_VALUE, entry.expressionContext());
+                currentCompression = getScopedBeamFloat(modifier, "deformLimit", currentCompression, Float.MAX_VALUE, entry.expressionContext());
+                currentExpansion = getScopedBeamFloat(modifier, "deformLimitExpansion", currentExpansion, Float.NaN, entry.expressionContext());
 
-                currentShortBound = getScopedBeamFloat(modifier, "beamShortBound", currentShortBound, 1.0f, entry.variables);
-                currentLongBound = getScopedBeamFloat(modifier, "beamLongBound", currentLongBound, 1.0f, entry.variables);
-                currentShortBoundRange = getScopedBeamFloat(modifier, "shortBoundRange", currentShortBoundRange, -1.0f, entry.variables);
-                currentLongBoundRange = getScopedBeamFloat(modifier, "longBoundRange", currentLongBoundRange, -1.0f, entry.variables);
-                currentBoundZone = getScopedBeamFloat(modifier, "boundZone", currentBoundZone, DEFAULT_BEAM_BOUND_ZONE, entry.variables);
-                currentLimitSpring = getScopedBeamFloat(modifier, "beamLimitSpring", currentLimitSpring, DEFAULT_BEAM_LIMIT_SPRING, entry.variables);
-                currentLimitDamp = getScopedBeamFloat(modifier, "beamLimitDamp", currentLimitDamp, DEFAULT_BEAM_LIMIT_DAMP, entry.variables);
-                currentLimitDampRebound = getScopedBeamFloat(modifier, "beamLimitDampRebound", currentLimitDampRebound, DEFAULT_BEAM_LIMIT_DAMP_REBOUND, entry.variables);
+                currentShortBound = getScopedBeamFloat(modifier, "beamShortBound", currentShortBound, 1.0f, entry.expressionContext());
+                currentLongBound = getScopedBeamFloat(modifier, "beamLongBound", currentLongBound, 1.0f, entry.expressionContext());
+                currentShortBoundRange = getScopedBeamFloat(modifier, "shortBoundRange", currentShortBoundRange, -1.0f, entry.expressionContext());
+                currentLongBoundRange = getScopedBeamFloat(modifier, "longBoundRange", currentLongBoundRange, -1.0f, entry.expressionContext());
+                currentBoundZone = getScopedBeamFloat(modifier, "boundZone", currentBoundZone, DEFAULT_BEAM_BOUND_ZONE, entry.expressionContext());
+                currentLimitSpring = getScopedBeamFloat(modifier, "beamLimitSpring", currentLimitSpring, DEFAULT_BEAM_LIMIT_SPRING, entry.expressionContext());
+                currentLimitDamp = getScopedBeamFloat(modifier, "beamLimitDamp", currentLimitDamp, DEFAULT_BEAM_LIMIT_DAMP, entry.expressionContext());
+                currentLimitDampRebound = getScopedBeamFloat(modifier, "beamLimitDampRebound", currentLimitDampRebound, DEFAULT_BEAM_LIMIT_DAMP_REBOUND, entry.expressionContext());
 
-                currentDampVelSplit = getScopedBeamFloat(modifier, "beamDampVelocitySplit", currentDampVelSplit, -1.0f, entry.variables);
-                currentDampVelSplitRebound = getScopedBeamFloat(modifier, "beamDampVelocitySplitRebound", currentDampVelSplitRebound, -1.0f, entry.variables);
-                currentDampFast = getScopedBeamFloat(modifier, "beamDampFast", currentDampFast, -1.0f, entry.variables);
-                currentDampRebound = getScopedBeamFloat(modifier, "beamDampRebound", currentDampRebound, -1.0f, entry.variables);
-                currentDampReboundFast = getScopedBeamFloat(modifier, "beamDampReboundFast", currentDampReboundFast, -1.0f, entry.variables);
+                currentDampVelSplit = getScopedBeamFloat(modifier, "beamDampVelocitySplit", currentDampVelSplit, -1.0f, entry.expressionContext());
+                currentDampVelSplitRebound = getScopedBeamFloat(modifier, "beamDampVelocitySplitRebound", currentDampVelSplitRebound, -1.0f, entry.expressionContext());
+                currentDampFast = getScopedBeamFloat(modifier, "beamDampFast", currentDampFast, -1.0f, entry.expressionContext());
+                currentDampRebound = getScopedBeamFloat(modifier, "beamDampRebound", currentDampRebound, -1.0f, entry.expressionContext());
+                currentDampReboundFast = getScopedBeamFloat(modifier, "beamDampReboundFast", currentDampReboundFast, -1.0f, entry.expressionContext());
 
-                currentSpringExpansion = getFloatSafe(modifier, "springExpansion", currentSpringExpansion, entry.variables);
-                currentDampExpansion = getFloatSafe(modifier, "dampExpansion", currentDampExpansion, entry.variables);
-                currentTransitionZone = getFloatSafe(modifier, "transitionZone", currentTransitionZone, entry.variables);
-                currentName = getStringEvalSafe(modifier, "name", currentName, entry.variables);
+                currentSpringExpansion = getFloatSafe(modifier, "springExpansion", currentSpringExpansion, entry.expressionContext());
+                currentDampExpansion = getFloatSafe(modifier, "dampExpansion", currentDampExpansion, entry.expressionContext());
+                currentTransitionZone = getFloatSafe(modifier, "transitionZone", currentTransitionZone, entry.expressionContext());
+                currentName = getStringEvalSafe(modifier, "name", currentName, entry.expressionContext());
 
                 if (modifier.has("breakGroup")) {
-                    currentBreakGroups = parseGroups(modifier.get("breakGroup"), entry.variables);
+                    currentBreakGroups = parseGroups(modifier.get("breakGroup"), entry.expressionContext());
                     currentBreakGroupType = getIntSafe(modifier, "breakGroupType", currentBreakGroupType);
                 }
                 if (modifier.has("deformGroup")) {
-                    currentDeformGroups = parseGroups(modifier.get("deformGroup"), entry.variables);
+                    currentDeformGroups = parseGroups(modifier.get("deformGroup"), entry.expressionContext());
                 }
                 currentDeformationTriggerRatio = getFloatSafe(
-                        modifier, "deformationTriggerRatio", currentDeformationTriggerRatio, entry.variables);
+                        modifier, "deformationTriggerRatio", currentDeformationTriggerRatio, entry.expressionContext());
                 currentDisableTriangleBreaking = getBooleanSafe(
                         modifier, "disableTriangleBreaking", currentDisableTriangleBreaking);
                 continue;
@@ -792,47 +827,47 @@ public class JBeamParser {
                             mergeJsonObjectsRecursive(rowProperties, inline);
                         }
 
-                        inlineSpring = getScopedBeamFloat(inline, "beamSpring", inlineSpring, DEFAULT_BEAM_SPRING, entry.variables);
-                        inlineDamp = getScopedBeamFloat(inline, "beamDamp", inlineDamp, DEFAULT_BEAM_DAMP, entry.variables);
-                        inlineDampCutoffHz = getScopedBeamFloat(inline, "dampCutoffHz", inlineDampCutoffHz, -1.0f, entry.variables);
-                        inlineDeform = getScopedBeamFloat(inline, "beamDeform", inlineDeform, DEFAULT_BEAM_DEFORM, entry.variables);
-                        inlineStrength = getScopedBeamFloat(inline, "beamStrength", inlineStrength, DEFAULT_BEAM_STRENGTH, entry.variables);
-                        inlineDeformLimitStress = getScopedBeamFloat(inline, "deformLimitStress", inlineDeformLimitStress, Float.MAX_VALUE, entry.variables);
-                        compression = getScopedBeamFloat(inline, "deformLimit", compression, Float.MAX_VALUE, entry.variables);
-                        expansion = getScopedBeamFloat(inline, "deformLimitExpansion", expansion, Float.NaN, entry.variables);
-                        inlinePrecomp = getScopedBeamFloat(inline, "beamPrecompression", inlinePrecomp, 1.0f, entry.variables);
-                        inlinePrecompRange = getScopedBeamFloat(inline, "precompressionRange", inlinePrecompRange, 0.0f, entry.variables);
+                        inlineSpring = getScopedBeamFloat(inline, "beamSpring", inlineSpring, DEFAULT_BEAM_SPRING, entry.expressionContext());
+                        inlineDamp = getScopedBeamFloat(inline, "beamDamp", inlineDamp, DEFAULT_BEAM_DAMP, entry.expressionContext());
+                        inlineDampCutoffHz = getScopedBeamFloat(inline, "dampCutoffHz", inlineDampCutoffHz, -1.0f, entry.expressionContext());
+                        inlineDeform = getScopedBeamFloat(inline, "beamDeform", inlineDeform, DEFAULT_BEAM_DEFORM, entry.expressionContext());
+                        inlineStrength = getScopedBeamFloat(inline, "beamStrength", inlineStrength, DEFAULT_BEAM_STRENGTH, entry.expressionContext());
+                        inlineDeformLimitStress = getScopedBeamFloat(inline, "deformLimitStress", inlineDeformLimitStress, Float.MAX_VALUE, entry.expressionContext());
+                        compression = getScopedBeamFloat(inline, "deformLimit", compression, Float.MAX_VALUE, entry.expressionContext());
+                        expansion = getScopedBeamFloat(inline, "deformLimitExpansion", expansion, Float.NaN, entry.expressionContext());
+                        inlinePrecomp = getScopedBeamFloat(inline, "beamPrecompression", inlinePrecomp, 1.0f, entry.expressionContext());
+                        inlinePrecompRange = getScopedBeamFloat(inline, "precompressionRange", inlinePrecompRange, 0.0f, entry.expressionContext());
                         inlinePrecompRangeDefined = getScopedBeamDefined(inline, "precompressionRange", inlinePrecompRangeDefined);
-                        inlinePrecompTime = getScopedBeamFloat(inline, "beamPrecompressionTime", inlinePrecompTime, 0.0f, entry.variables);
+                        inlinePrecompTime = getScopedBeamFloat(inline, "beamPrecompressionTime", inlinePrecompTime, 0.0f, entry.expressionContext());
 
-                        inlineShortBound = getScopedBeamFloat(inline, "beamShortBound", inlineShortBound, 1.0f, entry.variables);
-                        inlineLongBound = getScopedBeamFloat(inline, "beamLongBound", inlineLongBound, 1.0f, entry.variables);
-                        inlineShortBoundRange = getScopedBeamFloat(inline, "shortBoundRange", inlineShortBoundRange, -1.0f, entry.variables);
-                        inlineLongBoundRange = getScopedBeamFloat(inline, "longBoundRange", inlineLongBoundRange, -1.0f, entry.variables);
-                        inlineBoundZone = getScopedBeamFloat(inline, "boundZone", inlineBoundZone, DEFAULT_BEAM_BOUND_ZONE, entry.variables);
-                        inlineLimitS = getScopedBeamFloat(inline, "beamLimitSpring", inlineLimitS, DEFAULT_BEAM_LIMIT_SPRING, entry.variables);
-                        inlineLimitD = getScopedBeamFloat(inline, "beamLimitDamp", inlineLimitD, DEFAULT_BEAM_LIMIT_DAMP, entry.variables);
-                        inlineLimitDRebound = getScopedBeamFloat(inline, "beamLimitDampRebound", inlineLimitDRebound, DEFAULT_BEAM_LIMIT_DAMP_REBOUND, entry.variables);
+                        inlineShortBound = getScopedBeamFloat(inline, "beamShortBound", inlineShortBound, 1.0f, entry.expressionContext());
+                        inlineLongBound = getScopedBeamFloat(inline, "beamLongBound", inlineLongBound, 1.0f, entry.expressionContext());
+                        inlineShortBoundRange = getScopedBeamFloat(inline, "shortBoundRange", inlineShortBoundRange, -1.0f, entry.expressionContext());
+                        inlineLongBoundRange = getScopedBeamFloat(inline, "longBoundRange", inlineLongBoundRange, -1.0f, entry.expressionContext());
+                        inlineBoundZone = getScopedBeamFloat(inline, "boundZone", inlineBoundZone, DEFAULT_BEAM_BOUND_ZONE, entry.expressionContext());
+                        inlineLimitS = getScopedBeamFloat(inline, "beamLimitSpring", inlineLimitS, DEFAULT_BEAM_LIMIT_SPRING, entry.expressionContext());
+                        inlineLimitD = getScopedBeamFloat(inline, "beamLimitDamp", inlineLimitD, DEFAULT_BEAM_LIMIT_DAMP, entry.expressionContext());
+                        inlineLimitDRebound = getScopedBeamFloat(inline, "beamLimitDampRebound", inlineLimitDRebound, DEFAULT_BEAM_LIMIT_DAMP_REBOUND, entry.expressionContext());
 
-                        inlineDampVelSplit = getScopedBeamFloat(inline, "beamDampVelocitySplit", inlineDampVelSplit, -1.0f, entry.variables);
-                        inlineDampVelSplitRebound = getScopedBeamFloat(inline, "beamDampVelocitySplitRebound", inlineDampVelSplitRebound, -1.0f, entry.variables);
-                        inlineDampFast = getScopedBeamFloat(inline, "beamDampFast", inlineDampFast, -1.0f, entry.variables);
-                        inlineDampRebound = getScopedBeamFloat(inline, "beamDampRebound", inlineDampRebound, -1.0f, entry.variables);
-                        inlineDampReboundFast = getScopedBeamFloat(inline, "beamDampReboundFast", inlineDampReboundFast, -1.0f, entry.variables);
+                        inlineDampVelSplit = getScopedBeamFloat(inline, "beamDampVelocitySplit", inlineDampVelSplit, -1.0f, entry.expressionContext());
+                        inlineDampVelSplitRebound = getScopedBeamFloat(inline, "beamDampVelocitySplitRebound", inlineDampVelSplitRebound, -1.0f, entry.expressionContext());
+                        inlineDampFast = getScopedBeamFloat(inline, "beamDampFast", inlineDampFast, -1.0f, entry.expressionContext());
+                        inlineDampRebound = getScopedBeamFloat(inline, "beamDampRebound", inlineDampRebound, -1.0f, entry.expressionContext());
+                        inlineDampReboundFast = getScopedBeamFloat(inline, "beamDampReboundFast", inlineDampReboundFast, -1.0f, entry.expressionContext());
 
-                        inlineSpringExpansion = getFloatSafe(inline, "springExpansion", inlineSpringExpansion, entry.variables);
-                        inlineDampExpansion = getFloatSafe(inline, "dampExpansion", inlineDampExpansion, entry.variables);
-                        inlineTransitionZone = getFloatSafe(inline, "transitionZone", inlineTransitionZone, entry.variables);
+                        inlineSpringExpansion = getFloatSafe(inline, "springExpansion", inlineSpringExpansion, entry.expressionContext());
+                        inlineDampExpansion = getFloatSafe(inline, "dampExpansion", inlineDampExpansion, entry.expressionContext());
+                        inlineTransitionZone = getFloatSafe(inline, "transitionZone", inlineTransitionZone, entry.expressionContext());
 
                         if (inline.has("breakGroup")) {
-                            inlineBreakGroups = parseGroups(inline.get("breakGroup"), entry.variables);
+                            inlineBreakGroups = parseGroups(inline.get("breakGroup"), entry.expressionContext());
                             inlineBreakGroupType = getIntSafe(inline, "breakGroupType", inlineBreakGroupType);
                         }
                         if (inline.has("deformGroup")) {
-                            inlineDeformGroups = parseGroups(inline.get("deformGroup"), entry.variables);
+                            inlineDeformGroups = parseGroups(inline.get("deformGroup"), entry.expressionContext());
                         }
                         inlineDeformationTriggerRatio = getFloatSafe(
-                                inline, "deformationTriggerRatio", inlineDeformationTriggerRatio, entry.variables);
+                                inline, "deformationTriggerRatio", inlineDeformationTriggerRatio, entry.expressionContext());
                         inlineDisableTriangleBreaking = getBooleanSafe(
                                 inline, "disableTriangleBreaking", inlineDisableTriangleBreaking);
 
@@ -845,7 +880,7 @@ public class JBeamParser {
                             else if (bt.equals("|HYDRO")) inlineType = BeamContainer.BEAM_HYDRO;
                             else if (bt.equals("|ANISOTROPIC")) inlineType = BeamContainer.BEAM_ANISOTROPIC;
                         }
-                        inlineName = getStringEvalSafe(inline, "name", inlineName, entry.variables);
+                        inlineName = getStringEvalSafe(inline, "name", inlineName, entry.expressionContext());
                         inlineId3 = getStringSafe(inline, "id3:", null);
                     }
 
@@ -866,7 +901,7 @@ public class JBeamParser {
                     // Resolve inheritance after inline overrides, including an explicit empty reset.
                     if (Float.isNaN(expansion)) expansion = compression;
                     if (hydroSection) {
-                        vehicle.addHydro(buildHydroSpec(beamSpec, rowProperties, entry.variables), compression, expansion);
+                        vehicle.addHydro(buildHydroSpec(beamSpec, rowProperties, entry.expressionContext()), compression, expansion);
                     } else {
                         vehicle.addBeam(beamSpec, compression, expansion);
                     }
@@ -877,7 +912,12 @@ public class JBeamParser {
 
     static PhysicsSpecs.HydroSpec buildHydroSpec(PhysicsSpecs.BeamSpec beam, JsonObject properties,
                                                   Map<String, Double> variables) {
-        HydroControlValues control = buildHydroControl(properties, variables, 1.0f, 1.0f, 2.0f);
+        return buildHydroSpec(beam, properties, JBeamExpressionEvaluator.contextOf(variables));
+    }
+
+    static PhysicsSpecs.HydroSpec buildHydroSpec(PhysicsSpecs.BeamSpec beam, JsonObject properties,
+                                                  BeamExpressionContext context) {
+        HydroControlValues control = buildHydroControl(properties, context, 1.0f, 1.0f, 2.0f);
 
         return new PhysicsSpecs.HydroSpec(
                 beam,
@@ -899,7 +939,7 @@ public class JBeamParser {
                     currentCollision = !modifier.get("triangleType").getAsString().equals("NONCOLLIDABLE");
                 }
                 if (modifier.has("breakGroup")) {
-                    currentBreakGroups = parseGroups(modifier.get("breakGroup"), entry.variables);
+                    currentBreakGroups = parseGroups(modifier.get("breakGroup"), entry.expressionContext());
                 }
                 continue;
             }
@@ -915,7 +955,7 @@ public class JBeamParser {
                             inlineCollision = !inline.get("triangleType").getAsString().equals("NONCOLLIDABLE");
                         }
                         if (inline.has("breakGroup")) {
-                            inlineBreakGroups = parseGroups(inline.get("breakGroup"), entry.variables);
+                            inlineBreakGroups = parseGroups(inline.get("breakGroup"), entry.expressionContext());
                         }
                     }
                     vehicle.addTriangle(new PhysicsSpecs.TriangleSpec(
@@ -960,8 +1000,8 @@ public class JBeamParser {
                     if (row.get(row.size() - 1).isJsonObject()) {
                         mergeJsonObjectsRecursive(properties, row.get(row.size() - 1).getAsJsonObject());
                     }
-                    float spring = getFloatSafe(properties, "spring", 0.0f, entry.variables);
-                    float damp = getFloatSafe(properties, "damp", 0.0f, entry.variables);
+                    float spring = getFloatSafe(properties, "spring", 0.0f, entry.expressionContext());
+                    float damp = getFloatSafe(properties, "damp", 0.0f, entry.expressionContext());
                     PhysicsSpecs.TorsionBarSpec torsionBar = new PhysicsSpecs.TorsionBarSpec(
                             row.get(0).getAsString(),
                             row.get(1).getAsString(),
@@ -969,17 +1009,17 @@ public class JBeamParser {
                             row.get(3).getAsString(),
                             spring,
                             damp,
-                            getFloatSafe(properties, "spring2", spring, entry.variables),
-                            getFloatSafe(properties, "damp2", damp, entry.variables),
-                            getFloatSafe(properties, "deform", PhysicsWorld.KINDA_BIG_NUMBER, entry.variables),
-                            getFloatSafe(properties, "strength", PhysicsWorld.KINDA_BIG_NUMBER, entry.variables),
-                            getFloatSafe(properties, "precompressionAngle", 0.0f, entry.variables),
+                            getFloatSafe(properties, "spring2", spring, entry.expressionContext()),
+                            getFloatSafe(properties, "damp2", damp, entry.expressionContext()),
+                            getFloatSafe(properties, "deform", PhysicsWorld.KINDA_BIG_NUMBER, entry.expressionContext()),
+                            getFloatSafe(properties, "strength", PhysicsWorld.KINDA_BIG_NUMBER, entry.expressionContext()),
+                            getFloatSafe(properties, "precompressionAngle", 0.0f, entry.expressionContext()),
                             Math.max(0.0f, getFloatSafe(
-                                    properties, "precompressionTime", 0.0f, entry.variables))
+                                    properties, "precompressionTime", 0.0f, entry.expressionContext()))
                     );
                     if (hydroSection) {
                         HydroControlValues control = buildHydroControl(
-                                properties, entry.variables, 0.0f, -1.0f, 1.0f);
+                                properties, entry.expressionContext(), 0.0f, -1.0f, 1.0f);
                         vehicle.addTorsionHydro(new PhysicsSpecs.TorsionHydroSpec(
                                 torsionBar,
                                 control.inputSource, control.inLimit, control.outLimit, control.inputFactor,
@@ -995,7 +1035,7 @@ public class JBeamParser {
         }
     }
 
-    private static HydroControlValues buildHydroControl(JsonObject properties, Map<String, Double> variables,
+    private static HydroControlValues buildHydroControl(JsonObject properties, BeamExpressionContext variables,
                                                          float neutralOutput, float defaultInLimit,
                                                          float defaultOutLimit) {
         float inLimit = getFloatSafe(properties, "inLimit", defaultInLimit, variables);
@@ -1068,8 +1108,8 @@ public class JBeamParser {
             // 1. 全局修饰符（字典 {}）
             if (element.isJsonObject()) {
                 JsonObject modifier = element.getAsJsonObject();
-                currentSpring = getFloatSafe(modifier, "spring", currentSpring, entry.variables);
-                currentDamp = getFloatSafe(modifier, "damp", currentDamp, entry.variables);
+                currentSpring = getFloatSafe(modifier, "spring", currentSpring, entry.expressionContext());
+                currentDamp = getFloatSafe(modifier, "damp", currentDamp, entry.expressionContext());
                 continue;
             }
 
@@ -1090,8 +1130,8 @@ public class JBeamParser {
                     // 3. 行内修饰符（字典 {}），如 ["fh4r", "strut_FR", {"spring": 12000}]
                     if (row.get(row.size() - 1).isJsonObject()) {
                         JsonObject inline = row.get(row.size() - 1).getAsJsonObject();
-                        inlineSpring = getFloatSafe(inline, "spring", inlineSpring, entry.variables);
-                        inlineDamp = getFloatSafe(inline, "damp", inlineDamp, entry.variables);
+                        inlineSpring = getFloatSafe(inline, "spring", inlineSpring, entry.expressionContext());
+                        inlineDamp = getFloatSafe(inline, "damp", inlineDamp, entry.expressionContext());
                     }
                     // 4. 旧写法：按格子顺序读取
                     else if (row.size() > 5) {
@@ -1116,8 +1156,7 @@ public class JBeamParser {
 
     // --- 7. Flexbody Parsing ---
     public static void parseFlexbodies(JsonArray flexbodies, SoftBodyVehicle vehicle, String rootPartName, JBeamAssembler.PartEntry entry) {
-        parseFlexbodies(flexbodies, vehicle, rootPartName, entry,
-                JBeamExpressionEvaluator.contextOf(entry.variables));
+        parseFlexbodies(flexbodies, vehicle, rootPartName, entry, entry.expressionContext());
     }
 
     static void parseFlexbodies(
@@ -1137,7 +1176,7 @@ public class JBeamParser {
             if (element.isJsonObject()) {
                 JsonObject modifier = element.getAsJsonObject();
                 if (modifier.has("group")) {
-                    currentGroups = parseGroups(modifier.get("group"), entry.variables);
+                    currentGroups = parseGroups(modifier.get("group"), entry.expressionContext());
                 }
                 currentDeformGroup = getStringSafe(modifier, "deformGroup", currentDeformGroup);
                 currentDeformMaterialBase = getStringSafe(
@@ -1166,7 +1205,7 @@ public class JBeamParser {
                     if (row.size() >= 2 && !row.get(1).isJsonObject()) {
                         JsonElement groupElement = row.get(1);
                         // 无条件覆写：即便 JBeam 传入 ""，也会解析为空列表，对应 BeamNG 的清除 Group 指令。
-                        targetGroups = parseGroups(groupElement, entry.variables);
+                        targetGroups = parseGroups(groupElement, entry.expressionContext());
                     }
 
                     float px = 0, py = 0, pz = 0;
@@ -1181,21 +1220,21 @@ public class JBeamParser {
                         if (row.get(i).isJsonObject()) {
                             JsonObject trans = row.get(i).getAsJsonObject();
                             float[] pos = vectorValue(trans.get("pos"), expressionContext,
-                                    entry.variables, 0);
+                                    entry.expressionContext(), 0);
                             if (pos != null) {
                                 px = pos[0];
                                 py = pos[1];
                                 pz = pos[2];
                             }
                             float[] rot = vectorValue(trans.get("rot"), expressionContext,
-                                    entry.variables, 0);
+                                    entry.expressionContext(), 0);
                             if (rot != null) {
                                 rx = rot[0];
                                 ry = rot[1];
                                 rz = rot[2];
                             }
                             float[] scale = vectorValue(trans.get("scale"), expressionContext,
-                                    entry.variables, 1);
+                                    entry.expressionContext(), 1);
                             if (scale != null) {
                                 sx = scale[0];
                                 sy = scale[1];
@@ -1276,31 +1315,31 @@ public class JBeamParser {
 
             PhysicsSpecs.Vec3 baseRotation = propVector(
                     row, columns, "baserotation", 5, properties, "baseRotation",
-                    expressionContext, entry.variables, PhysicsSpecs.Vec3.ZERO);
+                    expressionContext, entry.expressionContext(), PhysicsSpecs.Vec3.ZERO);
             PhysicsSpecs.Vec3 rotation = propVector(
                     row, columns, "rotation", 6, properties, "rotation",
-                    expressionContext, entry.variables, PhysicsSpecs.Vec3.ZERO);
+                    expressionContext, entry.expressionContext(), PhysicsSpecs.Vec3.ZERO);
             PhysicsSpecs.Vec3 translation = propVector(
                     row, columns, "translation", 7, properties, "translation",
-                    expressionContext, entry.variables, PhysicsSpecs.Vec3.ZERO);
+                    expressionContext, entry.expressionContext(), PhysicsSpecs.Vec3.ZERO);
 
             float min = propFloat(row, columns, "min", 8,
-                    getFloatSafe(properties, "min", 0.0f, entry.variables), entry.variables);
+                    getFloatSafe(properties, "min", 0.0f, entry.expressionContext()), entry.expressionContext());
             float max = propFloat(row, columns, "max", 9,
-                    getFloatSafe(properties, "max", 100.0f, entry.variables), entry.variables);
+                    getFloatSafe(properties, "max", 100.0f, entry.expressionContext()), entry.expressionContext());
             float offset = propFloat(row, columns, "offset", 10,
-                    getFloatSafe(properties, "offset", 0.0f, entry.variables), entry.variables);
+                    getFloatSafe(properties, "offset", 0.0f, entry.expressionContext()), entry.expressionContext());
             float multiplier = propFloat(row, columns, "multiplier", 11,
-                    getFloatSafe(properties, "multiplier", 1.0f, entry.variables), entry.variables);
+                    getFloatSafe(properties, "multiplier", 1.0f, entry.expressionContext()), entry.expressionContext());
 
             float[] localTranslation = vectorValue(properties.get("baseTranslation"),
-                    expressionContext, entry.variables, 0.0f);
+                    expressionContext, entry.expressionContext(), 0.0f);
             float[] globalRotation = vectorValue(properties.get("baseRotationGlobal"),
-                    expressionContext, entry.variables, 0.0f);
+                    expressionContext, entry.expressionContext(), 0.0f);
             JsonElement globalTranslationElement = firstPresent(properties,
                     "baseTranslationGlobal", "baseTranslationGlobalElastic", "baseTranslationGlobalRigid");
             float[] globalTranslation = vectorValue(globalTranslationElement,
-                    expressionContext, entry.variables, 0.0f);
+                    expressionContext, entry.expressionContext(), 0.0f);
             PhysicsSpecs.PropSpec spec = new PhysicsSpecs.PropSpec(
                     function == null ? "nop" : function,
                     meshName,
@@ -1341,7 +1380,7 @@ public class JBeamParser {
 
     private static float propFloat(JsonArray row, Map<String, Integer> columns,
                                    String column, int fallbackIndex, float defaultValue,
-                                   Map<String, Double> variables) {
+                                   BeamExpressionContext variables) {
         JsonElement cell = propCell(row, columns, column, fallbackIndex);
         return (float) getDoubleCell(cell, defaultValue, variables);
     }
@@ -1349,7 +1388,7 @@ public class JBeamParser {
     private static PhysicsSpecs.Vec3 propVector(
             JsonArray row, Map<String, Integer> columns, String column, int fallbackIndex,
             JsonObject properties, String propertyName, BeamExpressionContext expressionContext,
-            Map<String, Double> variables, PhysicsSpecs.Vec3 defaultValue) {
+            BeamExpressionContext variables, PhysicsSpecs.Vec3 defaultValue) {
         float[] value = vectorValue(propCell(row, columns, column, fallbackIndex),
                 expressionContext, variables, 0.0f);
         if (value == null) {
@@ -1379,7 +1418,7 @@ public class JBeamParser {
     private static float[] vectorValue(
             JsonElement raw,
             BeamExpressionContext expressionContext,
-            Map<String, Double> variables,
+            BeamExpressionContext variables,
             float defaultValue) {
         if (raw == null || raw.isJsonNull()) {
             return null;

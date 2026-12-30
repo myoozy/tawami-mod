@@ -42,7 +42,7 @@ public final class JBeamPressureWheelsParser {
             }
             // All row dictionaries have row scope, including an abbreviated row's final cell.
             for (JsonElement cell : row) if (cell.isJsonObject()) overlay(values, cell.getAsJsonObject());
-            Fields fields = new Fields(values, entry.variables);
+            Fields fields = new Fields(values, entry.expressionContext());
             if (fields.bool("disable", false)) continue;
             PreparedWheel prepared = prepare(fields, vehicle);
             if (prepared == null) continue;
@@ -83,7 +83,7 @@ public final class JBeamPressureWheelsParser {
     static PreparedWheel prepare(JsonObject input, SoftBodyVehicle vehicle, Map<String, Double> variables) {
         JsonObject canonical = new JsonObject();
         overlay(canonical, input);
-        return prepare(new Fields(canonical, variables), vehicle);
+        return prepare(new Fields(canonical, BeamExpressionContext.ofVariables(variables)), vehicle);
     }
 
     private static PreparedWheel prepare(Fields f, SoftBodyVehicle vehicle) {
@@ -187,7 +187,7 @@ public final class JBeamPressureWheelsParser {
 
     private record Beam(double spring, double damp, double deform, double strength) {}
 
-    private record Fields(JsonObject json, Map<String, Double> variables) {
+    private record Fields(JsonObject json, BeamExpressionContext context) {
         Object value(String name) {
             JsonElement cell = json.get(name);
             if (cell == null || !cell.isJsonPrimitive()) return null;
@@ -196,7 +196,7 @@ public final class JBeamPressureWheelsParser {
             if (p.isNumber()) return p.getAsDouble();
             String text = p.getAsString();
             if (text.startsWith("$")) {
-                var result = JBeamExpressionEvaluator.evaluate(text, JBeamExpressionEvaluator.contextOf(variables));
+                var result = JBeamExpressionEvaluator.evaluate(text, context);
                 return result.ok() ? result.value() : null;
             }
             return text.isEmpty() ? null : text;
