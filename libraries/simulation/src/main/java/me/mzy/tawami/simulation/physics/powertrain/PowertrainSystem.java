@@ -36,6 +36,8 @@ public final class PowertrainSystem implements PowertrainControlPort {
     private boolean starter;
     private volatile String diagnostic = "no powertrain data";
     private List<String> configurationDiagnostics = List.of();
+    private volatile List<String> fallbackDiagnostics = List.of();
+    private BaselinePowertrainCompiler.CompilePolicy compilePolicy = BaselinePowertrainCompiler.CompilePolicy.DIAGNOSED_FALLBACK;
     private final PowertrainTelemetry telemetry = new PowertrainTelemetry();
 
     public PowertrainSystem(SoftBodyVehicle vehicle) {
@@ -68,9 +70,13 @@ public final class PowertrainSystem implements PowertrainControlPort {
         vehicleController = new LinkedHashMap<>(values);
     }
 
+    public void setCompilePolicy(BaselinePowertrainCompiler.CompilePolicy policy) {
+        compilePolicy = Objects.requireNonNull(policy);
+    }
+
     public void finalizeSetup() {
         inputDevices = List.copyOf(pending);
-        Build build = BaselinePowertrainCompiler.compile(inputDevices, vehicle.wheels);
+        Build build = BaselinePowertrainCompiler.compile(inputDevices, vehicle.wheels, compilePolicy);
         pending.clear();
         List<PowertrainDriveUnit> ready = new ArrayList<>();
         List<String> issues = new ArrayList<>(build.diagnostics());
@@ -90,8 +96,12 @@ public final class PowertrainSystem implements PowertrainControlPort {
         for (Drive drive : build.drives()) if (!drive.engine().parameters().containsKey("starterTorque"))
             issues.add("Drive '" + drive.engine().name() + "': starter sized from inertia, losses and starterSpinupTime (Tawami policy)");
         configurationDiagnostics = List.copyOf(issues);
-        diagnostic = units.length + " mechanical drive(s)" + (issues.isEmpty() ? "" : "; " + issues.size() + " configuration notices (see log)");
+        fallbackDiagnostics = build.fallbacks();
+        diagnostic = units.length + " mechanical drive(s)"
+                + (fallbackDiagnostics.isEmpty() ? "" : "; " + fallbackDiagnostics.size() + " fallback(s)")
+                + (issues.isEmpty() ? "" : "; " + issues.size() + " configuration notices (see log)");
         System.out.println("[powertrain] " + units.length + " mechanical drive(s)");
+        for (String fb : fallbackDiagnostics) System.err.println("[powertrain][FALLBACK] " + fb);
         for (String issue : issues) System.out.println("[powertrain] " + issue);
         reset();
     }
@@ -371,12 +381,16 @@ public final class PowertrainSystem implements PowertrainControlPort {
         inputDevices = List.of();
         units = new PowertrainDriveUnit[0];
         configurationDiagnostics = List.of();
+        fallbackDiagnostics = List.of();
         diagnostic = "no powertrain data";
         reset();
     }
 
     public String diagnostic() { return diagnostic; }
     public List<String> configurationDiagnostics() { return configurationDiagnostics; }
+    public List<String> fallbackDiagnostics() { return fallbackDiagnostics; }
+    public boolean hasFallbacks() { return !fallbackDiagnostics.isEmpty(); }
+    public int fallbackCount() { return fallbackDiagnostics.size(); }
     /** Resolved setup declarations for local configuration inspection; never live mechanical state. */
     public List<Device> inputDevices() { return inputDevices; }
     @Override public int driveCount() { return units.length; }

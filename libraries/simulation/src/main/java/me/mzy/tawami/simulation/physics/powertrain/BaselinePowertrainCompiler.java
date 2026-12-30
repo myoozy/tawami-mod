@@ -29,6 +29,20 @@ import me.mzy.tawami.simulation.physics.powertrain.BaselinePowertrainConfig.*;
 public final class BaselinePowertrainCompiler {
     private BaselinePowertrainCompiler() {}
 
+    /**
+     * Controls whether non-fatal unmodeled features reject the drive (STRICT) or apply
+     * explicit, non-silent project fallbacks (DIAGNOSED_FALLBACK).
+     * Malformed numbers, cycles, missing wheels, port conflicts, and broken structure
+     * are always rejected under both policies.
+     */
+    public enum CompilePolicy {
+        STRICT,
+        DIAGNOSED_FALLBACK
+    }
+
+    /** Project fallback rotor inertia (kg*m^2) when an electricMotor omits inertia under DIAGNOSED_FALLBACK. */
+    static final double FALLBACK_MOTOR_INERTIA = 0.1;
+
     private static final Map<String, Set<String>> FIELDS = Map.ofEntries(
             Map.entry("electricMotor", Set.of("inertia", "maxRPM", "torque", "friction", "dynamicFriction")),
             Map.entry("combustionEngine", Set.of("inertia", "idleRPM", "maxRPM", "torque", "friction",
@@ -54,6 +68,54 @@ public final class BaselinePowertrainCompiler {
             Map.entry("wheel", Set.of("wheelName")));
 
     public static Build compile(List<Device> devices, WheelContainer wheels) {
+        return compile(devices, wheels, CompilePolicy.STRICT);
+    }
+
+    public static Build compile(List<Device> devices, WheelContainer wheels, CompilePolicy policy) {
+        CompilePolicy effectivePolicy = policy == null ? CompilePolicy.STRICT : policy;
+        List<String> fallbacks = new ArrayList<>();
+        if (effectivePolicy == CompilePolicy.DIAGNOSED_FALLBACK) {
+            devices = applyDeviceFallbacks(devices, fallbacks);
+        }
+        Build build = compileStrict(devices, wheels, effectivePolicy, fallbacks);
+        if (effectivePolicy == CompilePolicy.DIAGNOSED_FALLBACK && !fallbacks.isEmpty()) {
+            List<String> combined = new ArrayList<>(fallbacks);
+            combined.addAll(build.diagnostics());
+            return new Build(build.drives(), combined, fallbacks);
+        }
+        return build;
+    }
+
+    private static List<Device> applyDeviceFallbacks(List<Device> input, List<String> fallbacks) {
+        List<Device> adjusted = new ArrayList<>(input.size());
+        for (Device device : input) {
+            Map<String, Object> params = device.parameters();
+            Map<String, Object> next = null;
+            if ("electricMotor".equals(device.type()) && !params.containsKey("inertia")) {
+                next = new LinkedHashMap<>(params);
+                next.put("inertia", FALLBACK_MOTOR_INERTIA);
+                fallbacks.add("[fallback] " + device.name()
+                        + ": omitted electricMotor inertia defaulted to " + FALLBACK_MOTOR_INERTIA + " kg*m^2 (Tawami fallback policy)");
+            }
+            if ("differential".equals(device.type())) {
+                for (String key : List.of("diffType", "differentialType")) {
+                    Object raw = params.get(key);
+                    if (raw instanceof String mode && modeName(mode) == null) {
+                        if (next == null) next = new LinkedHashMap<>(params);
+                        next.put(key, "open");
+                        fallbacks.add("[fallback] " + device.name()
+                                + ": unsupported differential mode '" + mode + "' downgraded to open");
+                    }
+                }
+            }
+            adjusted.add(next == null ? device : new Device(device.type(), device.name(),
+                    device.inputName(), device.inputIndex(), next, device.inputNotices()));
+        }
+        return adjusted;
+    }
+
+    private static Build compileStrict(List<Device> devices, WheelContainer wheels,
+                                       CompilePolicy policy, List<String> fallbacks) {
         devices = devices.stream().map(d -> EngineAuxiliaryPolicy.naturallyAspirated(d).device()).toList();
         List<String> diagnostics = new ArrayList<>();
         Map<String, Device> names = new LinkedHashMap<>();
@@ -62,7 +124,7 @@ public final class BaselinePowertrainCompiler {
             if (device.name() == null || device.name().isBlank() || names.putIfAbsent(device.name(), device) != null)
                 diagnostics.add("Powertrain disabled: missing or duplicate device name '" + device.name() + "'. Give every device a unique name.");
         }
-        if (!diagnostics.isEmpty()) return new Build(List.of(), diagnostics);
+        if (!diagnostics.isEmpty()) return new Build(List.of(), diagnostics, fallbacks);
         Map<Device, List<Device>> children = new HashMap<>();
         Map<Device, List<Device>> neighbors = new HashMap<>();
         Map<Device, List<String>> errors = new HashMap<>();
@@ -84,28 +146,46 @@ public final class BaselinePowertrainCompiler {
             if (device.inputIndex() < 0) errors.get(device).add("inputIndex must be a nonnegative integer");
         }
         Set<Device> isolatedAuxiliaries = new HashSet<>();
-        for (Device device : devices) if (Set.of("compressor", "hydraulicPump").contains(device.type())) {
-            Device parent=names.get(device.inputName());
-            List<Device> siblings=parent==null?List.of():children.get(parent);
-            long portUses=siblings.stream().filter(s->s.inputIndex()==device.inputIndex()).count();
-            double declaredPorts=parent==null?1:number(parent,"numberOfOutputPorts",1);
-            int ports=Double.isFinite(declaredPorts)&&declaredPorts>=1&&declaredPorts<=Integer.MAX_VALUE
-                    && declaredPorts==Math.rint(declaredPorts)?(int)declaredPorts:0;
-            boolean valid=parent!=null && "combustionEngine".equals(parent.type())
-                    && device.inputIndex()>1 && device.inputIndex()<=ports && portUses==1
-                    && children.get(device).isEmpty() && errors.get(device).isEmpty();
-            if(valid) {
+        for (Device device : devices) {
+            boolean knownAux = Set.of("compressor", "hydraulicPump").contains(device.type());
+            boolean unknownAuxCandidate = !knownAux && policy == CompilePolicy.DIAGNOSED_FALLBACK
+                    && !FIELDS.containsKey(device.type())
+                    && device.parameters().keySet().stream().noneMatch(k -> k.startsWith("!"));
+            if (!knownAux && !unknownAuxCandidate) continue;
+            Device parent = names.get(device.inputName());
+            List<Device> siblings = parent == null ? List.of() : children.get(parent);
+            long portUses = siblings.stream().filter(s -> s.inputIndex() == device.inputIndex()).count();
+            double declaredPorts = parent == null ? 1 : number(parent, "numberOfOutputPorts", 1);
+            int ports = Double.isFinite(declaredPorts) && declaredPorts >= 1 && declaredPorts <= Integer.MAX_VALUE
+                    && declaredPorts == Math.rint(declaredPorts) ? (int) declaredPorts : 0;
+            boolean valid = parent != null && "combustionEngine".equals(parent.type())
+                    && device.inputIndex() > 1 && device.inputIndex() <= ports && portUses == 1
+                    && children.get(device).isEmpty()
+                    && (knownAux ? errors.get(device).isEmpty() : true);
+            if (valid) {
                 children.get(parent).remove(device);
-                neighbors.get(parent).remove(device); neighbors.get(device).remove(parent);
+                neighbors.get(parent).remove(device);
+                neighbors.get(device).remove(parent);
                 isolatedAuxiliaries.add(device);
                 if ("compressor".equals(device.type()))
-                    diagnostics.add(device.name()+": compressor attachment retained but not simulated; compressor load, compressed-air pressure and pneumatic brakes are not modeled");
-                else
-                    diagnostics.add(device.name()+": hydraulic pump attachment retained but not simulated; pump load, hydraulic pressure and connected actuators are not modeled");
-                for(String notice:device.inputNotices()) diagnostics.add(device.name()+": "+notice);
-                List<String> unmodeled=new ArrayList<>(); collectUnmodeled(device,children,unmodeled);
-                if(!unmodeled.isEmpty()) diagnostics.add(device.name()+": unmodeled accessory configuration retained: "+String.join("; ",unmodeled));
-            } else errors.get(device).add(device.type()+" attachment must be a valid terminal engine accessory on a uniquely occupied declared port >=2; unknown attachment topology disables the drive");
+                    diagnostics.add(device.name() + ": compressor attachment retained but not simulated; compressor load, compressed-air pressure and pneumatic brakes are not modeled");
+                else if ("hydraulicPump".equals(device.type()))
+                    diagnostics.add(device.name() + ": hydraulic pump attachment retained but not simulated; pump load, hydraulic pressure and connected actuators are not modeled");
+                else {
+                    String note = "[fallback] " + device.name() + ": unrecognized terminal engine accessory type '"
+                            + device.type() + "' isolated (not simulated)";
+                    fallbacks.add(note);
+                }
+                for (String notice : device.inputNotices()) diagnostics.add(device.name() + ": " + notice);
+                if (knownAux) {
+                    List<String> unmodeled = new ArrayList<>();
+                    collectUnmodeled(device, children, unmodeled);
+                    if (!unmodeled.isEmpty())
+                        diagnostics.add(device.name() + ": unmodeled accessory configuration retained: " + String.join("; ", unmodeled));
+                }
+            } else if (knownAux) {
+                errors.get(device).add(device.type() + " attachment must be a valid terminal engine accessory on a uniquely occupied declared port >=2; unknown attachment topology disables the drive");
+            }
         }
         List<Drive> candidates = new ArrayList<>();
         Set<Device> seen = new HashSet<>();
@@ -191,17 +271,33 @@ public final class BaselinePowertrainCompiler {
             boolean allDryBranch = !couplings.isEmpty() && couplings.stream().allMatch(c -> c.split()
                     ? "locked".equals(c.device().parameters().get("splitType"))
                     : Set.of("dually", "locked", "activeLock").contains(differentialMode(c.device())));
+            boolean hydraulicNonDryMulti = clutch != null && "torqueConverter".equals(clutch.type())
+                    && ((couplings.size() > 1 && !allDryBranch) || hasBranchLsd);
+            boolean hasNonlinearBranchViscous = couplings.stream().anyMatch(c -> !c.split() && !c.leafAxle()
+                    && "viscous".equals(differentialMode(c.device()))
+                    && number(c.device(), "viscousExponent", 1) != 1);
+            boolean hasAxleViscous = couplings.stream().anyMatch(c -> c.leafAxle()
+                    && "viscous".equals(differentialMode(c.device())));
+
+            if (failures.isEmpty() && policy == CompilePolicy.DIAGNOSED_FALLBACK
+                    && (hydraulicNonDryMulti || (hasNonlinearBranchViscous && couplings.size() > 1)
+                    || (hasAxleViscous && couplings.size() > 1))) {
+                List<Device> downgraded = downgradeUnsupportedCouplings(component, couplings,
+                        hydraulicNonDryMulti, hasNonlinearBranchViscous && couplings.size() > 1,
+                        hasAxleViscous && couplings.size() > 1, fallbacks);
+                if (downgraded != null) {
+                    Build retry = compileStrict(downgraded, wheels, CompilePolicy.STRICT, fallbacks);
+                    candidates.addAll(retry.drives());
+                    diagnostics.addAll(retry.diagnostics());
+                    continue;
+                }
+            }
             if (clutch != null && "torqueConverter".equals(clutch.type()) && couplings.size() > 1 && !allDryBranch)
                 failures.add("torqueConverter multi-coupling requires an open/locked carrier or locked splitshaft with finite dry axle locks");
             if (clutch != null && "torqueConverter".equals(clutch.type()) && hasBranchLsd)
                 failures.add("torqueConverter with central LSD is not integrated into the hydraulic solve");
-            boolean hasNonlinearBranchViscous = couplings.stream().anyMatch(c -> !c.split() && !c.leafAxle()
-                    && "viscous".equals(differentialMode(c.device()))
-                    && number(c.device(), "viscousExponent", 1) != 1);
             if (hasNonlinearBranchViscous && couplings.size() > 1)
                 failures.add("nonlinear central viscosity with axle couplings is not supported by the current joint solver");
-            boolean hasAxleViscous = couplings.stream().anyMatch(c -> c.leafAxle()
-                    && "viscous".equals(differentialMode(c.device())));
             if (hasAxleViscous && couplings.size() > 1)
                 failures.add("axle viscous differential is supported only as one standalone local coupling");
             if (lsd != null && failures.isEmpty()) {
@@ -374,7 +470,46 @@ public final class BaselinePowertrainCompiler {
             if (Set.of("frictionClutch","dctGearbox").contains(drive.clutch().type()) && !drive.clutch().parameters().containsKey("clutchTorque")) diagnostics.add("Drive '"
                     + drive.engine().name() + "': clutch capacity inferred from the authored peak engine torque (Tawami policy)");
         }
-        return new Build(result, diagnostics);
+        return new Build(result, diagnostics, fallbacks);
+    }
+
+    private static List<Device> downgradeUnsupportedCouplings(List<Device> component, List<CouplingLink> couplings,
+                                                              boolean hydraulicNonDryMulti, boolean nonlinearBranchMulti,
+                                                              boolean axleViscousMulti, List<String> fallbacks) {
+        Map<Device, Device> replacements = new HashMap<>();
+        for (CouplingLink c : couplings) {
+            Device d = c.device();
+            String mode = c.split() ? String.valueOf(d.parameters().get("splitType")) : differentialMode(d);
+            if (hydraulicNonDryMulti && !c.split() && Set.of("lsd", "viscous").contains(mode)) {
+                replacements.put(d, withOpenDiff(d));
+                fallbacks.add("[fallback] " + d.name()
+                        + ": torqueConverter downstream " + mode + " differential downgraded to open");
+            } else if (nonlinearBranchMulti && !c.split() && !c.leafAxle()
+                    && "viscous".equals(mode) && number(d, "viscousExponent", 1) != 1) {
+                Map<String, Object> next = new LinkedHashMap<>(d.parameters());
+                double exp = number(d, "viscousExponent", 1);
+                next.put("viscousExponent", 1.0);
+                replacements.put(d, new Device(d.type(), d.name(), d.inputName(), d.inputIndex(), next, d.inputNotices()));
+                fallbacks.add("[fallback] " + d.name()
+                        + ": nonlinear viscousExponent=" + exp + " downgraded to linear (1.0) for multi-channel coupling");
+            } else if (axleViscousMulti && c.leafAxle() && "viscous".equals(mode)) {
+                replacements.put(d, withOpenDiff(d));
+                fallbacks.add("[fallback] " + d.name()
+                        + ": viscous axle differential combined with other couplings downgraded to open");
+            }
+        }
+        if (replacements.isEmpty()) return null;
+        List<Device> rebuilt = new ArrayList<>(component.size());
+        for (Device d : component) rebuilt.add(replacements.getOrDefault(d, d));
+        return rebuilt;
+    }
+
+    private static Device withOpenDiff(Device d) {
+        Map<String, Object> next = new LinkedHashMap<>(d.parameters());
+        if (next.containsKey("diffType") || !next.containsKey("differentialType")) next.put("diffType", "open");
+        if (next.containsKey("differentialType")) next.put("differentialType", "open");
+        next.remove("diffTorqueSplit");
+        return new Device(d.type(), d.name(), d.inputName(), d.inputIndex(), next, d.inputNotices());
     }
 
     private static void collectInputNotices(Device device, Map<Device, List<Device>> children, List<String> result) {
