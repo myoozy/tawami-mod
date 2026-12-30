@@ -51,20 +51,7 @@ final class VehicleIslandStepper {
         }
         ElectricSnapshot[] electricSnapshots = preparedStep.electricSnapshots()
                 .toArray(new ElectricSnapshot[0]);
-
-        double internalForceMs = 0.0, refitMs = 0.0, candidateMs = 0.0;
-        double softMs = 0.0, envMs = 0.0;
-        double candidateParallelMs = 0.0, candidateMergeMs = 0.0;
-        int lastCandidateTaskCount = 0;
-        double refitNodeBoundsMs = 0.0, refitNodeChunkBoundsMs = 0.0, refitChunkSapMs = 0.0;
-        double refitLocalSapsMs = 0.0, refitTriangleBoundsMs = 0.0, refitMeshletBoundsMs = 0.0;
-        double refitLocalKeyFillMs = 0.0, refitLocalSortMs = 0.0, refitLocalPrefixMs = 0.0;
-        int lastSapHits = 0, lastCandidatesStored = 0, lastCandidatesDropped = 0;
-        int lastChunkPairTests = 0, lastChunkPairOverlaps = 0, lastChunkPairProductive = 0;
-        long lastFinePairTests = 0L;
-        int lastNodeChunkCount = 0, lastInflatedNodeChunkCount = 0;
-        int lastMeshletCount = 0, lastInflatedMeshletCount = 0;
-        double lastMaxNodeChunkInflation = 1.0, lastMaxMeshletInflation = 1.0;
+        StepTimingsCollector metrics = new StepTimingsCollector();
 
         // Pass 0: substep 0 internal forces + initial broadphase refit in parallel across all vehicles.
         long[] pass0InternalNs = detailedTimings ? new long[vehicleCount] : null;
@@ -83,48 +70,15 @@ final class VehicleIslandStepper {
             }
         });
         if (detailedTimings) {
-            internalForceMs += maxValue(pass0InternalNs) / 1_000_000.0;
-            refitMs += maxValue(pass0RefitNs) / 1_000_000.0;
+            metrics.internalForceMs += maxValue(pass0InternalNs) / 1_000_000.0;
+            metrics.refitMs += maxValue(pass0RefitNs) / 1_000_000.0;
         }
 
         for (int blockStart = 0; blockStart < subSteps; blockStart += BROADPHASE_RATE) {
             int blockEnd = Math.min(subSteps, blockStart + BROADPHASE_RATE);
 
-            int activeOffset = 0;
-            lastNodeChunkCount = 0;
-            lastInflatedNodeChunkCount = 0;
-            lastMeshletCount = 0;
-            lastInflatedMeshletCount = 0;
-            lastMaxNodeChunkInflation = 1.0;
-            lastMaxMeshletInflation = 1.0;
-            for (int i = 0; i < vehicleCount; i++) {
-                SoftBodyVehicle vehicle = activeVehicles.get(i);
-                if (vehicle.nodes.count > SoftBodyCollisionManager.MAX_GLOBAL_NODES - activeOffset) {
-                    throw new IllegalStateException("Total vehicle node count exceeds collision capacity "
-                            + SoftBodyCollisionManager.MAX_GLOBAL_NODES);
-                }
-                vehicle.globalNodeOffset = activeOffset;
-                activeOffset += vehicle.nodes.count;
-                if (detailedTimings) {
-                    refitNodeBoundsMs += vehicle.collisionChunks.refitNodeBoundsNanos / 1_000_000.0;
-                    refitNodeChunkBoundsMs += vehicle.collisionChunks.refitNodeChunkBoundsNanos / 1_000_000.0;
-                    refitChunkSapMs += vehicle.collisionChunks.refitChunkSapNanos / 1_000_000.0;
-                    refitLocalSapsMs += vehicle.collisionChunks.refitLocalSapsNanos / 1_000_000.0;
-                    refitLocalKeyFillMs += vehicle.collisionChunks.refitLocalKeyFillNanos / 1_000_000.0;
-                    refitLocalSortMs += vehicle.collisionChunks.refitLocalSortNanos / 1_000_000.0;
-                    refitLocalPrefixMs += vehicle.collisionChunks.refitLocalPrefixNanos / 1_000_000.0;
-                    refitTriangleBoundsMs += vehicle.collisionChunks.refitTriangleBoundsNanos / 1_000_000.0;
-                    refitMeshletBoundsMs += vehicle.collisionChunks.refitMeshletBoundsNanos / 1_000_000.0;
-                }
-                lastNodeChunkCount += vehicle.collisionChunks.regroupableNodeChunkCount();
-                lastInflatedNodeChunkCount += vehicle.collisionChunks.stretchedNodeChunkCount();
-                lastMeshletCount += vehicle.collisionChunks.regroupableMeshletCount();
-                lastInflatedMeshletCount += vehicle.collisionChunks.stretchedMeshletCount();
-                lastMaxNodeChunkInflation = Math.max(lastMaxNodeChunkInflation,
-                        vehicle.collisionChunks.maxNodeChunkSpanRatio());
-                lastMaxMeshletInflation = Math.max(lastMaxMeshletInflation,
-                        vehicle.collisionChunks.maxMeshletSpanRatio());
-            }
+            StepTimingsCollector.assignGlobalNodeOffsets(activeVehicles);
+            metrics.collectRefitMetrics(activeVehicles, detailedTimings);
 
             int islandCount = partitionIslands(activeVehicles);
             lastIslandCount = islandCount;
@@ -140,30 +94,14 @@ final class VehicleIslandStepper {
                                 bStart, bEnd, subSteps, dt, subDt, plasticRelaxation, detailedTimings));
             }
 
-            lastSapHits = 0;
-            lastCandidatesStored = 0;
-            lastCandidatesDropped = 0;
-            lastChunkPairTests = 0;
-            lastChunkPairOverlaps = 0;
-            lastChunkPairProductive = 0;
-            lastFinePairTests = 0L;
-            for (int i = 0; i < vehicleCount; i++) {
-                SoftBodyVehicle vehicle = activeVehicles.get(i);
-                lastSapHits += vehicle.collisionCandidateSapHits;
-                lastCandidatesStored += vehicle.collisionCandidateStored;
-                lastCandidatesDropped += vehicle.collisionCandidateDropped;
-                lastChunkPairTests += vehicle.collisionChunkPairTests;
-                lastChunkPairOverlaps += vehicle.collisionChunkPairOverlaps;
-                lastChunkPairProductive += vehicle.collisionChunkPairProductive;
-                lastFinePairTests += vehicle.collisionFinePairTests;
-            }
+            metrics.collectCandidateMetrics(activeVehicles);
 
             int blockTasks = 0;
             long maxInternal = 0L, maxRefit = 0L, maxCand = 0L, maxSoft = 0L, maxEnv = 0L;
             long maxCandParallel = 0L, maxCandMerge = 0L;
             for (int k = 0; k < islandCount; k++) {
                 IslandWorkspace ws = workspaces[k];
-                blockTasks += ws.lastCandidateTaskCount;
+                blockTasks += ws.candidateTaskRunner.lastTaskCount;
                 if (detailedTimings) {
                     if (ws.blockInternalNs > maxInternal) maxInternal = ws.blockInternalNs;
                     if (ws.blockRefitNs > maxRefit) maxRefit = ws.blockRefitNs;
@@ -174,26 +112,27 @@ final class VehicleIslandStepper {
                     if (ws.blockCandMergeNs > maxCandMerge) maxCandMerge = ws.blockCandMergeNs;
                 }
             }
-            lastCandidateTaskCount = blockTasks;
+            metrics.lastCandidateTaskCount = blockTasks;
             if (detailedTimings) {
-                internalForceMs += maxInternal / 1_000_000.0;
-                refitMs += maxRefit / 1_000_000.0;
-                candidateMs += maxCand / 1_000_000.0;
-                softMs += maxSoft / 1_000_000.0;
-                envMs += maxEnv / 1_000_000.0;
-                candidateParallelMs += maxCandParallel / 1_000_000.0;
-                candidateMergeMs += maxCandMerge / 1_000_000.0;
+                metrics.internalForceMs += maxInternal / 1_000_000.0;
+                metrics.refitMs += maxRefit / 1_000_000.0;
+                double candMs = maxCand / 1_000_000.0;
+                metrics.broadphaseCandidateMs += candMs;
+                metrics.candidateGenerationMs += candMs;
+                metrics.softCollisionMs += maxSoft / 1_000_000.0;
+                metrics.environmentMs += maxEnv / 1_000_000.0;
+                metrics.candidateParallelMs += maxCandParallel / 1_000_000.0;
+                metrics.candidateMergeMs += maxCandMerge / 1_000_000.0;
             }
         }
 
-        long narrowChecks = 0L, narrowAabbPassed = 0L, narrowResolved = 0L, narrowCertificateSkipped = 0L;
         long totalSnapshotNs = 0L;
         for (int i = 0; i < vehicleCount; i++) {
             IslandWorkspace ws = workspaces[i];
-            narrowChecks += ws.narrowChecks;
-            narrowAabbPassed += ws.narrowAabbPassed;
-            narrowResolved += ws.narrowResolved;
-            narrowCertificateSkipped += ws.narrowCertificateSkipped;
+            metrics.narrowChecks += ws.narrowChecks;
+            metrics.narrowAabbPassed += ws.narrowAabbPassed;
+            metrics.narrowResolved += ws.narrowResolved;
+            metrics.narrowCertificateSkipped += ws.narrowCertificateSkipped;
             totalSnapshotNs += ws.snapshotNs;
         }
 
@@ -204,50 +143,11 @@ final class VehicleIslandStepper {
             vehicle.sampleMotion(dt);
         });
         long t4 = detailedTimings ? System.nanoTime() : 0L;
-        double postUpdateMs = detailedTimings ? (t4 - t3) / 1_000_000.0 : 0.0;
-
-        double[] timings = new double[PhysicsWorld.TIMING_COUNT];
         if (detailedTimings) {
-            timings[2] = internalForceMs;
-            timings[3] = refitMs;
-            timings[4] = candidateMs;
-            timings[5] = softMs;
-            timings[6] = envMs;
-            timings[7] = postUpdateMs;
-            timings[PhysicsWorld.RENDER_SNAPSHOT_MS] = totalSnapshotNs / 1_000_000.0;
-            timings[9] = candidateMs;
-            timings[12] = 0.0;
-            timings[42] = refitNodeBoundsMs;
-            timings[43] = refitNodeChunkBoundsMs;
-            timings[44] = refitChunkSapMs;
-            timings[45] = refitLocalSapsMs;
-            timings[46] = refitTriangleBoundsMs;
-            timings[47] = refitMeshletBoundsMs;
-            timings[48] = refitLocalKeyFillMs;
-            timings[49] = refitLocalSortMs;
-            timings[50] = refitLocalPrefixMs;
-            timings[52] = candidateParallelMs;
-            timings[53] = candidateMergeMs;
+            metrics.postUpdateMs = (t4 - t3) / 1_000_000.0;
+            metrics.renderSnapshotMs = totalSnapshotNs / 1_000_000.0;
         }
-        timings[13] = lastSapHits;
-        timings[14] = lastCandidatesStored;
-        timings[15] = lastCandidatesDropped;
-        timings[16] = narrowChecks;
-        timings[17] = narrowAabbPassed;
-        timings[18] = narrowResolved;
-        timings[37] = narrowCertificateSkipped;
-        timings[38] = lastChunkPairTests;
-        timings[39] = lastChunkPairOverlaps;
-        timings[40] = lastFinePairTests;
-        timings[41] = lastChunkPairProductive;
-        timings[51] = lastCandidateTaskCount;
-        timings[54] = lastNodeChunkCount;
-        timings[55] = lastInflatedNodeChunkCount;
-        timings[56] = lastMaxNodeChunkInflation;
-        timings[57] = lastMeshletCount;
-        timings[58] = lastInflatedMeshletCount;
-        timings[59] = lastMaxMeshletInflation;
-        return new PhysicsWorld.StepResult(preparedStep, timings, System.nanoTime());
+        return new PhysicsWorld.StepResult(preparedStep, metrics.toArray(detailedTimings), System.nanoTime());
     }
 
     /**
@@ -433,46 +333,12 @@ final class VehicleIslandStepper {
 
     private void generateIslandCandidates(IslandWorkspace ws, boolean detailedTimings) {
         ws.collisionManager.clearContacts();
-        long candStarted = detailedTimings ? System.nanoTime() : 0L;
-        int size = ws.vehicles.size();
-        if (size == 1) {
-            SoftBodyVehicle vehicle = ws.vehicles.get(0);
-            CollisionPipeline.clearCandidateStats(vehicle);
-            ws.ensureCandidateTaskCapacity(1);
-            CollisionCandidateBuffer buffer = ws.candidateTaskBuffers[0];
-            ws.collisionPipeline.generateChunkCollisionCandidates(
-                    vehicle, ws.vehicles, 0, vehicle.collisionChunks.triangleMeshletCount(), buffer);
-            long parallelDone = detailedTimings ? System.nanoTime() : 0L;
-            int stored = ws.collisionManager.appendContacts(buffer);
-            CollisionPipeline.applyCandidateStats(buffer, stored, buffer.dropped + buffer.count - stored);
-            long finished = detailedTimings ? System.nanoTime() : 0L;
-            ws.lastCandidateTaskCount = 1;
-            if (detailedTimings) {
-                ws.blockCandParallelNs = parallelDone - candStarted;
-                ws.blockCandMergeNs = finished - parallelDone;
-                ws.blockCandidateNs = finished - candStarted;
-            }
-            return;
-        }
-
-        int taskCount = ws.configureCandidateTasks();
-        IntStream.range(0, taskCount).parallel().forEach(task ->
-                ws.collisionPipeline.generateChunkCollisionCandidates(
-                        ws.candidateTaskVehicles[task], ws.vehicles,
-                        ws.candidateTaskMeshletStarts[task], ws.candidateTaskMeshletEnds[task],
-                        ws.candidateTaskBuffers[task]));
-        long parallelDone = detailedTimings ? System.nanoTime() : 0L;
-        for (int task = 0; task < taskCount; task++) {
-            CollisionCandidateBuffer buffer = ws.candidateTaskBuffers[task];
-            int stored = ws.collisionManager.appendContacts(buffer);
-            CollisionPipeline.applyCandidateStats(buffer, stored, buffer.dropped + buffer.count - stored);
-        }
-        long finished = detailedTimings ? System.nanoTime() : 0L;
-        ws.lastCandidateTaskCount = taskCount;
+        ws.candidateTaskRunner.generateAndAppend(
+                ws.collisionPipeline, ws.collisionManager, ws.vehicles, true, detailedTimings);
         if (detailedTimings) {
-            ws.blockCandParallelNs = parallelDone - candStarted;
-            ws.blockCandMergeNs = finished - parallelDone;
-            ws.blockCandidateNs = finished - candStarted;
+            ws.blockCandParallelNs = ws.candidateTaskRunner.lastParallelNanos;
+            ws.blockCandMergeNs = ws.candidateTaskRunner.lastMergeNanos;
+            ws.blockCandidateNs = ws.blockCandParallelNs + ws.blockCandMergeNs;
         }
     }
 
@@ -501,14 +367,9 @@ final class VehicleIslandStepper {
     private static final class IslandWorkspace {
         final SoftBodyCollisionManager collisionManager;
         final CollisionPipeline collisionPipeline;
+        final CandidateTaskRunner candidateTaskRunner = new CandidateTaskRunner();
         final List<SoftBodyVehicle> vehicles = new ArrayList<>();
         int[] vehicleIndices = new int[4];
-
-        CollisionCandidateBuffer[] candidateTaskBuffers = new CollisionCandidateBuffer[0];
-        SoftBodyVehicle[] candidateTaskVehicles = new SoftBodyVehicle[0];
-        int[] candidateTaskMeshletStarts = new int[0];
-        int[] candidateTaskMeshletEnds = new int[0];
-        int lastCandidateTaskCount;
 
         long narrowChecks;
         long narrowAabbPassed;
@@ -536,7 +397,7 @@ final class VehicleIslandStepper {
             narrowResolved = 0L;
             narrowCertificateSkipped = 0L;
             snapshotNs = 0L;
-            lastCandidateTaskCount = 0;
+            candidateTaskRunner.lastTaskCount = 0;
         }
 
         void beginBlock(int maxVehicles) {
@@ -551,7 +412,7 @@ final class VehicleIslandStepper {
             blockCandMergeNs = 0L;
             blockSoftNs = 0L;
             blockEnvNs = 0L;
-            lastCandidateTaskCount = 0;
+            candidateTaskRunner.lastTaskCount = 0;
         }
 
         void addVehicle(SoftBodyVehicle vehicle, int worldIndex) {
@@ -559,50 +420,10 @@ final class VehicleIslandStepper {
             vehicles.add(vehicle);
         }
 
-        int configureCandidateTasks() {
-            int totalMeshlets = 0;
-            for (SoftBodyVehicle vehicle : vehicles) {
-                CollisionPipeline.clearCandidateStats(vehicle);
-                totalMeshlets += vehicle.collisionChunks.triangleMeshletCount();
-            }
-            int meshletsPerTask = PhysicsWorld.candidateMeshletsPerTask(
-                    totalMeshlets, Runtime.getRuntime().availableProcessors());
-            int taskCount = 0;
-            for (SoftBodyVehicle vehicle : vehicles) {
-                int meshletCount = vehicle.collisionChunks.triangleMeshletCount();
-                taskCount += (meshletCount + meshletsPerTask - 1) / meshletsPerTask;
-            }
-            ensureCandidateTaskCapacity(taskCount);
-            int task = 0;
-            for (SoftBodyVehicle vehicle : vehicles) {
-                int meshletCount = vehicle.collisionChunks.triangleMeshletCount();
-                for (int start = 0; start < meshletCount; start += meshletsPerTask) {
-                    candidateTaskVehicles[task] = vehicle;
-                    candidateTaskMeshletStarts[task] = start;
-                    candidateTaskMeshletEnds[task] = Math.min(meshletCount, start + meshletsPerTask);
-                    task++;
-                }
-            }
-            return taskCount;
-        }
-
-        void ensureCandidateTaskCapacity(int required) {
-            if (required <= candidateTaskBuffers.length) return;
-            int oldCapacity = candidateTaskBuffers.length;
-            int capacity = Math.max(required, Math.max(8, oldCapacity << 1));
-            candidateTaskBuffers = Arrays.copyOf(candidateTaskBuffers, capacity);
-            candidateTaskVehicles = Arrays.copyOf(candidateTaskVehicles, capacity);
-            candidateTaskMeshletStarts = Arrays.copyOf(candidateTaskMeshletStarts, capacity);
-            candidateTaskMeshletEnds = Arrays.copyOf(candidateTaskMeshletEnds, capacity);
-            for (int task = oldCapacity; task < capacity; task++) {
-                candidateTaskBuffers[task] = new CollisionCandidateBuffer();
-            }
-        }
-
         void clearAndReleaseReferences() {
             vehicles.clear();
             collisionManager.clearAndReleaseReferences();
-            Arrays.fill(candidateTaskVehicles, null);
+            candidateTaskRunner.clearAndReleaseReferences();
         }
     }
 }
