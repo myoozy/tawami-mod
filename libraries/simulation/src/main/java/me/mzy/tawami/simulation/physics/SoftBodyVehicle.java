@@ -36,7 +36,7 @@ public class SoftBodyVehicle {
     public final ElectricBus electrics = new ElectricBus();
     public final BeamContainer normalBeams = new BeamContainer();
     // Package-local controls for paired research runs, set only before stepping.
-    float normalHardeningRatio = .25f;
+    float normalHardeningRatio = 1.0f;
     boolean linearNormalHardening;
 
     public final CouplerContainer couplers = new CouplerContainer();
