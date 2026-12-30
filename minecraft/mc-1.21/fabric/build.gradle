@@ -30,17 +30,6 @@ loom {
 				vmArg "-XX:FlightRecorderOptions=repository=${captures.absolutePath}"
 				vmArg "-XX:StartFlightRecording=name=TawamiPhysics,settings=default,maxage=15m,maxsize=128m,dumponexit=true,filename=${destination.absolutePath}"
 			}
-			if (project.hasProperty('internalForceMode')) {
-				vmArg "-Dtawami.internalForceMode=${project.property('internalForceMode')}"
-				if (project.property('internalForceMode') in ['simd', 'simdFused']) vmArg '--add-modules=jdk.incubator.vector'
-			}
-			if (project.hasProperty('internalForceSimd')) {
-				vmArg "--add-modules=jdk.incubator.vector"
-				vmArg "-Dtawami.internalForceSimd=true"
-			}
-			if (project.hasProperty('internalForceSimdWidth')) {
-				vmArg "-Dtawami.internalForceSimdWidth=${project.property('internalForceSimdWidth')}"
-			}
 			if (project.hasProperty('traceFirstInterVehicle')) {
 				vmArg "-Dtawami.traceFirstInterVehicle=${project.property('traceFirstInterVehicle')}"
 			}
@@ -116,13 +105,6 @@ processResources {
 
 tasks.withType(JavaCompile).configureEach {
 	it.options.release = 21
-	it.options.compilerArgs += ['--add-modules', 'jdk.incubator.vector']
-}
-
-test {
-	// The vector kernel is isolated and its runtime path is opt-in; resolving the
-	// module here lets unit tests exercise both scalar and vector implementations.
-	jvmArgs '--add-modules=jdk.incubator.vector'
 }
 
 java {

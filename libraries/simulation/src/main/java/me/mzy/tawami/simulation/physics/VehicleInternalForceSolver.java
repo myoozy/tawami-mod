@@ -26,35 +26,8 @@ public final class VehicleInternalForceSolver {
     private static final float KINDA_SMALL_NUMBER = SoftBodyVehicle.KINDA_SMALL_NUMBER;
     private static final float MAX_NODE_SPEED_SQ =
             SoftBodyVehicle.MAX_NODE_SPEED * SoftBodyVehicle.MAX_NODE_SPEED;
-    enum NormalBeamMode {
-        SCALAR, PACKET_SCALAR, SIMD, SIMD_FUSED;
-        boolean isSimd() { return this == SIMD || this == SIMD_FUSED; }
-    }
-
-    static NormalBeamMode requestedNormalBeamMode() {
-        String mode = System.getProperty("tawami.internalForceMode",
-                Boolean.getBoolean("tawami.internalForceSimd") ? "simd" : "scalar");
-        return switch (mode) {
-            case "scalar" -> NormalBeamMode.SCALAR;
-            case "packetScalar" -> NormalBeamMode.PACKET_SCALAR;
-            case "simd" -> NormalBeamMode.SIMD;
-            case "simdFused" -> NormalBeamMode.SIMD_FUSED;
-            default -> throw new IllegalArgumentException("Unknown internal force mode: " + mode);
-        };
-    }
-
-    static boolean simdAvailable(int width) {
-        try {
-            return NormalBeamSimdKernel.available(width);
-        } catch (LinkageError | RuntimeException unavailable) {
-            return false;
-        }
-    }
 
     private final SoftBodyVehicle v;
-    private final float[] simdSpring = new float[8], simdTotal = new float[8], simdInvDist = new float[8];
-    private final float[] simdDx = new float[8], simdDy = new float[8], simdDz = new float[8];
-    private final boolean[] simdActive = new boolean[8];
 
     public VehicleInternalForceSolver(SoftBodyVehicle vehicle) {
         this.v = vehicle;
@@ -357,31 +330,8 @@ public final class VehicleInternalForceSolver {
         return currentDeform + Math.min(remainingHardening, stiffness * permanentDelta);
     }
 
-    // Package access lets acceptance tests observe the actual path, including fallback.
-    NormalBeamMode solveNormalBeams(float plasticRelaxation) {
-        BeamContainer beams = v.normalBeams;
-        NormalBeamPacketPlan plan = v.normalBeamPacketPlan;
-        NormalBeamMode mode = v.normalBeamMode;
-        if (mode.isSimd() && !v.normalBeamSimdAvailable) mode = NormalBeamMode.SCALAR;
-        if (mode != NormalBeamMode.SCALAR && (plan == null || !plan.matches(beams))) {
-            mode = NormalBeamMode.SCALAR;
-        }
-        if (mode == NormalBeamMode.SCALAR) {
-            solveNormalBeamScalarRange(0, beams.count, plasticRelaxation);
-        } else {
-            if (mode == NormalBeamMode.SIMD_FUSED) {
-                solveNormalFusedPackets(plan, plasticRelaxation);
-            } else if (mode == NormalBeamMode.SIMD) {
-                solveNormalPackets(plan, plasticRelaxation);
-            } else {
-                for (int[] packet : plan.beamIds) {
-                    for (int id : packet) solveNormalBeamScalarRange(id, id + 1, plasticRelaxation);
-                }
-            }
-            for (int id : plan.scalarIds) solveNormalBeamScalarRange(id, id + 1, plasticRelaxation);
-            beams.sortPendingBreaksByBeamId();
-        }
-        return mode;
+    void solveNormalBeams(float plasticRelaxation) {
+        solveNormalBeamScalarRange(0, v.normalBeams.count, plasticRelaxation);
     }
 
     private void solveNormalBeamScalarRange(int start, int end, float plasticRelaxation) {
@@ -438,61 +388,6 @@ public final class VehicleInternalForceSolver {
 
             nodes.forceX[n1] += fx; nodes.forceY[n1] += fy; nodes.forceZ[n1] += fz;
             nodes.forceX[n2] -= fx; nodes.forceY[n2] -= fy; nodes.forceZ[n2] -= fz;
-        }
-    }
-
-    private void solveNormalFusedPackets(NormalBeamPacketPlan plan, float plasticRelaxation) {
-        BeamContainer beams = v.normalBeams;
-        for (int p = 0; p < plan.beamIds.length; p++) {
-            int[] ids = plan.beamIds[p];
-            long liveBits = 0;
-            for (int lane = 0; lane < plan.width; lane++) {
-                if (!beams.broken[ids[lane]]) liveBits |= 1L << lane;
-            }
-            if (liveBits == 0) continue;
-            long exceptional = NormalBeamSimdKernel.solveFused(plan.width, plan.node1[p], plan.node2[p],
-                    ids, v.nodes, beams, liveBits);
-            // Endpoints are disjoint inside a packet. Deferring exceptional
-            // lanes cannot change ordinary lanes' inputs or accumulation.
-            while (exceptional != 0) {
-                int lane = Long.numberOfTrailingZeros(exceptional);
-                int id = ids[lane];
-                solveNormalBeamScalarRange(id, id + 1, plasticRelaxation);
-                exceptional &= exceptional - 1;
-            }
-        }
-    }
-
-    private void solveNormalPackets(NormalBeamPacketPlan plan, float plasticRelaxation) {
-        NodeContainer nodes = v.nodes;
-        BeamContainer beams = v.normalBeams;
-        for (int p = 0; p < plan.beamIds.length; p++) {
-            int[] ids = plan.beamIds[p], n1 = plan.node1[p], n2 = plan.node2[p];
-            NormalBeamSimdKernel.calculate(plan.width, n1, n2, ids, nodes, beams,
-                    simdSpring, simdTotal, simdInvDist, simdDx, simdDy, simdDz);
-            for (int lane = 0; lane < plan.width; lane++) {
-                int i = ids[lane];
-                float dx = simdDx[lane], dy = simdDy[lane], dz = simdDz[lane];
-                float distSq = dx * dx + dy * dy + dz * dz;
-                boolean active = !beams.broken[i] && distSq >= KINDA_SMALL_NUMBER;
-                if (active && Math.abs(simdTotal[lane]) > beams.strength[i]) {
-                    beams.queueBreak(i);
-                    active = false;
-                }
-                if (active) {
-                    float springForce = simdSpring[lane];
-                    float activeSpring = beams.spring[i];
-                    float yieldLoad = beams.deform[i];
-                    float absSpringForce = Math.abs(springForce);
-                    if (activeSpring > KINDA_SMALL_NUMBER && absSpringForce > yieldLoad) {
-                        applyPlasticity(v, beams, i, springForce, activeSpring, plasticRelaxation,
-                                beams.actuationRatio[i], v.normalHardeningRatio, NORMAL_PLASTIC);
-                    }
-                }
-                simdActive[lane] = active;
-            }
-            NormalBeamSimdKernel.accumulate(plan.width, n1, n2, nodes, simdTotal, simdInvDist,
-                    simdDx, simdDy, simdDz, simdActive);
         }
     }
 

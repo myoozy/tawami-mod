@@ -19,11 +19,9 @@ subprojects {
     tasks.withType(JavaCompile).configureEach {
         options.release = 21
         options.encoding = 'UTF-8'
-        options.compilerArgs += ['--add-modules', 'jdk.incubator.vector']
     }
     tasks.withType(Test).configureEach {
         useJUnitPlatform()
-        jvmArgs '--add-modules=jdk.incubator.vector'
         workingDir rootProject.projectDir.parentFile
     }
     tasks.withType(Jar).configureEach {

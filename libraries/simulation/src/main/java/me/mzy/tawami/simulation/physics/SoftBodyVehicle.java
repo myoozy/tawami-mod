@@ -81,9 +81,6 @@ public class SoftBodyVehicle {
     final CollisionChunkIndex collisionChunks = new CollisionChunkIndex(this);
     final SelfCollisionIslandIndex selfCollisionIslands = new SelfCollisionIslandIndex(this);
     private BeamGraph beamGraph;
-    NormalBeamPacketPlan normalBeamPacketPlan;
-    VehicleInternalForceSolver.NormalBeamMode normalBeamMode = VehicleInternalForceSolver.NormalBeamMode.SCALAR;
-    boolean normalBeamSimdAvailable;
 
     private TerrainBounds[] terrainBounds = new TerrainBounds[0];
 
@@ -649,22 +646,11 @@ public class SoftBodyVehicle {
         // Every channel is now bounded by the cutoff-aware stability ceiling, so the
         // neutral mode (when authored) can be applied without exceeding the budget.
         adaptiveDampers.applyDefaultModes();
-        configureNormalBeamExecution(VehicleInternalForceSolver.requestedNormalBeamMode(),
-                Integer.getInteger("tawami.internalForceSimdWidth", 4));
     }
 
     boolean excludesSelfContact(int node, int a, int b, int c) {
         return node == a || node == b || node == c
                 || selfCollisionIslands.sameSuperIsland(node, a, b, c);
-    }
-
-    /** Experiment selector; called at assembly or by offline acceptance fixtures. */
-    void configureNormalBeamExecution(VehicleInternalForceSolver.NormalBeamMode mode, int width) {
-        normalBeamMode = mode;
-        normalBeamPacketPlan = mode == VehicleInternalForceSolver.NormalBeamMode.SCALAR ? null
-                : NormalBeamPacketPlan.compile(normalBeams, nodes.count, width);
-        normalBeamSimdAvailable = mode.isSimd()
-                && VehicleInternalForceSolver.simdAvailable(width);
     }
 
     /** Immutable authored beam topology, rebuilt after vehicle assembly. */
@@ -989,7 +975,6 @@ public class SoftBodyVehicle {
         selfContactClearance = SelfContactClearance.EMPTY;
         collisionResetRevision++;
         beamGraph = null;
-        normalBeamPacketPlan = null;
         nodes.clear();
         electrics.clear();
         normalBeams.clear();

@@ -363,11 +363,6 @@ public class BeamContainer {
         return pendingBreakIndices[pendingIndex];
     }
 
-    /** Restores authored beam-id order after a solver that discovers breaks in batches. */
-    void sortPendingBreaksByBeamId() {
-        java.util.Arrays.sort(pendingBreakIndices, 0, pendingBreakCount);
-    }
-
     void clearPendingBreaks() {
         for (int i = 0; i < pendingBreakCount; i++) {
             pendingBreak[pendingBreakIndices[i]] = false;
