@@ -814,105 +814,70 @@ public final class CollisionPipeline {
                     }
 
                     if (hitY) {
-                        // J = m * |v| * (1 + e) + m * |g| * dt
-                        double jn = nodes.mass[i] * Math.abs(nodes.velY[i]) * (1.0 + reboundCoef) + gravityImpulse;
-
-                        nodes.velY[i] *= -reboundCoef;
-                        nodes.posY[i] = oldLocalY;
-
-                        double vx = nodes.velX[i], vz = nodes.velZ[i];
-                        double vtLen = Math.sqrt(vx*vx + vz*vz);
-                        double jtReq = vtLen * nodes.mass[i];
-
-                        double velKeepRatio = 0.0;
-                        if (jtReq > 1e-8) {
-                            if (jtReq <= mu_s * jn) {
-                                nodes.velX[i] = 0.0f; nodes.velZ[i] = 0.0f;
-                            } else {
-                                double frictionImpulse = mu_k * jn;
-                                velKeepRatio = Math.max(0.0, 1.0 - (frictionImpulse / jtReq));
-                                nodes.velX[i] *= velKeepRatio;
-                                nodes.velZ[i] *= velKeepRatio;
-                            }
-                        }
-
-                        double creepX = nodes.posX[i] - oldLocalX, creepZ = nodes.posZ[i] - oldLocalZ;
-                        double creepLen = Math.sqrt(creepX*creepX + creepZ*creepZ);
-                        double posForceReq = (creepLen * nodes.mass[i]) * (invDt * invDt);
-
-                        if (posForceReq <= mu_s * (jn * invDt)) {
-                            nodes.posX[i] = oldLocalX; nodes.posZ[i] = oldLocalZ;
-                        } else {
-                            nodes.posX[i] = (float) (oldLocalX + creepX * velKeepRatio);
-                            nodes.posZ[i] = (float) (oldLocalZ + creepZ * velKeepRatio);
-                        }
+                        resolveEnvironmentAxisHit(i, nodes.mass[i],
+                                nodes.posY, nodes.velY, oldLocalY,
+                                nodes.posX, nodes.velX, oldLocalX,
+                                nodes.posZ, nodes.velZ, oldLocalZ,
+                                reboundCoef, gravityImpulse, mu_s, mu_k, invDt);
                     }
-
                     if (hitX) {
-                        double jn = nodes.mass[i] * Math.abs(nodes.velX[i]) * (1.0 + reboundCoef) + gravityImpulse;
-                        nodes.velX[i] *= -reboundCoef;
-                        nodes.posX[i] = oldLocalX;
-
-                        double vy = nodes.velY[i], vz = nodes.velZ[i];
-                        double vtLen = Math.sqrt(vy*vy + vz*vz);
-                        double jtReq = vtLen * nodes.mass[i];
-
-                        double velKeepRatio = 0.0;
-                        if (jtReq > 1e-8) {
-                            if (jtReq <= mu_s * jn) {
-                                nodes.velY[i] = 0.0f; nodes.velZ[i] = 0.0f;
-                            } else {
-                                velKeepRatio = Math.max(0.0, 1.0 - ((mu_k * jn) / jtReq));
-                                nodes.velY[i] *= velKeepRatio;
-                                nodes.velZ[i] *= velKeepRatio;
-                            }
-                        }
-
-                        double creepY = nodes.posY[i] - oldLocalY, creepZ = nodes.posZ[i] - oldLocalZ;
-                        double creepLen = Math.sqrt(creepY*creepY + creepZ*creepZ);
-                        double posForceReq = (creepLen * nodes.mass[i]) * (invDt * invDt);
-
-                        if (posForceReq <= mu_s * (jn * invDt)) {
-                            nodes.posY[i] = oldLocalY; nodes.posZ[i] = oldLocalZ;
-                        } else {
-                            nodes.posY[i] = (float) (oldLocalY + creepY * velKeepRatio);
-                            nodes.posZ[i] = (float) (oldLocalZ + creepZ * velKeepRatio);
-                        }
+                        resolveEnvironmentAxisHit(i, nodes.mass[i],
+                                nodes.posX, nodes.velX, oldLocalX,
+                                nodes.posY, nodes.velY, oldLocalY,
+                                nodes.posZ, nodes.velZ, oldLocalZ,
+                                reboundCoef, gravityImpulse, mu_s, mu_k, invDt);
                     }
-
                     if (hitZ) {
-                        double jn = nodes.mass[i] * Math.abs(nodes.velZ[i]) * (1.0 + reboundCoef) + gravityImpulse;
-                        nodes.velZ[i] *= -reboundCoef;
-                        nodes.posZ[i] = oldLocalZ;
-
-                        double vx = nodes.velX[i], vy = nodes.velY[i];
-                        double vtLen = Math.sqrt(vx*vx + vy*vy);
-                        double jtReq = vtLen * nodes.mass[i];
-
-                        double velKeepRatio = 0.0;
-                        if (jtReq > 1e-8) {
-                            if (jtReq <= mu_s * jn) {
-                                nodes.velX[i] = 0.0f; nodes.velY[i] = 0.0f;
-                            } else {
-                                velKeepRatio = Math.max(0.0, 1.0 - ((mu_k * jn) / jtReq));
-                                nodes.velX[i] *= velKeepRatio;
-                                nodes.velY[i] *= velKeepRatio;
-                            }
-                        }
-
-                        double creepX = nodes.posX[i] - oldLocalX, creepY = nodes.posY[i] - oldLocalY;
-                        double creepLen = Math.sqrt(creepX*creepX + creepY*creepY);
-                        double posForceReq = (creepLen * nodes.mass[i]) * (invDt * invDt);
-
-                        if (posForceReq <= mu_s * (jn * invDt)) {
-                            nodes.posX[i] = oldLocalX; nodes.posY[i] = oldLocalY;
-                        } else {
-                            nodes.posX[i] = (float) (oldLocalX + creepX * velKeepRatio);
-                            nodes.posY[i] = (float) (oldLocalY + creepY * velKeepRatio);
-                        }
+                        resolveEnvironmentAxisHit(i, nodes.mass[i],
+                                nodes.posZ, nodes.velZ, oldLocalZ,
+                                nodes.posX, nodes.velX, oldLocalX,
+                                nodes.posY, nodes.velY, oldLocalY,
+                                reboundCoef, gravityImpulse, mu_s, mu_k, invDt);
                     }
                 }
             }
+        }
+    }
+
+    private static void resolveEnvironmentAxisHit(
+            int node, float mass,
+            float[] normalPos, float[] normalVel, float oldNormalPos,
+            float[] tangentPos1, float[] tangentVel1, float oldTangentPos1,
+            float[] tangentPos2, float[] tangentVel2, float oldTangentPos2,
+            double reboundCoef, double gravityImpulse,
+            double muS, double muK, double invDt) {
+        // J = m * |v| * (1 + e) + m * |g| * dt
+        double jn = mass * Math.abs(normalVel[node]) * (1.0 + reboundCoef) + gravityImpulse;
+        normalVel[node] *= -reboundCoef;
+        normalPos[node] = oldNormalPos;
+
+        double vt1 = tangentVel1[node], vt2 = tangentVel2[node];
+        double vtLen = Math.sqrt(vt1 * vt1 + vt2 * vt2);
+        double jtReq = vtLen * mass;
+
+        double velKeepRatio = 0.0;
+        if (jtReq > 1e-8) {
+            if (jtReq <= muS * jn) {
+                tangentVel1[node] = 0.0f;
+                tangentVel2[node] = 0.0f;
+            } else {
+                velKeepRatio = Math.max(0.0, 1.0 - ((muK * jn) / jtReq));
+                tangentVel1[node] *= velKeepRatio;
+                tangentVel2[node] *= velKeepRatio;
+            }
+        }
+
+        double creep1 = tangentPos1[node] - oldTangentPos1;
+        double creep2 = tangentPos2[node] - oldTangentPos2;
+        double creepLen = Math.sqrt(creep1 * creep1 + creep2 * creep2);
+        double posForceReq = (creepLen * mass) * (invDt * invDt);
+
+        if (posForceReq <= muS * (jn * invDt)) {
+            tangentPos1[node] = oldTangentPos1;
+            tangentPos2[node] = oldTangentPos2;
+        } else {
+            tangentPos1[node] = (float) (oldTangentPos1 + creep1 * velKeepRatio);
+            tangentPos2[node] = (float) (oldTangentPos2 + creep2 * velKeepRatio);
         }
     }
 }
