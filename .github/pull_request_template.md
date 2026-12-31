@@ -12,6 +12,9 @@
 
 ### Sources and AI assistance / 来源与 AI 辅助
 
+<!-- For compatibility, model or external input changes, link your SOURCE_PROVENANCE.md note. For moves, cite the previous path or commit.
+涉及兼容规则、模型或外部资料时请链接来源记录。纯搬移注明原路径或提交即可。 -->
+
 <!-- List references and reused code licenses. If AI contributed substantially, say what it helped with and how you checked it. Write "none" if inapplicable.
 列出参考资料和复用代码的许可证。大量使用 AI 时，说明它做了什么、你如何核验。没有可填“无”。 -->
 

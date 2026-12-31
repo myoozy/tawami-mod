@@ -13,6 +13,13 @@ device implementations. Use original design, mathematics, public documentation,
 compatible user data and black-box observations. Preserve applicable copyright,
 license notices and SOURCE_PROVENANCE.md.
 
+For new compatibility rules, model changes or external inputs, record the
+sources actually used and any uncertainty in SOURCE_PROVENANCE.md. Link to
+public references, commits or synthetic tests. Keep model assumptions in
+docs/MODELS.md and dependency notices in THIRD_PARTY_NOTICES.md. For a pure
+move, identify the previous path or commit in the change description.
+An instruction to implement independently is not evidence of origin.
+
 Use the checked-in Gradle wrapper, Java 21 and local validation.
 
 Never copy BeamNG or third-party assets into either repository, even in part.
