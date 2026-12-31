@@ -16,16 +16,14 @@ import java.util.Arrays;
  * <ul>
  *   <li><b>True physical connectivity:</b> Groups nodes by intact structural beams
  *       (DSU over non-broken normal/support/bounded/L beams) so an intact multi-part
- *       vehicle (e.g. semi-truck cab + frame + axles + wheels) forms ONE clean island
- *       without overlapping decals or dropped parts, while torn-off crash pieces
- *       automatically split into independent islands.</li>
- *   <li><b>Low-res compute, smooth high-res output:</b> Rasterizes geometry onto a
- *       fast {@code 32x64} heightfield, bilinearly upsamples 2x to {@code 64x128},
- *       and applies O(1)-per-pixel sliding-window separable Gaussian blur for silky
- *       smooth gradients with minimal CPU cost.</li>
- *   <li><b>Proportional sizing:</b> Pads decal bounds proportionally to each island's
- *       actual width/length so compact cars stay tight and full-size trucks keep
- *       balanced falloff.</li>
+ *       vehicle forms ONE unified decal, while torn-off crash pieces split into
+ *       independent decals.</li>
+ *   <li><b>Derived padding:</b> Outer margin is computed directly from the Gaussian
+ *       blur kernel's pixel support so the gradient always reaches zero cleanly before
+ *       the 1-texel transparent border without arbitrary per-vehicle constants.</li>
+ *   <li><b>Banding-free 8-bit output:</b> Applies 4x4 Bayer ordered dithering before
+ *       quantizing to 8-bit alpha so smooth gradients on flat terrain stay free of
+ *       contour rings without increasing texture resolution.</li>
  * </ul>
  */
 public final class UnderbodyShadowRasterizer {
@@ -35,7 +33,7 @@ public final class UnderbodyShadowRasterizer {
     private static final int FIELD_HEIGHT = 64;
     private static final int FIELD_PIXELS = FIELD_WIDTH * FIELD_HEIGHT;
 
-    /** Smooth output texture dimensions (power-of-two 64x128, 2x upsampled from heightfield). */
+    /** Output texture dimensions (power-of-two 64x128, 2x upsampled from heightfield). */
     public static final int TEX_WIDTH = 64;
     public static final int TEX_HEIGHT = 128;
     public static final int PIXEL_COUNT = TEX_WIDTH * TEX_HEIGHT;
@@ -52,21 +50,36 @@ public final class UnderbodyShadowRasterizer {
     /** Hard cap on a single island's padded half-extent (metres) to guard against exploded physics. */
     public static final float MAX_HALF_EXTENT = 12.0f;
 
-    // Height-to-AO decay rates (metres^-1).
-    private static final float CONTACT_DECAY = 2.6f;
+    // Physical height attenuation rates (metres^-1).
+    private static final float CONTACT_DECAY = 2.5f;
     private static final float AMBIENT_DECAY = 0.45f;
 
-    // Separable sliding-window box blur radii on the 64x128 output grid (3 passes = smooth Gaussian).
+    // Separable sliding-window box blur radii on the 64x128 output grid.
     private static final int CONTACT_BLUR_RADIUS_X = 2;
-    private static final int CONTACT_BLUR_RADIUS_Y = 2;
-    private static final int CONTACT_BLUR_PASSES = 2;
+    private static final int CONTACT_BLUR_RADIUS_Y = 3;
+    private static final int CONTACT_BLUR_PASSES = 3;
     private static final int AMBIENT_BLUR_RADIUS_X = 4;
     private static final int AMBIENT_BLUR_RADIUS_Y = 6;
     private static final int AMBIENT_BLUR_PASSES = 3;
 
+    // Effective Gaussian spread in texels (2 * radius + 1 border texel) used to derive
+    // exact world-space padding so the blurred shadow decays cleanly inside [0, 1].
+    private static final float MARGIN_TEXELS_X = 2.0f * AMBIENT_BLUR_RADIUS_X + 1.0f;
+    private static final float MARGIN_TEXELS_Y = 2.0f * AMBIENT_BLUR_RADIUS_Y + 1.0f;
+    private static final float PAD_RATIO_X = MARGIN_TEXELS_X / (TEX_WIDTH - 2.0f * MARGIN_TEXELS_X);
+    private static final float PAD_RATIO_Y = MARGIN_TEXELS_Y / (TEX_HEIGHT - 2.0f * MARGIN_TEXELS_Y);
+
     private static final float END_SLICE_FRACTION = 0.22f;
     private static final float MIN_ANCHOR_SPAN_SQ = 0.04f;
     private static final float NO_HIT = Float.POSITIVE_INFINITY;
+
+    /** Standard 4x4 Bayer ordered dithering matrix in [0, 1) to eliminate 8-bit alpha banding. */
+    private static final float[] BAYER_4X4 = {
+             0.0f / 16.0f,  8.0f / 16.0f,  2.0f / 16.0f, 10.0f / 16.0f,
+            12.0f / 16.0f,  4.0f / 16.0f, 14.0f / 16.0f,  6.0f / 16.0f,
+             3.0f / 16.0f, 11.0f / 16.0f,  1.0f / 16.0f,  9.0f / 16.0f,
+            15.0f / 16.0f,  7.0f / 16.0f, 13.0f / 16.0f,  5.0f / 16.0f
+    };
 
     /**
      * Per-island geometric frame in entity-relative coordinates (matching the
@@ -168,8 +181,7 @@ public final class UnderbodyShadowRasterizer {
 
     /**
      * Groups the vehicle's interpolated nodes into true physical connected components
-     * using intact structural beams (so an intact multi-part vehicle forms a single
-     * unified decal, while torn-off crash pieces split into separate decals).
+     * using intact structural beams.
      */
     public int extractIslands(
             SoftBodyVehicle vehicle,
@@ -206,8 +218,6 @@ public final class UnderbodyShadowRasterizer {
         NodeContainer nodes = vehicle.nodes;
         boolean hasPartition = rawIslands != null && rawIslands.length >= nodeCount;
 
-        // First select up to MAX_ISLANDS_PER_VEHICLE largest components (>= MIN_ISLAND_NODES)
-        // so small debris can never crowd out major chassis/frame/wheel components.
         int slotCount = selectLargestComponents(rawIslands, hasPartition, interpX, interpY, interpZ, nodeCount);
         if (slotCount == 0) {
             return 0;
@@ -256,7 +266,6 @@ public final class UnderbodyShadowRasterizer {
             primaryIsZ[s] = (maxBaseZ[s] - minBaseZ[s]) >= (maxBaseX[s] - minBaseX[s]);
         }
 
-        // Compute symmetric front/rear end-slice centroids for skew-free heading.
         for (int i = 0; i < nodeCount; i++) {
             int s = nodeToSlot[i];
             if (s < 0) continue;
@@ -356,9 +365,9 @@ public final class UnderbodyShadowRasterizer {
                 continue;
             }
 
-            // Proportional padding so compact cars stay tight and trucks keep clean falloff.
-            float padU = clampFloat(rawWidth * 0.16f, 0.24f, 0.50f);
-            float padV = clampFloat(rawLength * 0.10f, 0.28f, 0.65f);
+            // Padding derived directly from the blur kernel's pixel support on each axis.
+            float padU = rawWidth * PAD_RATIO_X;
+            float padV = rawLength * PAD_RATIO_Y;
 
             float midU = 0.5f * (minLocalU[s] + maxLocalU[s]);
             float midV = 0.5f * (minLocalV[s] + maxLocalV[s]);
@@ -385,8 +394,8 @@ public final class UnderbodyShadowRasterizer {
 
     /**
      * Rasterizes the specified island onto a fast {@code 32x64} heightfield, bilinearly
-     * upsamples 2x to {@code 64x128}, and runs O(1)-per-pixel sliding-window Gaussian
-     * blur to produce a smooth ABGR {@code int[TEX_WIDTH * TEX_HEIGHT]} decal texture.
+     * upsamples 2x to {@code 64x128}, runs O(1)-per-pixel sliding-window Gaussian blur,
+     * and applies 4x4 Bayer ordered dithering to output a banding-free ABGR texture.
      */
     public void rasterizeIsland(
             int islandSlot,
@@ -395,7 +404,6 @@ public final class UnderbodyShadowRasterizer {
             float[] interpY,
             float[] interpZ,
             int nodeCount,
-            boolean shaderPackActive,
             int[] outAbgr
     ) {
         IslandFrame frame = islands[islandSlot];
@@ -413,7 +421,6 @@ public final class UnderbodyShadowRasterizer {
         float scaleX = FIELD_WIDTH - 1;
         float scaleY = FIELD_HEIGHT - 1;
 
-        // 1. Rasterize non-broken collision / body shell triangles onto the 32x64 heightfield.
         TriangleContainer tris = vehicle.triangles;
         for (int t = 0; t < tris.count; t++) {
             if (tris.broken[t]) continue;
@@ -439,8 +446,6 @@ public final class UnderbodyShadowRasterizer {
             rasterizeTriangle(u1, v1, h1, u2, v2, h2, u3, v3, h3);
         }
 
-        // 2. Rasterize structural, support, bounded, and wheel beams (1-texel tight lines so
-        //    compact cars don't bloat, while truck frame rails and wheels still register clearly).
         rasterizeBeams(vehicle.normalBeams, islandSlot, interpX, interpY, interpZ, nodeCount,
                 cx, cz, minY, rx, rz, fx, fz, invSpanU, invSpanV, scaleX, scaleY);
         rasterizeBeams(vehicle.supportBeams, islandSlot, interpX, interpY, interpZ, nodeCount,
@@ -448,7 +453,6 @@ public final class UnderbodyShadowRasterizer {
         rasterizeBeams(vehicle.boundedBeams, islandSlot, interpX, interpY, interpZ, nodeCount,
                 cx, cz, minY, rx, rz, fx, fz, invSpanU, invSpanV, scaleX, scaleY);
 
-        // 3. Splat individual nodes so wheels and frame endpoints always register.
         for (int i = 0; i < nodeCount; i++) {
             if (nodeToSlot[i] != islandSlot) continue;
             int tx = clampFieldX(Math.round(projectToTexel(interpX[i] - cx, interpZ[i] - cz, rx, rz, invSpanU, scaleX)));
@@ -456,7 +460,6 @@ public final class UnderbodyShadowRasterizer {
             writeMinHeight(tx, ty, interpY[i] - minY);
         }
 
-        // 4. Convert low-res heightfield into dual-band AO fields.
         for (int i = 0; i < FIELD_PIXELS; i++) {
             float h = minHeight[i];
             if (h < 1e6f) {
@@ -469,7 +472,6 @@ public final class UnderbodyShadowRasterizer {
             }
         }
 
-        // 5. Bilinearly upsample 2x (32x64 -> 64x128) and smooth with O(1) sliding-window Gaussian blur.
         upsampleBilinear2x(lowContact, hiContact);
         upsampleBilinear2x(lowAmbient, hiAmbient);
 
@@ -480,25 +482,27 @@ public final class UnderbodyShadowRasterizer {
             boxBlurSliding(hiAmbient, blurTemp, AMBIENT_BLUR_RADIUS_X, AMBIENT_BLUR_RADIUS_Y);
         }
 
-        float contactWeight = shaderPackActive ? 0.52f : 0.62f;
-        float ambientWeight = shaderPackActive ? 0.20f : 0.52f;
-
+        // Combine via probabilistic union (1 - (1 - c)(1 - a)) for a smooth, shelf-free
+        // monotonic falloff, then apply 4x4 Bayer dithering before 8-bit quantization.
         for (int y = 0; y < TEX_HEIGHT; y++) {
             boolean borderY = (y == 0 || y == TEX_HEIGHT - 1);
             int row = y * TEX_WIDTH;
+            int bayerRow = (y & 3) << 2;
             for (int x = 0; x < TEX_WIDTH; x++) {
                 if (borderY || x == 0 || x == TEX_WIDTH - 1) {
                     outAbgr[row + x] = 0;
                     continue;
                 }
                 int idx = row + x;
-                float ao = hiContact[idx] * contactWeight + hiAmbient[idx] * ambientWeight;
-                if (ao <= 0.004f) {
-                    outAbgr[idx] = 0;
+                float c = Math.min(1.0f, hiContact[idx]);
+                float a = Math.min(1.0f, hiAmbient[idx]);
+                float ao = 1.0f - (1.0f - 0.55f * c) * (1.0f - 0.55f * a);
+                float scaled = ao * 255.0f;
+                if (scaled < 0.5f) {
+                    outAbgr[row + x] = 0;
                 } else {
-                    // Gentle smooth-toe curve prevents hard outer cutoffs while keeping cores rich.
-                    float clamped = Math.min(1.0f, ao);
-                    int alpha = Math.min(255, Math.round(clamped * 255.0f));
+                    float dither = BAYER_4X4[bayerRow | (x & 3)] - 0.5f;
+                    int alpha = Math.max(0, Math.min(255, Math.round(scaled + dither)));
                     outAbgr[row + x] = alpha << 24;
                 }
             }
@@ -562,7 +566,6 @@ public final class UnderbodyShadowRasterizer {
         int ra = findRoot(a);
         int rb = findRoot(b);
         if (ra != rb) {
-            // Keep lower node index as canonical root so island IDs stay stable across frames.
             if (ra < rb) {
                 dsuParent[rb] = ra;
             } else {
@@ -571,11 +574,6 @@ public final class UnderbodyShadowRasterizer {
         }
     }
 
-    /**
-     * Picks up to {@link #MAX_ISLANDS_PER_VEHICLE} largest components meeting
-     * {@link #MIN_ISLAND_NODES}. Handles arbitrary integer partition IDs (both
-     * dense DSU roots and arbitrary IDs from tests).
-     */
     private int selectLargestComponents(
             int[] rawIslands,
             boolean hasPartition,
@@ -589,7 +587,6 @@ public final class UnderbodyShadowRasterizer {
             return 1;
         }
 
-        // Fast path: when all IDs are in [0, nodeCount), count exact sizes in O(N) with rootSize[].
         boolean dense = true;
         for (int i = 0; i < nodeCount; i++) {
             int id = rawIslands[i];
@@ -615,7 +612,6 @@ public final class UnderbodyShadowRasterizer {
             return slotCount;
         }
 
-        // General path for arbitrary partition IDs (small count in tests).
         for (int i = 0; i < nodeCount; i++) {
             if (!Float.isFinite(interpX[i]) || !Float.isFinite(interpY[i]) || !Float.isFinite(interpZ[i])) {
                 continue;
@@ -873,10 +869,6 @@ public final class UnderbodyShadowRasterizer {
     private static int clampFieldY(int v) {
         if (v < 0) return 0;
         return Math.min(v, FIELD_HEIGHT - 1);
-    }
-
-    private static float clampFloat(float v, float min, float max) {
-        return Math.max(min, Math.min(max, v));
     }
 
     private void ensureNodeCapacity(int nodeCount) {

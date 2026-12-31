@@ -33,15 +33,14 @@ public final class UnderbodyShadowTexturePool {
         private long lastBakeNanos = 0L;
         private long bakedShapeHash = 0L;
         private int bakedRepairRevision = -1;
-        private boolean bakedShaderMode = false;
         private boolean hasValidPixels = false;
 
         Slot(int index) {
             this.textureId = Identifier.of(Tawami.MOD_ID, "dynamic/underbody_shadow_" + index);
         }
 
-        public boolean needsBake(long shapeHash, int repairRevision, boolean shaderPackActive, long nowNanos) {
-            if (!hasValidPixels || bakedRepairRevision != repairRevision || bakedShaderMode != shaderPackActive) {
+        public boolean needsBake(long shapeHash, int repairRevision, long nowNanos) {
+            if (!hasValidPixels || bakedRepairRevision != repairRevision) {
                 return true;
             }
             if (bakedShapeHash == shapeHash) {
@@ -50,7 +49,7 @@ public final class UnderbodyShadowTexturePool {
             return (nowNanos - lastBakeNanos) >= REBAKE_INTERVAL_NANOS;
         }
 
-        public void uploadPixels(int[] abgrPixels, long shapeHash, int repairRevision, boolean shaderPackActive, long nowNanos) {
+        public void uploadPixels(int[] abgrPixels, long shapeHash, int repairRevision, long nowNanos) {
             ensureTextureRegistered();
             NativeImage image = texture.getImage();
             if (image == null) {
@@ -67,7 +66,6 @@ public final class UnderbodyShadowTexturePool {
             texture.upload();
             this.bakedShapeHash = shapeHash;
             this.bakedRepairRevision = repairRevision;
-            this.bakedShaderMode = shaderPackActive;
             this.lastBakeNanos = nowNanos;
             this.hasValidPixels = true;
         }

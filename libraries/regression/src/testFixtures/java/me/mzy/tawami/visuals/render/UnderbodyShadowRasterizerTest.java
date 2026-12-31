@@ -62,7 +62,7 @@ class UnderbodyShadowRasterizerTest {
         assertEquals(1.0f, Math.abs(rasterizer.island(0).fwdZ), 1e-4f);
 
         int[] pixels = new int[UnderbodyShadowRasterizer.PIXEL_COUNT];
-        rasterizer.rasterizeIsland(0, vehicle, vehicle.nodes.posX, vehicle.nodes.posY, vehicle.nodes.posZ, n, false, pixels);
+        rasterizer.rasterizeIsland(0, vehicle, vehicle.nodes.posX, vehicle.nodes.posY, vehicle.nodes.posZ, n, pixels);
 
         int w = UnderbodyShadowRasterizer.TEX_WIDTH;
         int h = UnderbodyShadowRasterizer.TEX_HEIGHT;
@@ -78,7 +78,7 @@ class UnderbodyShadowRasterizerTest {
         int centerPixel = pixels[(h / 2) * w + (w / 2)];
         int centerAlpha = (centerPixel >>> 24) & 0xFF;
         assertEquals(0, centerPixel & 0x00FFFFFF, "RGB should stay black like vanilla shadow.png");
-        assertTrue(centerAlpha > 150, "Expected smooth underbody AO at center, got alpha=" + centerAlpha);
+        assertTrue(centerAlpha > 140, "Expected smooth underbody AO at center, got alpha=" + centerAlpha);
     }
 
     @Test
@@ -185,24 +185,24 @@ class UnderbodyShadowRasterizerTest {
     }
 
     @Test
-    void shaderPackModeSoftensWideAmbientHaloComparedToVanilla() {
-        SoftBodyVehicle vehicle = syntheticBoxVehicle();
+    void paddingIsDerivedFromBlurSupportAndScalesProportionallyWithVehicleSize() {
+        SoftBodyVehicle small = syntheticBoxVehicle();
         UnderbodyShadowRasterizer rasterizer = new UnderbodyShadowRasterizer();
-        int n = vehicle.nodes.count;
-        assertEquals(1, rasterizer.extractIslands(vehicle, null, vehicle.nodes.posX, vehicle.nodes.posY, vehicle.nodes.posZ, n));
+        int n = small.nodes.count;
+        assertEquals(1, rasterizer.extractIslands(small, null, small.nodes.posX, small.nodes.posY, small.nodes.posZ, n));
+        float smallHalfW = rasterizer.island(0).halfWidth;
+        float smallHalfL = rasterizer.island(0).halfLength;
 
-        int[] vanilla = new int[UnderbodyShadowRasterizer.PIXEL_COUNT];
-        int[] shader = new int[UnderbodyShadowRasterizer.PIXEL_COUNT];
-        rasterizer.rasterizeIsland(0, vehicle, vehicle.nodes.posX, vehicle.nodes.posY, vehicle.nodes.posZ, n, false, vanilla);
-        rasterizer.rasterizeIsland(0, vehicle, vehicle.nodes.posX, vehicle.nodes.posY, vehicle.nodes.posZ, n, true, shader);
-
-        long vanillaSum = 0;
-        long shaderSum = 0;
-        for (int i = 0; i < UnderbodyShadowRasterizer.PIXEL_COUNT; i++) {
-            vanillaSum += (vanilla[i] >>> 24) & 0xFF;
-            shaderSum += (shader[i] >>> 24) & 0xFF;
+        float[] sx = new float[n];
+        float[] sy = new float[n];
+        float[] sz = new float[n];
+        for (int i = 0; i < n; i++) {
+            sx[i] = small.nodes.posX[i] * 2.0f;
+            sy[i] = small.nodes.posY[i];
+            sz[i] = small.nodes.posZ[i] * 2.0f;
         }
-        assertTrue(shaderSum > 0, "Shader mode should still preserve contact shadow");
-        assertTrue(shaderSum < vanillaSum, "Shader mode should produce lighter overall AO than vanilla");
+        assertEquals(1, rasterizer.extractIslands(small, null, sx, sy, sz, n));
+        assertEquals(smallHalfW * 2.0f, rasterizer.island(0).halfWidth, 1e-4f);
+        assertEquals(smallHalfL * 2.0f, rasterizer.island(0).halfLength, 1e-4f);
     }
 }

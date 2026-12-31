@@ -44,9 +44,6 @@ public final class UnderbodyShadowRenderer {
     /** Matches vanilla EntityRenderDispatcher shadow Y-bias to prevent Z-fighting. */
     private static final float SURFACE_Y_OFFSET = 0.015625f;
 
-    private static final float VANILLA_BASE_OPACITY = 0.78f;
-    private static final float SHADER_BASE_OPACITY = 0.38f;
-
     public static final UnderbodyShadowRenderer INSTANCE = new UnderbodyShadowRenderer();
 
     private final UnderbodyShadowRasterizer rasterizer = new UnderbodyShadowRasterizer();
@@ -111,8 +108,6 @@ public final class UnderbodyShadowRenderer {
             return;
         }
 
-        boolean shaderPackActive = IrisCompat.isShaderPackInUse();
-        float baseOpacity = (shaderPackActive ? SHADER_BASE_OPACITY : VANILLA_BASE_OPACITY) * distanceFade;
         int repairRevision = vehicle.flexbodies.repairRevision();
         long nowNanos = System.nanoTime();
         Matrix4f entityMatrix = matrixStack.peek().getPositionMatrix();
@@ -124,12 +119,11 @@ public final class UnderbodyShadowRenderer {
             if (slot == null) {
                 continue;
             }
-            if (slot.needsBake(frame.shapeHash, repairRevision, shaderPackActive, nowNanos)) {
-                rasterizer.rasterizeIsland(
-                        i, vehicle, interpX, interpY, interpZ, nodes.count, shaderPackActive, pixelScratch);
-                slot.uploadPixels(pixelScratch, frame.shapeHash, repairRevision, shaderPackActive, nowNanos);
+            if (slot.needsBake(frame.shapeHash, repairRevision, nowNanos)) {
+                rasterizer.rasterizeIsland(i, vehicle, interpX, interpY, interpZ, nodes.count, pixelScratch);
+                slot.uploadPixels(pixelScratch, frame.shapeHash, repairRevision, nowNanos);
             }
-            drapeIslandOntoTerrain(world, entityOrigin, entityMatrix, frame, slot, baseOpacity, vertexConsumers);
+            drapeIslandOntoTerrain(world, entityOrigin, entityMatrix, frame, slot, distanceFade, vertexConsumers);
         }
     }
 
