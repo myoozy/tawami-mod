@@ -7,18 +7,45 @@ import java.util.Map;
 public class SlotTransform {
     // Camera-only slot scope, kept separate from legacy numeric vehicle variables.
     public final Map<String, Object> seatVariables = new HashMap<>();
-    public double seatRotX, seatRotY, seatRotZ;
+    // Numbered slot operations inherit by name; a child replaces the same operation.
+    public final Map<Integer, double[]> seatRotations = new HashMap<>();
+    public final Map<Integer, double[]> seatOffsets = new HashMap<>();
+    public final Map<Integer, double[]> seatMoves = new HashMap<>();
     public double posX = 0.0, posY = 0.0, posZ = 0.0;
     public double offsetX = 0.0, offsetY = 0.0, offsetZ = 0.0;
     public double rotX = 0.0, rotY = 0.0, rotZ = 0.0;
 
     public SlotTransform() {}
 
+    /** Maps an occupant-local point through the inherited, numbered slot frame. */
+    public double[] transformSeatPoint(double x, double y, double z) {
+        var orders = new java.util.TreeSet<Integer>();
+        orders.addAll(seatRotations.keySet());
+        orders.addAll(seatOffsets.keySet());
+        orders.addAll(seatMoves.keySet());
+        // Intrinsic operations move the frame in ascending order. To map a local
+        // point into the parent frame, apply the composed operations in reverse.
+        for (int order : orders.descendingSet()) {
+            double[] move = seatMoves.get(order);
+            if (move != null) { x += move[0]; y += move[1]; z += move[2]; }
+            double[] offset = seatOffsets.get(order);
+            if (offset != null) { x += x < 0 ? -offset[0] : offset[0]; y += offset[1]; z += offset[2]; }
+            double[] rotation = seatRotations.get(order);
+            if (rotation != null) {
+                SlotTransform axes = new SlotTransform();
+                axes.rotX = rotation[0]; axes.rotY = rotation[1]; axes.rotZ = rotation[2];
+                double[] p = axes.transformNode(x - rotation[3], y - rotation[4], z - rotation[5]);
+                x = p[0] + rotation[3]; y = p[1] + rotation[4]; z = p[2] + rotation[5];
+            }
+        }
+        return new double[]{x, y, z};
+    }
+
     public SlotTransform(SlotTransform parent) {
         seatVariables.putAll(parent.seatVariables);
-        seatRotX = parent.seatRotX;
-        seatRotY = parent.seatRotY;
-        seatRotZ = parent.seatRotZ;
+        seatRotations.putAll(parent.seatRotations);
+        seatOffsets.putAll(parent.seatOffsets);
+        seatMoves.putAll(parent.seatMoves);
         posX = parent.posX;
         posY = parent.posY;
         posZ = parent.posZ;

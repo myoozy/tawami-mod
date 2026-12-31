@@ -17,6 +17,16 @@ established.
 
 ## Current records
 
+Occupant camera slot transforms follow the public
+[Slots documentation](https://documentation.beamng.com/modding/vehicle/sections/slots/)
+and [Occupant Slots documentation](https://documentation.beamng.com/modding/vehicle/sections/occupantslots/).
+The numbered operations are interpreted as intrinsic frames, with matching
+child operations replacing parent operations. Synthetic tests cover replacement
+and operation ordering. Read-only local vehicle assembly was used to compare
+the resulting eye positions across standard and competition configurations.
+This checks rest-pose placement only and does not establish exact runtime
+equivalence with the original camera system.
+
 The project records public format documentation, mathematical models,
 project choices and selected black-box observations as inputs. Reported inputs
 do not establish the origin of every historical decision. Model assumptions and

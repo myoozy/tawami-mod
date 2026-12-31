@@ -21,6 +21,8 @@ import java.util.Map;
  * Uses a two-pass assembly process to ensure valid node connections before structural elements
  */
 public class JBeamAssembler {
+    private static final java.util.regex.Pattern SLOT_OPERATION =
+            java.util.regex.Pattern.compile("node(Rotate|Offset|Move)([1-9]?)");
     private int currentPartId = 0;
     private final List<java.io.File> assetRoots;
 
@@ -494,11 +496,22 @@ public class JBeamAssembler {
             BeamExpressionContext ctx = transform.seatVariables.isEmpty()
                     ? slotBaseContext
                     : BeamExpressionContext.overlay(transform.seatVariables, slotBaseContext);
-            JsonObject seatRotation = objectMember(mod, "nodeRotate1");
-            if (seatRotation != null) {
-                transform.seatRotX += JBeamParser.getDoubleSafe(seatRotation, "x", 0, ctx);
-                transform.seatRotY += JBeamParser.getDoubleSafe(seatRotation, "y", 0, ctx);
-                transform.seatRotZ += JBeamParser.getDoubleSafe(seatRotation, "z", 0, ctx);
+            // Slot operations with the same suffix replace their inherited values.
+            // Keep the numbered frame for occupant cameras, including pivots.
+            for (var field : mod.entrySet()) {
+                var match = SLOT_OPERATION.matcher(field.getKey());
+                if (!match.matches() || !field.getValue().isJsonObject()) continue;
+                int order = match.group(2).isEmpty() ? 0 : Integer.parseInt(match.group(2));
+                JsonObject op = field.getValue().getAsJsonObject();
+                double[] values = new double[]{JBeamParser.getDoubleSafe(op, "x", 0, ctx),
+                        JBeamParser.getDoubleSafe(op, "y", 0, ctx), JBeamParser.getDoubleSafe(op, "z", 0, ctx),
+                        JBeamParser.getDoubleSafe(op, "px", 0, ctx), JBeamParser.getDoubleSafe(op, "py", 0, ctx),
+                        JBeamParser.getDoubleSafe(op, "pz", 0, ctx)};
+                switch (match.group(1)) {
+                    case "Rotate" -> transform.seatRotations.put(order, values);
+                    case "Offset" -> transform.seatOffsets.put(order, values);
+                    case "Move" -> transform.seatMoves.put(order, values);
+                }
             }
 
             // 1. 提取 nodeRotate (按照标准顺序首先生效旋转)

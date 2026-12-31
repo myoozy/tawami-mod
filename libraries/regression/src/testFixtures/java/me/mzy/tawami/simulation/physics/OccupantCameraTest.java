@@ -61,6 +61,32 @@ class OccupantCameraTest {
         }
     }
 
+    @Test
+    void numberedSlotFramesReplaceMatchingParentOperations() {
+        JsonObject root = json("""
+                {"nodes":[["id","posX","posY","posZ"],["a",0,0,0],["b",1,0,0],["c",0,1,0]],
+                 "slots2":[["name","default"],["seatSlot","seat",{
+                   "nodeMove":{"x":100},"nodeRotate1":{"z":90}}]]}
+                """);
+        JsonObject seat = json("""
+                {"slots2":[["name","default"],["personSlot","person",{
+                  "nodeMove":{"x":2},"nodeMove2":{"y":3},
+                  "variables":{"$isDriver":"LHD","$occupant_attachnodeFL":"a",
+                   "$occupant_attachnodeFR":"b","$occupant_attachnodeRL":"c"}}]]}
+                """);
+        JsonObject person = json("""
+                {"slotType":"seat_occupant","camerasInternal":[
+                 ["type","x","y","z","fov"],["occupant.test",1,0,0,55]]}
+                """);
+        var vehicle = new SoftBodyVehicle(null);
+        assertTrue(new JBeamAssembler().assembleVehicle("root", Map.of(),
+                Map.of("root", root, "seat", seat, "person", person), vehicle));
+        float[] eye = new float[3];
+        assertTrue(vehicle.resolveRiderAnchor(eye));
+        // The child's x=2 replaces x=100. The rotated local y=3 contributes -3 on world X.
+        assertArrayEquals(new float[]{-1, 0, -1}, eye, 1e-5f);
+    }
+
 
 
     private static SoftBodyVehicle assemble(boolean supports, boolean occupant) {
