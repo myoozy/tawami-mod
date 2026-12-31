@@ -11,13 +11,7 @@ import me.mzy.tawami.simulation.physics.FlexbodyContainer;
 import me.mzy.tawami.simulation.physics.FlexbodyTears;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.ShaderProgram;
-import net.minecraft.client.gl.VertexBuffer;
-import net.minecraft.client.util.BufferAllocator;
-import net.minecraft.client.render.BufferBuilder;
-import net.minecraft.client.render.OverlayTexture;
-import net.minecraft.client.render.Tessellator;
 import net.minecraft.client.render.VertexFormat;
-import net.minecraft.client.render.VertexFormatElement;
 import net.minecraft.client.render.VertexFormats;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
@@ -39,9 +33,11 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -187,7 +183,8 @@ public class ComputeSkinningPipeline {
     private static final int DIRECT_UNIT_LIGHTMAP = 1;
     private static final int DIRECT_UNIT_NODES = 2;
 
-    private VertexBuffer mcVbo;
+    private record CachedFormatVao(int vaoId, VertexFormatBindingPlan plan) {}
+
     private int customPosNormVbo = -1;
     private int rigVbo = -1;
     private int staticUvVbo = -1;
@@ -196,11 +193,11 @@ public class ComputeSkinningPipeline {
     private int nodeTexture = -1;
     private int transformProgramId = -1;
     private int transformVao = -1;
+    private final Map<VertexFormat, CachedFormatVao> formatVaos = new HashMap<>();
 
     private int directProgramId = -1;
     private int directVao = -1;
-    private int directEbo = -1;
-    private int skinEbo;
+    private int skinEbo = -1;
     private int[] skinIndices;
     private FlexbodyTears tears;
     private int nodeTexture2D = -1;
@@ -217,7 +214,6 @@ public class ComputeSkinningPipeline {
     private VertexFormat.IndexType indexType;
     private int indexSizeBytes;
     private int maxNodeCount;
-    private int lightAttributeIndex = -1;
     private final List<SubMeshRange> subMeshRanges = new ArrayList<>();
     private final List<SubMeshRange> rangeView = Collections.unmodifiableList(subMeshRanges);
     private Set<String> meshMaterialNames = Set.of();
@@ -315,16 +311,26 @@ public class ComputeSkinningPipeline {
     private void initTransformFeedbackPath(FlexbodyContainer flex) throws IOException {
         validateCapabilities();
         SkinningVertexLayout.RIG_INPUT.bufferSizeBytesExact(totalVertices);
+        SkinningVertexLayout.STATIC_UV.bufferSizeBytesExact(totalVertices);
         SkinningVertexLayout.TRANSFORM_OUTPUT.bufferSizeBytesExact(totalVertices);
         Math.multiplyExact(maxNodeCount, 16);
+
+        int[] indices = buildCombinedIndices(flex);
+        if (indices.length < totalVertices) {
+            throw new IllegalStateException("Indexed vehicle mesh contains unused render vertices");
+        }
+        indexType = VertexFormat.IndexType.smallestFor(indices.length);
+        indexSizeBytes = indexType.size;
+
         transformProgramId = TransformFeedbackShaderLoader.compile(
                 loadShaderSource("/assets/tawami/shaders/softbody_transform.vsh"));
         configureSamplerUnits();
         transformVao = GL30.glGenVertexArrays();
         createRigVertexBuffer(flex, transformVao, transformProgramId);
+        createStaticUvBuffer(flex);
+        createIndexBuffer(indices);
         createNodeStream();
-        createMinecraftVertexBuffer(flex);
-        createOutputBufferAndConfigureVertexArray();
+        createOutputBuffer();
     }
 
     private void initDirectDrawPath(FlexbodyContainer flex) throws IOException {
@@ -350,7 +356,8 @@ public class ComputeSkinningPipeline {
         directVao = GL30.glGenVertexArrays();
         createRigVertexBuffer(flex, directVao, directProgramId);
         createStaticUvBuffer(flex);
-        createDirectBuffersOnVao(indices);
+        createIndexBuffer(indices);
+        configureDirectVao();
         createNodeTexture2D(rows);
     }
 
@@ -590,7 +597,7 @@ public class ComputeSkinningPipeline {
         GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, 0);
     }
 
-    private void createDirectBuffersOnVao(int[] indices) {
+    private void createIndexBuffer(int[] indices) {
         ByteBuffer indexData = null;
         try {
             int bytesPerIndex = indexType == VertexFormat.IndexType.SHORT ? Short.BYTES : Integer.BYTES;
@@ -606,21 +613,24 @@ public class ComputeSkinningPipeline {
             }
             indexData.flip();
 
-            directEbo = GL15.glGenBuffers();
-            skinEbo = directEbo;
-            GL30.glBindVertexArray(directVao);
-            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, staticUvVbo);
-            SkinningVertexLayout.STATIC_UV.bindAllToProgram(directProgramId);
-
-            GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, directEbo);
-            GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, indexData, GL15.GL_STATIC_DRAW);
-
+            skinEbo = GL15.glGenBuffers();
+            // Unbind any active VAO so GL_ELEMENT_ARRAY_BUFFER upload does not mutate it.
             GL30.glBindVertexArray(0);
-            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+            GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, skinEbo);
+            GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, indexData, GL15.GL_STATIC_DRAW);
             GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, 0);
         } finally {
             MemoryUtil.memFree(indexData);
         }
+    }
+
+    private void configureDirectVao() {
+        GL30.glBindVertexArray(directVao);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, staticUvVbo);
+        SkinningVertexLayout.STATIC_UV.bindAllToProgram(directProgramId);
+        GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, skinEbo);
+        GL30.glBindVertexArray(0);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
     }
 
     private void createNodeTexture2D(int rows) {
@@ -638,53 +648,6 @@ public class ComputeSkinningPipeline {
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
     }
 
-    private void createMinecraftVertexBuffer(FlexbodyContainer flex) {
-        int[] indices = buildCombinedIndices(flex);
-        if (indices.length < totalVertices) {
-            throw new IllegalStateException("Indexed vehicle mesh contains unused render vertices");
-        }
-
-        mcVbo = new VertexBuffer(VertexBuffer.Usage.STATIC);
-        Tessellator tessellator = Tessellator.getInstance();
-        BufferBuilder builder = tessellator.begin(
-                VertexFormat.DrawMode.TRIANGLES,
-                VertexFormats.POSITION_COLOR_TEXTURE_OVERLAY_LIGHT_NORMAL
-        );
-
-        for (int i = 0; i < totalVertices; i++) {
-            builder.vertex(0, 0, 0)
-                    .color(255, 255, 255, 255)
-                    .texture(flex.uvU[i], flex.uvV[i])
-                    .overlay(OverlayTexture.DEFAULT_UV)
-                    .light(0)
-                    .normal(0, 1, 0);
-        }
-        // BufferBuilder controls VertexBuffer's private draw parameters. Pad
-        // with unreferenced vertices so its index count equals our real EBO
-        // count; only the compact vertices above are addressed by that EBO.
-        for (int i = totalVertices; i < indices.length; i++) {
-            builder.vertex(0, 0, 0)
-                    .color(255, 255, 255, 255)
-                    .texture(0, 0)
-                    .overlay(OverlayTexture.DEFAULT_UV)
-                    .light(0)
-                    .normal(0, 1, 0);
-        }
-
-        var meshData = builder.end();
-        if (meshData == null) {
-            throw new IllegalStateException("Minecraft produced no mesh data for a non-empty vehicle");
-        }
-
-        mcVbo.bind();
-        mcVbo.upload(meshData);
-        indexType = VertexFormat.IndexType.smallestFor(indices.length);
-        indexSizeBytes = indexType.size;
-        uploadIndexBuffer(indices, indexType);
-        skinEbo = GL11.glGetInteger(GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING);
-        VertexBuffer.unbind();
-    }
-
     private int[] buildCombinedIndices(FlexbodyContainer flex) {
         subMeshRanges.clear();
         int totalIndexCount = 0;
@@ -698,7 +661,7 @@ public class ComputeSkinningPipeline {
             }
         }
 
-        Math.multiplyExact(totalIndexCount, VertexFormats.POSITION_COLOR_TEXTURE_OVERLAY_LIGHT_NORMAL.getVertexSizeByte());
+        Math.multiplyExact(totalIndexCount, Integer.BYTES);
         int[] combined = new int[totalIndexCount];
         int indexOffset = 0;
         int vertexOffset = 0;
@@ -774,34 +737,7 @@ public class ComputeSkinningPipeline {
         return DaeMeshLoader.resolveMesh(flex.vehicleNamespace, flex.meshName[mesh]);
     }
 
-    private void uploadIndexBuffer(int[] indices, VertexFormat.IndexType indexType) {
-        int bytesPerIndex = indexType == VertexFormat.IndexType.SHORT
-                ? Short.BYTES
-                : Integer.BYTES;
-        int byteCount = Math.multiplyExact(indices.length, bytesPerIndex);
-
-        try (BufferAllocator allocator = new BufferAllocator(byteCount)) {
-            long address = allocator.allocate(byteCount);
-            ByteBuffer indexData = MemoryUtil.memByteBuffer(address, byteCount);
-            if (indexType == VertexFormat.IndexType.SHORT) {
-                for (int index : indices) {
-                    indexData.putShort((short) index);
-                }
-            } else {
-                for (int index : indices) {
-                    indexData.putInt(index);
-                }
-            }
-
-            BufferAllocator.CloseableBuffer allocated = allocator.getAllocated();
-            if (allocated == null) {
-                throw new IllegalStateException("Failed to allocate the vehicle index buffer");
-            }
-            mcVbo.uploadIndexBuffer(allocated);
-        }
-    }
-
-    private void createOutputBufferAndConfigureVertexArray() {
+    private void createOutputBuffer() {
         customPosNormVbo = GL15.glGenBuffers();
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, customPosNormVbo);
         GL15.glBufferData(
@@ -810,29 +746,36 @@ public class ComputeSkinningPipeline {
                 GL15.GL_STREAM_DRAW
         );
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
-
-        VertexFormat format = VertexFormats.POSITION_COLOR_TEXTURE_OVERLAY_LIGHT_NORMAL;
-        int positionIndex = requireAttributeIndex(format, VertexFormatElement.POSITION);
-        int normalIndex = requireAttributeIndex(format, VertexFormatElement.NORMAL);
-        lightAttributeIndex = requireAttributeIndex(format, VertexFormatElement.UV_2);
-
-        // This VAO belongs exclusively to mcVbo, so the dynamic bindings can be
-        // installed once rather than mutating and restoring them on every draw.
-        mcVbo.bind();
-        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, customPosNormVbo);
-        SkinningVertexLayout.TRANSFORM_OUTPUT.bindAttribute(positionIndex, SkinningVertexLayout.VARYING_POSITION);
-        SkinningVertexLayout.TRANSFORM_OUTPUT.bindAttribute(normalIndex, SkinningVertexLayout.VARYING_NORMAL);
-        GL20.glDisableVertexAttribArray(lightAttributeIndex);
-        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
-        VertexBuffer.unbind();
     }
 
-    private int requireAttributeIndex(VertexFormat format, VertexFormatElement element) {
-        int index = format.getElements().indexOf(element);
-        if (index < 0) {
-            throw new IllegalStateException("Minecraft vertex format is missing required element " + element);
+    private CachedFormatVao vaoForShader(ShaderProgram shader) {
+        VertexFormat format = shader.getFormat();
+        if (format == null) {
+            format = VertexFormats.POSITION_COLOR_TEXTURE_OVERLAY_LIGHT_NORMAL;
         }
-        return index;
+        CachedFormatVao cached = formatVaos.get(format);
+        if (cached != null) {
+            return cached;
+        }
+
+        VertexFormatBindingPlan plan = VertexFormatBindingPlan.from(format);
+        int vaoId = GL30.glGenVertexArrays();
+        int previousVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+        int previousArrayBuffer = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
+        try {
+            GL30.glBindVertexArray(vaoId);
+            plan.configureBoundVao(customPosNormVbo, staticUvVbo, skinEbo);
+        } catch (RuntimeException exception) {
+            GL30.glDeleteVertexArrays(vaoId);
+            throw exception;
+        } finally {
+            GL30.glBindVertexArray(previousVao);
+            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, previousArrayBuffer);
+        }
+
+        cached = new CachedFormatVao(vaoId, plan);
+        formatVaos.put(format, cached);
+        return cached;
     }
 
     public boolean updateGpuSkinning(
@@ -871,7 +814,7 @@ public class ComputeSkinningPipeline {
                 }
                 runTransformFeedback();
             }
-            if (skinEbo != 0 && tears != null) {
+            if (skinEbo > 0 && tears != null) {
                 try {
                     if (tears.update(interpX, interpY, interpZ)) uploadTornRange();
                 } catch (RuntimeException failure) {
@@ -1080,7 +1023,7 @@ public class ComputeSkinningPipeline {
      */
     public void draw(Matrix4f modelView, Matrix4f projection, ShaderProgram shader, int packedLight) {
         RenderSystem.assertOnRenderThread();
-        if (!hasValidOutput()) {
+        if (!hasValidOutput() || shader == null) {
             return;
         }
         if (mode == Mode.DIRECT_DRAW) {
@@ -1090,15 +1033,7 @@ public class ComputeSkinningPipeline {
             return;
         }
 
-        mcVbo.bind();
-        try {
-            int blockLight = packedLight & 0xFFFF;
-            int skyLight = packedLight >>> 16 & 0xFFFF;
-            GL30.glVertexAttribI2i(lightAttributeIndex, blockLight, skyLight);
-            mcVbo.draw(modelView, projection, shader);
-        } finally {
-            VertexBuffer.unbind();
-        }
+        drawIndexedWithShader(0, totalIndexCount, modelView, projection, shader, packedLight);
     }
 
     /**
@@ -1151,41 +1086,52 @@ public class ComputeSkinningPipeline {
             return;
         }
 
-        mcVbo.bind();
+        float[] previousColor = RenderSystem.getShaderColor();
+        float prevR = previousColor[0], prevG = previousColor[1];
+        float prevB = previousColor[2], prevA = previousColor[3];
+        int previousTexture0 = RenderSystem.getShaderTexture(0);
+        RgbaColor factor = plan.colorFactor();
+
         try {
-            int blockLight = packedLight & 0xFFFF;
-            int skyLight = packedLight >>> 16 & 0xFFFF;
-            GL30.glVertexAttribI2i(lightAttributeIndex, blockLight, skyLight);
+            RenderSystem.setShaderTexture(0, diffuseTextureId);
+            RenderSystem.setShaderColor(factor.r() * gain, factor.g() * gain, factor.b() * gain, factor.a());
+            drawIndexedWithShader(range.combinedStartIndex, range.indexCount,
+                    modelView, projection, shader, packedLight);
+        } finally {
+            RenderSystem.setShaderColor(prevR, prevG, prevB, prevA);
+            RenderSystem.setShaderTexture(0, previousTexture0);
+        }
+    }
 
-            float[] previousColor = RenderSystem.getShaderColor();
-            float prevR = previousColor[0], prevG = previousColor[1];
-            float prevB = previousColor[2], prevA = previousColor[3];
-            int previousTexture0 = RenderSystem.getShaderTexture(0);
-            RgbaColor factor = plan.colorFactor();
-
+    private void drawIndexedWithShader(
+            int startIndex,
+            int indexCount,
+            Matrix4f modelView,
+            Matrix4f projection,
+            ShaderProgram shader,
+            int packedLight
+    ) {
+        CachedFormatVao binding = vaoForShader(shader);
+        int previousVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+        GL30.glBindVertexArray(binding.vaoId());
+        try {
+            shader.initializeUniforms(VertexFormat.DrawMode.TRIANGLES, modelView, projection,
+                    MinecraftClient.getInstance().getWindow());
+            boolean bound = false;
             try {
-                RenderSystem.setShaderTexture(0, diffuseTextureId);
-                RenderSystem.setShaderColor(factor.r() * gain, factor.g() * gain, factor.b() * gain, factor.a());
-                shader.initializeUniforms(VertexFormat.DrawMode.TRIANGLES, modelView, projection,
-                        MinecraftClient.getInstance().getWindow());
-                boolean bound = false;
-                try {
-                    shader.bind();
-                    bound = true;
-                    long byteOffset = (long) range.combinedStartIndex * indexSizeBytes;
-                    GL11.glDrawElements(VertexFormat.DrawMode.TRIANGLES.glMode,
-                            range.indexCount, indexType.glType, byteOffset);
-                } finally {
-                    if (bound) {
-                        shader.unbind(); // also runs if the draw throws
-                    }
-                }
+                shader.bind();
+                bound = true;
+                binding.plan().applyConstantAttributes(packedLight);
+                long byteOffset = (long) startIndex * indexSizeBytes;
+                GL11.glDrawElements(VertexFormat.DrawMode.TRIANGLES.glMode,
+                        indexCount, indexType.glType, byteOffset);
             } finally {
-                RenderSystem.setShaderColor(prevR, prevG, prevB, prevA);
-                RenderSystem.setShaderTexture(0, previousTexture0);
+                if (bound) {
+                    shader.unbind(); // also runs if the draw throws
+                }
             }
         } finally {
-            VertexBuffer.unbind();
+            GL30.glBindVertexArray(previousVao);
         }
     }
 
@@ -1259,9 +1205,12 @@ public class ComputeSkinningPipeline {
     }
 
     private void releaseGlResources() {
-        skinEbo = 0;
         skinIndices = null;
         tears = null;
+        for (CachedFormatVao cached : formatVaos.values()) {
+            GL30.glDeleteVertexArrays(cached.vaoId());
+        }
+        formatVaos.clear();
         if (transformProgramId != -1) {
             GL20.glDeleteProgram(transformProgramId);
             transformProgramId = -1;
@@ -1278,9 +1227,9 @@ public class ComputeSkinningPipeline {
             GL30.glDeleteVertexArrays(directVao);
             directVao = -1;
         }
-        if (directEbo != -1) {
-            GL15.glDeleteBuffers(directEbo);
-            directEbo = -1;
+        if (skinEbo != -1) {
+            GL15.glDeleteBuffers(skinEbo);
+            skinEbo = -1;
         }
         if (nodeTexture2D != -1) {
             GL11.glDeleteTextures(nodeTexture2D);
@@ -1308,10 +1257,6 @@ public class ComputeSkinningPipeline {
         if (customPosNormVbo != -1) {
             GL15.glDeleteBuffers(customPosNormVbo);
             customPosNormVbo = -1;
-        }
-        if (mcVbo != null) {
-            mcVbo.close();
-            mcVbo = null;
         }
         if (nodeUploadBuffer != null) {
             MemoryUtil.memFree(nodeUploadBuffer);
