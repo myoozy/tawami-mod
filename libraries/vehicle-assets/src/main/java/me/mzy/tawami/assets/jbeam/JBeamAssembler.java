@@ -225,6 +225,13 @@ public class JBeamAssembler {
                             rotatorConfigBlackboard
                     );
                 }
+                for (String legacySection : List.of("hubWheels", "wheels")) {
+                    if (entry.json.has(legacySection) && entry.json.get(legacySection).isJsonArray()
+                            && entry.json.getAsJsonArray(legacySection).size() > 1) {
+                        System.err.println("[wheels] part '" + entry.partName
+                                + "' contains unsupported section '" + legacySection + "'");
+                    }
+                }
             }
             System.out.println("✅ Pass 3 Complete: Wheels generated.");
 

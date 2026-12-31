@@ -637,7 +637,7 @@ public final class BaselinePowertrainCompiler {
                     found = index;
                 }
             }
-            if (found == -1) failures.add(device.name() + ": missing wheel '" + name + "'");
+            if (found == -1) failures.add(device.name() + ": missing wheel '" + name + "' [available: " + formatAvailableWheels(wheels) + "]");
             else links.add(new WheelLink(found, ratio, share, primaryPath));
         } else if (Set.of("shaft", "torsionReactor", "rangeBox").contains(device.type())) {
             int port = outputPort(device);
@@ -1440,6 +1440,15 @@ public final class BaselinePowertrainCompiler {
         if (outputs.isEmpty()) return "none";
         return outputs.stream().map(d -> d.name() + "@" + d.inputIndex())
                 .collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    private static String formatAvailableWheels(WheelContainer wheels) {
+        if (wheels == null || wheels.count <= 0) return "none";
+        List<String> names = new ArrayList<>(wheels.count);
+        for (int i = 0; i < wheels.count; i++) {
+            names.add(wheels.name[i]);
+        }
+        return String.join(", ", names);
     }
 
     private static boolean rootInput(Device d) {
