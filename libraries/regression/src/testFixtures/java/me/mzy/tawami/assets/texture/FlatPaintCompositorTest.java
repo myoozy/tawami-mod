@@ -97,14 +97,14 @@ class FlatPaintCompositorTest {
                 1f, 1f, 1f,
                 true);
 
-        // Pixel 0: pure Red -> ABGR 0xFF0000FF
-        assertEquals(0xFF0000FF, result.getPixelRgba(0, 0));
-        // Pixel 1: pure Green -> ABGR 0xFF00FF00
+        // Pixel 0: pure Red -> ARGB 0xFFFF0000
+        assertEquals(0xFFFF0000, result.getPixelRgba(0, 0));
+        // Pixel 1: pure Green -> ARGB 0xFF00FF00
         assertEquals(0xFF00FF00, result.getPixelRgba(1, 0));
-        // Pixel 2: pure Blue -> ABGR 0xFFFF0000
-        assertEquals(0xFFFF0000, result.getPixelRgba(2, 0));
-        // Pixel 3: R+G normalized 50/50 -> R=128, G=128, B=0 -> ABGR 0xFF008080
-        assertEquals(0xFF008080, result.getPixelRgba(3, 0));
+        // Pixel 2: pure Blue -> ARGB 0xFF0000FF
+        assertEquals(0xFF0000FF, result.getPixelRgba(2, 0));
+        // Pixel 3: R+G normalized 50/50 -> R=128, G=128, B=0 -> ARGB 0xFF808000
+        assertEquals(0xFF808000, result.getPixelRgba(3, 0));
         // Pixel 4: alpha=0 -> native base white -> 0xFFFFFFFF
         assertEquals(0xFFFFFFFF, result.getPixelRgba(4, 0));
     }

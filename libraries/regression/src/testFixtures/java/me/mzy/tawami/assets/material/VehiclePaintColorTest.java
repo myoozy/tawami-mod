@@ -100,7 +100,7 @@ class VehiclePaintColorTest {
 
         assertEquals("red,#00ff00,blue", VehiclePaintColor.canonicalPalette("red", "#0f0", "blue"));
         assertEquals("", VehiclePaintColor.canonicalPalette("", " ", null));
-        assertNull(VehiclePaintColor.canonicalPalette("red", "bad", ""));
+        assertNull(VehiclePaintColor.canonicalPalette("red", "not-a-color", ""));
 
         VehiclePaintColor.PaintPalette palette = VehiclePaintColor.parsePalette("red,,#0000ff");
         assertEquals(VehiclePaintColor.parse("red"), palette.primary());
