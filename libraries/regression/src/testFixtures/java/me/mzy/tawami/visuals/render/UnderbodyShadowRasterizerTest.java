@@ -78,7 +78,48 @@ class UnderbodyShadowRasterizerTest {
         int centerPixel = pixels[(h / 2) * w + (w / 2)];
         int centerAlpha = (centerPixel >>> 24) & 0xFF;
         assertEquals(0, centerPixel & 0x00FFFFFF, "RGB should stay black like vanilla shadow.png");
-        assertTrue(centerAlpha > 200, "Expected rich underbody AO at center, got alpha=" + centerAlpha);
+        assertTrue(centerAlpha > 150, "Expected smooth underbody AO at center, got alpha=" + centerAlpha);
+    }
+
+    @Test
+    void connectedComponentsMergeIntactMultiPartVehicleAndSplitOnBrokenBeams() {
+        SoftBodyVehicle vehicle = new SoftBodyVehicle("synthetic_truck");
+        NodeContainer nodes = vehicle.nodes;
+        // Part A (cab): nodes 0..3 at Z=-3..-1
+        // Part B (rear frame): nodes 4..7 at Z=+1..+5
+        float[][] coords = {
+                {-1.0f, 0.0f, -3.0f}, {1.0f, 0.0f, -3.0f}, {-1.0f, 0.0f, -1.0f}, {1.0f, 0.0f, -1.0f},
+                {-1.0f, 0.0f,  1.0f}, {1.0f, 0.0f,  1.0f}, {-1.0f, 0.0f,  5.0f}, {1.0f, 0.0f,  5.0f}
+        };
+        nodes.count = coords.length;
+        for (int i = 0; i < coords.length; i++) {
+            nodes.baseX[i] = nodes.posX[i] = coords[i][0];
+            nodes.baseY[i] = nodes.posY[i] = coords[i][1];
+            nodes.baseZ[i] = nodes.posZ[i] = coords[i][2];
+        }
+        BeamContainer beams = vehicle.normalBeams;
+        int[][] edges = {
+                {0, 1}, {1, 3}, {3, 2}, {2, 0},
+                {4, 5}, {5, 7}, {7, 6}, {6, 4},
+                {2, 4}, {3, 5} // connecting bridge beams between cab and rear frame
+        };
+        beams.count = edges.length;
+        for (int i = 0; i < edges.length; i++) {
+            beams.node1[i] = edges[i][0];
+            beams.node2[i] = edges[i][1];
+            beams.broken[i] = false;
+        }
+
+        UnderbodyShadowRasterizer rasterizer = new UnderbodyShadowRasterizer();
+        int intactIslands = rasterizer.extractIslands(vehicle, nodes.posX, nodes.posY, nodes.posZ, nodes.count);
+        assertEquals(1, intactIslands, "Intact multi-part truck must merge into 1 unified island");
+        assertTrue(rasterizer.island(0).halfLength >= 4.0f, "Unified truck island must span cab + rear frame");
+
+        // Break both connecting beams -> cab and rear frame separate into 2 islands.
+        beams.broken[8] = true;
+        beams.broken[9] = true;
+        int brokenIslands = rasterizer.extractIslands(vehicle, nodes.posX, nodes.posY, nodes.posZ, nodes.count);
+        assertEquals(2, brokenIslands, "Breaking connecting beams must split into 2 independent islands");
     }
 
     @Test

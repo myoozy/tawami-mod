@@ -39,13 +39,13 @@ public final class UnderbodyShadowRenderer {
     private static final float MAX_FADE_HEIGHT = 2.75f;
     /** Vertical search depth in blocks below each island's bottom. */
     private static final int MAX_DROP_BLOCKS = 3;
-    /** Hard cap on block columns per axis for a single island (guards against exploded meshes). */
-    private static final int MAX_BLOCK_SPAN = 16;
+    /** Hard cap on block columns per axis for a single island (covers long trucks/buses). */
+    private static final int MAX_BLOCK_SPAN = 20;
     /** Matches vanilla EntityRenderDispatcher shadow Y-bias to prevent Z-fighting. */
     private static final float SURFACE_Y_OFFSET = 0.015625f;
 
-    private static final float VANILLA_BASE_OPACITY = 0.94f;
-    private static final float SHADER_BASE_OPACITY = 0.48f;
+    private static final float VANILLA_BASE_OPACITY = 0.78f;
+    private static final float SHADER_BASE_OPACITY = 0.38f;
 
     public static final UnderbodyShadowRenderer INSTANCE = new UnderbodyShadowRenderer();
 
