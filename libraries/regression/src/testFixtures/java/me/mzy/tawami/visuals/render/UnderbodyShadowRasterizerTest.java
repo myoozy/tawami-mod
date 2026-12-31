@@ -7,7 +7,7 @@ import me.mzy.tawami.simulation.physics.TriangleContainer;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class UnderbodyShadowRasterizerTest {
@@ -135,14 +135,16 @@ class UnderbodyShadowRasterizerTest {
     }
 
     @Test
-    void shapeHashIsInvariantToHorizontalTranslationAndYawButDetectsDeformation() {
+    void texelHysteresisIgnoresMotionAndJitterButDetectsRealDeformation() {
         SoftBodyVehicle vehicle = syntheticBoxVehicle();
         UnderbodyShadowRasterizer rasterizer = new UnderbodyShadowRasterizer();
+        UnderbodyShadowRasterizer.ShapeSnapshot baked = new UnderbodyShadowRasterizer.ShapeSnapshot();
         int n = vehicle.nodes.count;
 
         assertEquals(1, rasterizer.extractIslands(vehicle, null, vehicle.nodes.posX, vehicle.nodes.posY, vehicle.nodes.posZ, n));
-        long baselineHash = rasterizer.island(0).shapeHash;
+        rasterizer.island(0).copySnapshotTo(baked);
 
+        // Rotate by 37 degrees in XZ, translate, and add 5mm jitter -> must stay within texel tolerance.
         double rad = Math.toRadians(37.0);
         float cos = (float) Math.cos(rad);
         float sin = (float) Math.sin(rad);
@@ -150,24 +152,24 @@ class UnderbodyShadowRasterizerTest {
         float[] ty = new float[n];
         float[] tz = new float[n];
         for (int i = 0; i < n; i++) {
-            float x = vehicle.nodes.posX[i];
+            float x = vehicle.nodes.posX[i] + ((i & 1) == 0 ? 0.005f : -0.005f);
             float z = vehicle.nodes.posZ[i];
             tx[i] = x * cos - z * sin + 12.5f;
             ty[i] = vehicle.nodes.posY[i] + 3.0f;
             tz[i] = x * sin + z * cos - 7.25f;
         }
         assertEquals(1, rasterizer.extractIslands(vehicle, null, tx, ty, tz, n));
-        assertEquals(baselineHash, rasterizer.island(0).shapeHash,
-                "Pure horizontal motion + yaw must keep shapeHash stable to skip redundant rebakes");
+        assertFalse(rasterizer.island(0).exceedsTexelTolerance(baked),
+                "Horizontal motion, yaw, and sub-texel jitter must not trigger a rebake");
 
-        // Crush the front end inward by 0.6m.
+        // Crush the front end inward by 0.6m -> must exceed texel tolerance.
         tx[2] -= 0.6f * sin;
         tz[2] -= 0.6f * cos;
         tx[3] -= 0.6f * sin;
         tz[3] -= 0.6f * cos;
         assertEquals(1, rasterizer.extractIslands(vehicle, null, tx, ty, tz, n));
-        assertNotEquals(baselineHash, rasterizer.island(0).shapeHash,
-                "Deformation must invalidate shapeHash");
+        assertTrue(rasterizer.island(0).exceedsTexelTolerance(baked),
+                "Real deformation must trigger a rebake");
     }
 
     @Test

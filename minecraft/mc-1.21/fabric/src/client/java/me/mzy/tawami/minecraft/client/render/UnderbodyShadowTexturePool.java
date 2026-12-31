@@ -31,7 +31,8 @@ public final class UnderbodyShadowTexturePool {
         private long ownerKey = Long.MIN_VALUE;
         private long lastUsedFrame = -1L;
         private long lastBakeNanos = 0L;
-        private long bakedShapeHash = 0L;
+        private final UnderbodyShadowRasterizer.ShapeSnapshot bakedSnapshot =
+                new UnderbodyShadowRasterizer.ShapeSnapshot();
         private int bakedRepairRevision = -1;
         private boolean hasValidPixels = false;
 
@@ -39,17 +40,26 @@ public final class UnderbodyShadowTexturePool {
             this.textureId = Identifier.of(Tawami.MOD_ID, "dynamic/underbody_shadow_" + index);
         }
 
-        public boolean needsBake(long shapeHash, int repairRevision, long nowNanos) {
+        public boolean hasValidPixels() {
+            return hasValidPixels;
+        }
+
+        public boolean needsBake(UnderbodyShadowRasterizer.IslandFrame frame, int repairRevision, long nowNanos) {
             if (!hasValidPixels || bakedRepairRevision != repairRevision) {
                 return true;
             }
-            if (bakedShapeHash == shapeHash) {
+            if ((nowNanos - lastBakeNanos) < REBAKE_INTERVAL_NANOS) {
                 return false;
             }
-            return (nowNanos - lastBakeNanos) >= REBAKE_INTERVAL_NANOS;
+            return frame.exceedsTexelTolerance(bakedSnapshot);
         }
 
-        public void uploadPixels(int[] abgrPixels, long shapeHash, int repairRevision, long nowNanos) {
+        public void uploadPixels(
+                int[] abgrPixels,
+                UnderbodyShadowRasterizer.IslandFrame frame,
+                int repairRevision,
+                long nowNanos
+        ) {
             ensureTextureRegistered();
             NativeImage image = texture.getImage();
             if (image == null) {
@@ -64,7 +74,7 @@ public final class UnderbodyShadowTexturePool {
                 }
             }
             texture.upload();
-            this.bakedShapeHash = shapeHash;
+            frame.copySnapshotTo(this.bakedSnapshot);
             this.bakedRepairRevision = repairRevision;
             this.lastBakeNanos = nowNanos;
             this.hasValidPixels = true;
@@ -75,6 +85,7 @@ public final class UnderbodyShadowTexturePool {
                 this.ownerKey = key;
                 this.hasValidPixels = false;
                 this.bakedRepairRevision = -1;
+                this.bakedSnapshot.invalidate();
             }
             this.lastUsedFrame = frameSequence;
         }
@@ -84,6 +95,7 @@ public final class UnderbodyShadowTexturePool {
             this.lastUsedFrame = -1L;
             this.hasValidPixels = false;
             this.bakedRepairRevision = -1;
+            this.bakedSnapshot.invalidate();
         }
 
         private void ensureTextureRegistered() {

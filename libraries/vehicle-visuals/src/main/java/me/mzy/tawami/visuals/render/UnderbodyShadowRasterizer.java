@@ -15,20 +15,21 @@ import java.util.Arrays;
  * <p>Architecture highlights:
  * <ul>
  *   <li><b>True physical connectivity:</b> Groups nodes by intact structural beams
- *       (DSU over non-broken normal/support/bounded/L beams) so an intact multi-part
- *       vehicle forms ONE unified decal, while torn-off crash pieces split into
- *       independent decals.</li>
- *   <li><b>Derived padding:</b> Outer margin is computed directly from the Gaussian
- *       blur kernel's pixel support so the gradient always reaches zero cleanly before
- *       the 1-texel transparent border without arbitrary per-vehicle constants.</li>
- *   <li><b>Banding-free 8-bit output:</b> Applies 4x4 Bayer ordered dithering before
- *       quantizing to 8-bit alpha so smooth gradients on flat terrain stay free of
- *       contour rings without increasing texture resolution.</li>
+ *       ({@code normalBeams} &amp; {@code lBeams}, ignoring one-way limiters and
+ *       over-stretched beams) so an intact multi-part vehicle forms ONE unified decal,
+ *       while torn-off crash pieces split into independent decals.</li>
+ *   <li><b>Fast low-res blur + smooth upsample:</b> Rasterizes geometry and runs the
+ *       bulk of Gaussian smoothing on the compact {@code 32x64} field, then bilinearly
+ *       upsamples 2x to {@code 64x128} with one final smoothing pass and 4x4 Bayer
+ *       ordered dithering for banding-free gradients.</li>
+ *   <li><b>Texel-scale hysteresis:</b> Tracks 32 local-frame sample points per island
+ *       in normalized texel space so sub-texel physics jitter never triggers redundant
+ *       rebakes (no hardcoded centimetre threshold).</li>
  * </ul>
  */
 public final class UnderbodyShadowRasterizer {
 
-    /** Low-res heightfield dimensions used for fast triangle/beam rasterization. */
+    /** Low-res heightfield dimensions used for fast rasterization and primary blur. */
     private static final int FIELD_WIDTH = 32;
     private static final int FIELD_HEIGHT = 64;
     private static final int FIELD_PIXELS = FIELD_WIDTH * FIELD_HEIGHT;
@@ -37,6 +38,9 @@ public final class UnderbodyShadowRasterizer {
     public static final int TEX_WIDTH = 64;
     public static final int TEX_HEIGHT = 128;
     public static final int PIXEL_COUNT = TEX_WIDTH * TEX_HEIGHT;
+
+    /** Number of sampled local-space control points stored per island for jitter-proof dirty checks. */
+    public static final int SAMPLE_POINTS = 32;
 
     /** Minimum nodes required for an island to cast a decal (filters tiny debris). */
     public static final int MIN_ISLAND_NODES = 4;
@@ -50,24 +54,41 @@ public final class UnderbodyShadowRasterizer {
     /** Hard cap on a single island's padded half-extent (metres) to guard against exploded physics. */
     public static final float MAX_HALF_EXTENT = 12.0f;
 
-    // Physical height attenuation rates (metres^-1).
+    // Physical height attenuation rates (metres^-1) precomputed into a 256-entry LUT.
     private static final float CONTACT_DECAY = 2.5f;
     private static final float AMBIENT_DECAY = 0.45f;
+    private static final float LUT_MAX_HEIGHT = 8.0f;
+    private static final int LUT_SIZE = 256;
+    private static final float LUT_SCALE = (LUT_SIZE - 1) / LUT_MAX_HEIGHT;
+    private static final float[] CONTACT_LUT = new float[LUT_SIZE];
+    private static final float[] AMBIENT_LUT = new float[LUT_SIZE];
 
-    // Separable sliding-window box blur radii on the 64x128 output grid.
-    private static final int CONTACT_BLUR_RADIUS_X = 2;
-    private static final int CONTACT_BLUR_RADIUS_Y = 3;
-    private static final int CONTACT_BLUR_PASSES = 3;
-    private static final int AMBIENT_BLUR_RADIUS_X = 4;
-    private static final int AMBIENT_BLUR_RADIUS_Y = 6;
-    private static final int AMBIENT_BLUR_PASSES = 3;
+    static {
+        for (int i = 0; i < LUT_SIZE; i++) {
+            float h = i / LUT_SCALE;
+            CONTACT_LUT[i] = (float) Math.exp(-CONTACT_DECAY * h);
+            AMBIENT_LUT[i] = (float) Math.exp(-AMBIENT_DECAY * h);
+        }
+    }
 
-    // Effective Gaussian spread in texels (2 * radius + 1 border texel) used to derive
-    // exact world-space padding so the blurred shadow decays cleanly inside [0, 1].
-    private static final float MARGIN_TEXELS_X = 2.0f * AMBIENT_BLUR_RADIUS_X + 1.0f;
-    private static final float MARGIN_TEXELS_Y = 2.0f * AMBIENT_BLUR_RADIUS_Y + 1.0f;
+    // Two fast blur passes at 32x64 + one final smoothing pass at 64x128 after 2x upsample.
+    private static final int LOW_CONTACT_RADIUS_X = 1;
+    private static final int LOW_CONTACT_RADIUS_Y = 1;
+    private static final int LOW_AMBIENT_RADIUS_X = 2;
+    private static final int LOW_AMBIENT_RADIUS_Y = 3;
+    private static final int HI_SMOOTH_RADIUS_X = 1;
+    private static final int HI_SMOOTH_RADIUS_Y = 2;
+
+    // Effective Gaussian spread in output texels used to derive exact world-space padding.
+    private static final float MARGIN_TEXELS_X = 2.0f * (LOW_AMBIENT_RADIUS_X * 2 + HI_SMOOTH_RADIUS_X) + 1.0f;
+    private static final float MARGIN_TEXELS_Y = 2.0f * (LOW_AMBIENT_RADIUS_Y * 2 + HI_SMOOTH_RADIUS_Y) + 1.0f;
     private static final float PAD_RATIO_X = MARGIN_TEXELS_X / (TEX_WIDTH - 2.0f * MARGIN_TEXELS_X);
     private static final float PAD_RATIO_Y = MARGIN_TEXELS_Y / (TEX_HEIGHT - 2.0f * MARGIN_TEXELS_Y);
+
+    // Sub-texel movement threshold in normalized [0, 1] UV space (1 low-res heightfield texel).
+    private static final float UV_HYSTERESIS_U = 1.0f / FIELD_WIDTH;
+    private static final float UV_HYSTERESIS_V = 1.0f / FIELD_HEIGHT;
+    private static final float HEIGHT_HYSTERESIS_FRACTION = 1.0f / FIELD_WIDTH;
 
     private static final float END_SLICE_FRACTION = 0.22f;
     private static final float MIN_ANCHOR_SPAN_SQ = 0.04f;
@@ -105,8 +126,12 @@ public final class UnderbodyShadowRasterizer {
         public float halfWidth;
         /** Padded half-length along forward axis (metres). */
         public float halfLength;
-        /** Quantized shape fingerprint used to skip redundant texture rebakes. */
-        public long shapeHash;
+
+        /** Compact local-space sample snapshot used for texel-scale hysteresis dirty checks. */
+        public int sampleCount;
+        public final float[] sampleU = new float[SAMPLE_POINTS];
+        public final float[] sampleV = new float[SAMPLE_POINTS];
+        public final float[] sampleH = new float[SAMPLE_POINTS];
 
         void reset(int id) {
             this.islandId = id;
@@ -121,7 +146,59 @@ public final class UnderbodyShadowRasterizer {
             this.rightZ = 0.0f;
             this.halfWidth = 0.0f;
             this.halfLength = 0.0f;
-            this.shapeHash = 0L;
+            this.sampleCount = 0;
+        }
+
+        /**
+         * Returns true if this frame differs from a previously baked snapshot by at least
+         * one low-res heightfield texel (or topology/bounds changed significantly).
+         * Completely invariant to world translation, horizontal yaw, and sub-texel jitter.
+         */
+        public boolean exceedsTexelTolerance(ShapeSnapshot prev) {
+            if (prev.nodeCount != nodeCount || prev.sampleCount != sampleCount) {
+                return true;
+            }
+            if (Math.abs(halfWidth - prev.halfWidth) > halfWidth * UV_HYSTERESIS_U
+                    || Math.abs(halfLength - prev.halfLength) > halfLength * UV_HYSTERESIS_V) {
+                return true;
+            }
+            float heightSpan = Math.max(0.5f, maxY - minY);
+            float heightTol = heightSpan * HEIGHT_HYSTERESIS_FRACTION;
+            for (int i = 0; i < sampleCount; i++) {
+                if (Math.abs(sampleU[i] - prev.sampleU[i]) > UV_HYSTERESIS_U
+                        || Math.abs(sampleV[i] - prev.sampleV[i]) > UV_HYSTERESIS_V
+                        || Math.abs(sampleH[i] - prev.sampleH[i]) > heightTol) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** Copies this frame's local-space shape signature into {@code dst}. */
+        public void copySnapshotTo(ShapeSnapshot dst) {
+            dst.nodeCount = this.nodeCount;
+            dst.halfWidth = this.halfWidth;
+            dst.halfLength = this.halfLength;
+            dst.sampleCount = this.sampleCount;
+            System.arraycopy(this.sampleU, 0, dst.sampleU, 0, this.sampleCount);
+            System.arraycopy(this.sampleV, 0, dst.sampleV, 0, this.sampleCount);
+            System.arraycopy(this.sampleH, 0, dst.sampleH, 0, this.sampleCount);
+        }
+    }
+
+    /** Lightweight persistent snapshot held per texture-pool slot to avoid jitter rebakes. */
+    public static final class ShapeSnapshot {
+        int nodeCount = -1;
+        float halfWidth;
+        float halfLength;
+        int sampleCount;
+        final float[] sampleU = new float[SAMPLE_POINTS];
+        final float[] sampleV = new float[SAMPLE_POINTS];
+        final float[] sampleH = new float[SAMPLE_POINTS];
+
+        public void invalidate() {
+            this.nodeCount = -1;
+            this.sampleCount = 0;
         }
     }
 
@@ -162,11 +239,11 @@ public final class UnderbodyShadowRasterizer {
     private final float[] minHeight = new float[FIELD_PIXELS];
     private final float[] lowContact = new float[FIELD_PIXELS];
     private final float[] lowAmbient = new float[FIELD_PIXELS];
+    private final float[] lowBlurTransposed = new float[FIELD_PIXELS];
 
-    // Smooth upsampled AO scratch (64x128 = 8192 floats).
-    private final float[] hiContact = new float[PIXEL_COUNT];
-    private final float[] hiAmbient = new float[PIXEL_COUNT];
-    private final float[] blurTemp = new float[PIXEL_COUNT];
+    // Output-res AO scratch (64x128 = 8192 floats).
+    private final float[] hiCombined = new float[PIXEL_COUNT];
+    private final float[] hiBlurTransposed = new float[PIXEL_COUNT];
 
     public UnderbodyShadowRasterizer() {
         for (int i = 0; i < islands.length; i++) {
@@ -365,7 +442,6 @@ public final class UnderbodyShadowRasterizer {
                 continue;
             }
 
-            // Padding derived directly from the blur kernel's pixel support on each axis.
             float padU = rawWidth * PAD_RATIO_X;
             float padV = rawLength * PAD_RATIO_Y;
 
@@ -375,7 +451,7 @@ public final class UnderbodyShadowRasterizer {
             frame.centerZ = midU * frame.rightZ + midV * frame.fwdZ;
             frame.halfWidth = Math.min(0.5f * rawWidth + padU, MAX_HALF_EXTENT);
             frame.halfLength = Math.min(0.5f * rawLength + padV, MAX_HALF_EXTENT);
-            frame.shapeHash = computeShapeHash(s, frame, interpX, interpY, interpZ, nodeCount);
+            captureLocalSamples(s, frame, interpX, interpY, interpZ, nodeCount);
 
             if (validCount != s) {
                 copyFrame(frame, islands[validCount]);
@@ -393,9 +469,9 @@ public final class UnderbodyShadowRasterizer {
     }
 
     /**
-     * Rasterizes the specified island onto a fast {@code 32x64} heightfield, bilinearly
-     * upsamples 2x to {@code 64x128}, runs O(1)-per-pixel sliding-window Gaussian blur,
-     * and applies 4x4 Bayer ordered dithering to output a banding-free ABGR texture.
+     * Rasterizes the specified island onto the {@code 32x64} heightfield, runs two
+     * cache-friendly transposed blur passes at low resolution, upsamples 2x to
+     * {@code 64x128} with one final smoothing pass, and applies 4x4 Bayer dithering.
      */
     public void rasterizeIsland(
             int islandSlot,
@@ -456,30 +532,35 @@ public final class UnderbodyShadowRasterizer {
             writeMinHeight(tx, ty, interpY[i] - minY);
         }
 
+        // Convert heightfield to dual-band AO via LUT (zero Math.exp calls).
         for (int i = 0; i < FIELD_PIXELS; i++) {
             float h = minHeight[i];
-            if (h < 1e6f) {
-                float clampedH = Math.max(0.0f, h);
-                lowContact[i] = (float) Math.exp(-CONTACT_DECAY * clampedH);
-                lowAmbient[i] = (float) Math.exp(-AMBIENT_DECAY * clampedH);
+            if (h < LUT_MAX_HEIGHT) {
+                int lutIdx = h <= 0.0f ? 0 : Math.min(LUT_SIZE - 1, (int) (h * LUT_SCALE));
+                lowContact[i] = CONTACT_LUT[lutIdx];
+                lowAmbient[i] = AMBIENT_LUT[lutIdx];
             } else {
                 lowContact[i] = 0.0f;
                 lowAmbient[i] = 0.0f;
             }
         }
 
-        upsampleBilinear2x(lowContact, hiContact);
-        upsampleBilinear2x(lowAmbient, hiAmbient);
+        // Primary Gaussian smoothing at 32x64 (4x fewer pixels, contiguous transposed passes).
+        boxBlurTransposed(lowContact, lowBlurTransposed, FIELD_WIDTH, FIELD_HEIGHT, LOW_CONTACT_RADIUS_X, LOW_CONTACT_RADIUS_Y);
+        boxBlurTransposed(lowContact, lowBlurTransposed, FIELD_WIDTH, FIELD_HEIGHT, LOW_CONTACT_RADIUS_X, LOW_CONTACT_RADIUS_Y);
+        boxBlurTransposed(lowAmbient, lowBlurTransposed, FIELD_WIDTH, FIELD_HEIGHT, LOW_AMBIENT_RADIUS_X, LOW_AMBIENT_RADIUS_Y);
+        boxBlurTransposed(lowAmbient, lowBlurTransposed, FIELD_WIDTH, FIELD_HEIGHT, LOW_AMBIENT_RADIUS_X, LOW_AMBIENT_RADIUS_Y);
 
-        for (int pass = 0; pass < CONTACT_BLUR_PASSES; pass++) {
-            boxBlurSliding(hiContact, blurTemp, CONTACT_BLUR_RADIUS_X, CONTACT_BLUR_RADIUS_Y);
-        }
-        for (int pass = 0; pass < AMBIENT_BLUR_PASSES; pass++) {
-            boxBlurSliding(hiAmbient, blurTemp, AMBIENT_BLUR_RADIUS_X, AMBIENT_BLUR_RADIUS_Y);
+        // Combine at 32x64 via probabilistic union, then upsample 2x to 64x128 once!
+        for (int i = 0; i < FIELD_PIXELS; i++) {
+            float c = Math.min(1.0f, lowContact[i]);
+            float a = Math.min(1.0f, lowAmbient[i]);
+            lowAmbient[i] = 1.0f - (1.0f - 0.55f * c) * (1.0f - 0.55f * a);
         }
 
-        // Combine via probabilistic union (1 - (1 - c)(1 - a)) for a smooth, shelf-free
-        // monotonic falloff, then apply 4x4 Bayer dithering before 8-bit quantization.
+        upsampleBilinear2x(lowAmbient, hiCombined);
+        boxBlurTransposed(hiCombined, hiBlurTransposed, TEX_WIDTH, TEX_HEIGHT, HI_SMOOTH_RADIUS_X, HI_SMOOTH_RADIUS_Y);
+
         for (int y = 0; y < TEX_HEIGHT; y++) {
             boolean borderY = (y == 0 || y == TEX_HEIGHT - 1);
             int row = y * TEX_WIDTH;
@@ -489,11 +570,7 @@ public final class UnderbodyShadowRasterizer {
                     outAbgr[row + x] = 0;
                     continue;
                 }
-                int idx = row + x;
-                float c = Math.min(1.0f, hiContact[idx]);
-                float a = Math.min(1.0f, hiAmbient[idx]);
-                float ao = 1.0f - (1.0f - 0.55f * c) * (1.0f - 0.55f * a);
-                float scaled = ao * 255.0f;
+                float scaled = hiCombined[row + x] * 255.0f;
                 if (scaled < 0.5f) {
                     outAbgr[row + x] = 0;
                 } else {
@@ -503,6 +580,30 @@ public final class UnderbodyShadowRasterizer {
                 }
             }
         }
+    }
+
+    private void captureLocalSamples(
+            int slot,
+            IslandFrame frame,
+            float[] interpX,
+            float[] interpY,
+            float[] interpZ,
+            int nodeCount
+    ) {
+        float invSpanU = 1.0f / Math.max(2.0f * frame.halfWidth, 1e-4f);
+        float invSpanV = 1.0f / Math.max(2.0f * frame.halfLength, 1e-4f);
+        int step = Math.max(1, nodeCount / SAMPLE_POINTS);
+        int count = 0;
+        for (int i = 0; i < nodeCount && count < SAMPLE_POINTS; i += step) {
+            if (nodeToSlot[i] != slot) continue;
+            float dx = interpX[i] - frame.centerX;
+            float dz = interpZ[i] - frame.centerZ;
+            frame.sampleU[count] = (dx * frame.rightX + dz * frame.rightZ) * invSpanU + 0.5f;
+            frame.sampleV[count] = (dx * frame.fwdX + dz * frame.fwdZ) * invSpanV + 0.5f;
+            frame.sampleH[count] = interpY[i] - frame.minY;
+            count++;
+        }
+        frame.sampleCount = count;
     }
 
     private void buildConnectedComponents(
@@ -515,9 +616,6 @@ public final class UnderbodyShadowRasterizer {
         for (int i = 0; i < nodeCount; i++) {
             dsuParent[i] = i;
         }
-        // Only union true structural beams (normalBeams & lBeams), matching SelfCollisionIslandIndex.
-        // Support/bounded beams are one-way limiters that never break under tension and would
-        // otherwise glue detached crash parts back to the chassis across long gaps.
         unionBeams(vehicle.normalBeams, interpX, interpY, interpZ, nodeCount);
         unionLBeams(vehicle.lBeams, interpX, interpY, interpZ, nodeCount);
 
@@ -642,6 +740,7 @@ public final class UnderbodyShadowRasterizer {
                 if (sz < MIN_ISLAND_NODES) continue;
                 slotCount = insertTopComponent(id, sz, slotCount);
             }
+            sortComponentsBySizeDesc(slotCount);
             return slotCount;
         }
 
@@ -662,7 +761,24 @@ public final class UnderbodyShadowRasterizer {
                 slotCount = insertTopComponent(id, sz, slotCount);
             }
         }
+        sortComponentsBySizeDesc(slotCount);
         return slotCount;
+    }
+
+    /** Orders selected islands largest-first so the main chassis always gets priority. */
+    private void sortComponentsBySizeDesc(int slotCount) {
+        for (int i = 1; i < slotCount; i++) {
+            int id = islandIds[i];
+            int sz = islandOrderSizes[i];
+            int j = i - 1;
+            while (j >= 0 && islandOrderSizes[j] < sz) {
+                islandIds[j + 1] = islandIds[j];
+                islandOrderSizes[j + 1] = islandOrderSizes[j];
+                j--;
+            }
+            islandIds[j + 1] = id;
+            islandOrderSizes[j + 1] = sz;
+        }
     }
 
     private int insertTopComponent(int id, int size, int slotCount) {
@@ -760,81 +876,51 @@ public final class UnderbodyShadowRasterizer {
         }
     }
 
-    /** O(1)-per-pixel sliding-window separable box blur (zero-padded outside bounds). */
-    private static void boxBlurSliding(float[] data, float[] temp, int radiusX, int radiusY) {
+    /**
+     * Cache-friendly O(1)-per-pixel separable sliding-window box blur.
+     * Pass 1 blurs rows of {@code data[w*h]} and writes transposed into {@code transposed[h*w]};
+     * Pass 2 blurs rows of {@code transposed} (contiguous memory!) and writes transposed back.
+     */
+    private static void boxBlurTransposed(float[] data, float[] transposed, int w, int h, int radiusX, int radiusY) {
         float invKernelX = 1.0f / (2 * radiusX + 1);
-        for (int y = 0; y < TEX_HEIGHT; y++) {
-            int row = y * TEX_WIDTH;
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
             float sum = 0.0f;
-            for (int k = 0; k <= radiusX && k < TEX_WIDTH; k++) {
+            for (int k = 0; k <= radiusX && k < w; k++) {
                 sum += data[row + k];
             }
-            for (int x = 0; x < TEX_WIDTH; x++) {
-                temp[row + x] = sum * invKernelX;
+            for (int x = 0; x < w; x++) {
+                transposed[x * h + y] = sum * invKernelX;
                 int removeIdx = x - radiusX;
                 if (removeIdx >= 0) {
                     sum -= data[row + removeIdx];
                 }
                 int addIdx = x + radiusX + 1;
-                if (addIdx < TEX_WIDTH) {
+                if (addIdx < w) {
                     sum += data[row + addIdx];
                 }
             }
         }
 
         float invKernelY = 1.0f / (2 * radiusY + 1);
-        for (int x = 0; x < TEX_WIDTH; x++) {
+        for (int x = 0; x < w; x++) {
+            int colRow = x * h;
             float sum = 0.0f;
-            for (int k = 0; k <= radiusY && k < TEX_HEIGHT; k++) {
-                sum += temp[k * TEX_WIDTH + x];
+            for (int k = 0; k <= radiusY && k < h; k++) {
+                sum += transposed[colRow + k];
             }
-            for (int y = 0; y < TEX_HEIGHT; y++) {
-                data[y * TEX_WIDTH + x] = sum * invKernelY;
+            for (int y = 0; y < h; y++) {
+                data[y * w + x] = sum * invKernelY;
                 int removeIdx = y - radiusY;
                 if (removeIdx >= 0) {
-                    sum -= temp[removeIdx * TEX_WIDTH + x];
+                    sum -= transposed[colRow + removeIdx];
                 }
                 int addIdx = y + radiusY + 1;
-                if (addIdx < TEX_HEIGHT) {
-                    sum += temp[addIdx * TEX_WIDTH + x];
+                if (addIdx < h) {
+                    sum += transposed[colRow + addIdx];
                 }
             }
         }
-    }
-
-    private long computeShapeHash(
-            int slot,
-            IslandFrame frame,
-            float[] interpX,
-            float[] interpY,
-            float[] interpZ,
-            int nodeCount
-    ) {
-        long hash = 1469598103934665603L;
-        hash = mix(hash, frame.islandId);
-        hash = mix(hash, frame.nodeCount);
-        hash = mix(hash, Math.round(frame.halfWidth * 20.0f));
-        hash = mix(hash, Math.round(frame.halfLength * 20.0f));
-        hash = mix(hash, Math.round((frame.maxY - frame.minY) * 20.0f));
-
-        int step = Math.max(1, nodeCount / 32);
-        for (int i = 0; i < nodeCount; i += step) {
-            if (nodeToSlot[i] != slot) continue;
-            float dx = interpX[i] - frame.centerX;
-            float dz = interpZ[i] - frame.centerZ;
-            int qu = Math.round((dx * frame.rightX + dz * frame.rightZ) * 20.0f);
-            int qv = Math.round((dx * frame.fwdX + dz * frame.fwdZ) * 20.0f);
-            int qh = Math.round((interpY[i] - frame.minY) * 20.0f);
-            hash = mix(hash, qu);
-            hash = mix(hash, qv);
-            hash = mix(hash, qh);
-        }
-        return hash;
-    }
-
-    private static long mix(long hash, int value) {
-        hash ^= value;
-        return hash * 1099511628211L;
     }
 
     private static float projectToTexel(float dx, float dz, float axisX, float axisZ, float invSpan, float scale) {
@@ -927,6 +1013,9 @@ public final class UnderbodyShadowRasterizer {
         dst.rightZ = src.rightZ;
         dst.halfWidth = src.halfWidth;
         dst.halfLength = src.halfLength;
-        dst.shapeHash = src.shapeHash;
+        dst.sampleCount = src.sampleCount;
+        System.arraycopy(src.sampleU, 0, dst.sampleU, 0, src.sampleCount);
+        System.arraycopy(src.sampleV, 0, dst.sampleV, 0, src.sampleCount);
+        System.arraycopy(src.sampleH, 0, dst.sampleH, 0, src.sampleCount);
     }
 }

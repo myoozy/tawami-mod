@@ -44,6 +44,9 @@ public final class UnderbodyShadowRenderer {
     /** Matches vanilla EntityRenderDispatcher shadow Y-bias to prevent Z-fighting. */
     private static final float SURFACE_Y_OFFSET = 0.015625f;
 
+    /** Maximum incremental island rebakes per render frame (initial bakes always proceed). */
+    private static final int MAX_REBAKES_PER_FRAME = 2;
+
     public static final UnderbodyShadowRenderer INSTANCE = new UnderbodyShadowRenderer();
 
     private final UnderbodyShadowRasterizer rasterizer = new UnderbodyShadowRasterizer();
@@ -56,6 +59,9 @@ public final class UnderbodyShadowRenderer {
     private float[] interpY = new float[NodeContainer.INIT_NODE_CAP];
     private float[] interpZ = new float[NodeContainer.INIT_NODE_CAP];
     private long currentFrameSequence = 0L;
+    private int rebakesThisFrame = 0;
+    private int priorityEntityId = Integer.MIN_VALUE;
+    private int nextDeferredEntityId = Integer.MIN_VALUE;
 
     private UnderbodyShadowRenderer() {
     }
@@ -63,11 +69,16 @@ public final class UnderbodyShadowRenderer {
     /** Called once per world render frame before entities draw. */
     public void beginFrame(long frameSequence) {
         this.currentFrameSequence = frameSequence;
+        this.rebakesThisFrame = 0;
+        this.priorityEntityId = this.nextDeferredEntityId;
+        this.nextDeferredEntityId = Integer.MIN_VALUE;
     }
 
     /** Releases logical slot ownership when leaving a world. */
     public void clear() {
         texturePool.resetOwners();
+        this.priorityEntityId = Integer.MIN_VALUE;
+        this.nextDeferredEntityId = Integer.MIN_VALUE;
     }
 
     public void render(
@@ -112,16 +123,37 @@ public final class UnderbodyShadowRenderer {
         long nowNanos = System.nanoTime();
         Matrix4f entityMatrix = matrixStack.peek().getPositionMatrix();
 
+        boolean vehicleRebakedThisFrame = false;
+        int entityId = entity.getId();
+        boolean isPriorityVehicle = (entityId == priorityEntityId);
+
         for (int i = 0; i < islandCount; i++) {
             IslandFrame frame = rasterizer.island(i);
             UnderbodyShadowTexturePool.Slot slot = texturePool.acquire(
-                    entity.getId(), frame.islandId, currentFrameSequence);
+                    entityId, frame.islandId, currentFrameSequence);
             if (slot == null) {
                 continue;
             }
-            if (slot.needsBake(frame.shapeHash, repairRevision, nowNanos)) {
-                rasterizer.rasterizeIsland(i, vehicle, interpX, interpY, interpZ, nodes.count, pixelScratch);
-                slot.uploadPixels(pixelScratch, frame.shapeHash, repairRevision, nowNanos);
+            boolean mustBakeInitial = !slot.hasValidPixels();
+            if (slot.needsBake(frame, repairRevision, nowNanos)) {
+                // Reserve one budget slot for a deferred vehicle from the previous frame so
+                // multiple crashing vehicles take turns fairly instead of starving later ones.
+                int allowedBudget = (priorityEntityId != Integer.MIN_VALUE && !isPriorityVehicle)
+                        ? MAX_REBAKES_PER_FRAME - 1
+                        : MAX_REBAKES_PER_FRAME;
+                if (mustBakeInitial || (!vehicleRebakedThisFrame && rebakesThisFrame < allowedBudget)) {
+                    rasterizer.rasterizeIsland(i, vehicle, interpX, interpY, interpZ, nodes.count, pixelScratch);
+                    slot.uploadPixels(pixelScratch, frame, repairRevision, nowNanos);
+                    if (!mustBakeInitial) {
+                        rebakesThisFrame++;
+                        vehicleRebakedThisFrame = true;
+                        if (isPriorityVehicle) {
+                            priorityEntityId = Integer.MIN_VALUE;
+                        }
+                    }
+                } else if (nextDeferredEntityId == Integer.MIN_VALUE) {
+                    nextDeferredEntityId = entityId;
+                }
             }
             drapeIslandOntoTerrain(world, entityOrigin, entityMatrix, frame, slot, distanceFade, vertexConsumers);
         }
