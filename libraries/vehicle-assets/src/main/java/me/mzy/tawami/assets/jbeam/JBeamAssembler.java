@@ -188,9 +188,6 @@ public class JBeamAssembler {
                 if (entry.json.has("rails")) {
                     JBeamParser.parseRails(entry.json.getAsJsonObject("rails"), vehicleRailMap);
                 }
-                if (entry.json.has("slidenodes")) {
-                    JBeamParser.parseSlidenodes(entry.json.getAsJsonArray("slidenodes"), vehicleRailMap, vehicle, entry);
-                }
                 if (entry.json.has("flexbodies")) {
                     // Flexbody 也需要接受空间变换矩阵以正确渲染位移
                     JBeamParser.parseFlexbodies(entry.json.getAsJsonArray("flexbodies"),
@@ -199,6 +196,13 @@ public class JBeamAssembler {
                 if (entry.json.has("props")) {
                     JBeamParser.parseProps(entry.json.getAsJsonArray("props"),
                             vehicle, rootPartName, entry, entry.expressionContext());
+                }
+            }
+            // Resolve slidenodes after every part has registered its rails so cross-part
+            // rail references do not depend on part traversal order.
+            for (PartEntry entry : activeParts) {
+                if (entry.json.has("slidenodes")) {
+                    JBeamParser.parseSlidenodes(entry.json.getAsJsonArray("slidenodes"), vehicleRailMap, vehicle, entry);
                 }
             }
             int beamsCount = vehicle.normalBeams.count + vehicle.supportBeams.count + vehicle.boundedBeams.count;

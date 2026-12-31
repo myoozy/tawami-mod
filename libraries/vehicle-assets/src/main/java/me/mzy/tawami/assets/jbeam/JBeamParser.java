@@ -447,6 +447,31 @@ public class JBeamParser {
         boolean couplerWeld = false;
         float couplerLatchSpeed = (float) DEFAULT_COUPLER_LATCH_SPEED;
         float couplerLockRadius = (float) DEFAULT_COUPLER_LOCK_RADIUS;
+        boolean disabled = false;
+    }
+
+    static boolean isRowDisabled(JsonObject obj, boolean current, BeamExpressionContext context) {
+        if (obj == null || !obj.has("disable")) return current;
+        JsonElement el = obj.get("disable");
+        if (el == null || el.isJsonNull()) return false;
+        if (el.isJsonPrimitive()) {
+            var p = el.getAsJsonPrimitive();
+            if (p.isBoolean()) return p.getAsBoolean();
+            if (p.isString()) {
+                String text = p.getAsString().trim();
+                if (text.isEmpty() || text.equalsIgnoreCase("false")) return false;
+                if (text.equalsIgnoreCase("true")) return true;
+                if (text.startsWith("$")) {
+                    var outcome = JBeamExpressionEvaluator.evaluate(text, context);
+                    if (outcome.ok()) {
+                        Object v = outcome.value();
+                        if (v instanceof Boolean b) return b;
+                        if (v == null) return false;
+                    }
+                }
+            }
+        }
+        return current;
     }
 
     public static void parseNodes(JsonArray nodes, SoftBodyVehicle vehicle, JBeamAssembler.PartEntry entry, CouplerRegistry couplerRegistry) {
@@ -480,6 +505,7 @@ public class JBeamParser {
                         modifier, "couplerLatchSpeed", state.couplerLatchSpeed, entry.expressionContext());
                 state.couplerLockRadius = getFloatSafe(
                         modifier, "couplerLockRadius", state.couplerLockRadius, entry.expressionContext());
+                state.disabled = isRowDisabled(modifier, state.disabled, entry.expressionContext());
                 continue;
             }
 
@@ -516,9 +542,12 @@ public class JBeamParser {
         boolean inlineCouplerWeld = state.couplerWeld;
         float inlineCouplerLatchSpeed = state.couplerLatchSpeed;
         float inlineCouplerLockRadius = state.couplerLockRadius;
+        boolean inlineDisabled = state.disabled;
 
         if (row.get(row.size() - 1).isJsonObject()) {
             JsonObject inline = row.get(row.size() - 1).getAsJsonObject();
+            inlineDisabled = isRowDisabled(inline, inlineDisabled, entry.expressionContext());
+            if (inlineDisabled) return null;
             inlineWeight = getFloatSafe(inline, "nodeWeight", inlineWeight, entry.expressionContext());
             inlineFriction = getFloatSafe(inline, "frictionCoef", inlineFriction, entry.expressionContext());
             inlineSlidingFriction = getFloatSafe(inline, "slidingFrictionCoef", inlineSlidingFriction, entry.expressionContext());
@@ -537,6 +566,8 @@ public class JBeamParser {
             else if (inline.has("couplerLock")) inlineCouplerWeld = getBooleanSafe(inline, "couplerLock", inlineCouplerWeld);
             inlineCouplerLatchSpeed = getFloatSafe(inline, "couplerLatchSpeed", inlineCouplerLatchSpeed, entry.expressionContext());
             inlineCouplerLockRadius = getFloatSafe(inline, "couplerLockRadius", inlineCouplerLockRadius, entry.expressionContext());
+        } else if (inlineDisabled) {
+            return null;
         }
 
         String id = row.get(0).getAsString();
@@ -726,6 +757,7 @@ public class JBeamParser {
         float currentDeformationTriggerRatio = Float.POSITIVE_INFINITY;
         int currentBreakGroupType = 0;
         boolean currentDisableTriangleBreaking = false;
+        boolean currentDisabled = false;
 
         for (JsonElement element : beams) {
             if (element.isJsonObject()) {
@@ -787,6 +819,7 @@ public class JBeamParser {
                         modifier, "deformationTriggerRatio", currentDeformationTriggerRatio, entry.expressionContext());
                 currentDisableTriangleBreaking = getBooleanSafe(
                         modifier, "disableTriangleBreaking", currentDisableTriangleBreaking);
+                currentDisabled = isRowDisabled(modifier, currentDisabled, entry.expressionContext());
                 continue;
             }
 
@@ -820,9 +853,12 @@ public class JBeamParser {
                     float inlineDeformationTriggerRatio = currentDeformationTriggerRatio;
                     int inlineBreakGroupType = currentBreakGroupType;
                     boolean inlineDisableTriangleBreaking = currentDisableTriangleBreaking;
+                    boolean inlineDisabled = currentDisabled;
 
                     if (row.size() >= 3 && row.get(row.size() - 1).isJsonObject()) {
                         JsonObject inline = row.get(row.size() - 1).getAsJsonObject();
+                        inlineDisabled = isRowDisabled(inline, inlineDisabled, entry.expressionContext());
+                        if (inlineDisabled) continue;
                         if (hydroSection) {
                             mergeJsonObjectsRecursive(rowProperties, inline);
                         }
@@ -882,6 +918,8 @@ public class JBeamParser {
                         }
                         inlineName = getStringEvalSafe(inline, "name", inlineName, entry.expressionContext());
                         inlineId3 = getStringSafe(inline, "id3:", null);
+                    } else if (inlineDisabled) {
+                        continue;
                     }
 
                     String id1 = row.get(0).getAsString();
@@ -931,6 +969,7 @@ public class JBeamParser {
     public static void parseTriangles(JsonArray triangles, SoftBodyVehicle vehicle, JBeamAssembler.PartEntry entry) {
         boolean isHeader = true;
         boolean currentCollision = true;
+        boolean currentDisabled = false;
         java.util.List<String> currentBreakGroups = new java.util.ArrayList<>();
         for (JsonElement element : triangles) {
             if (element.isJsonObject()) {
@@ -941,6 +980,7 @@ public class JBeamParser {
                 if (modifier.has("breakGroup")) {
                     currentBreakGroups = parseGroups(modifier.get("breakGroup"), entry.expressionContext());
                 }
+                currentDisabled = isRowDisabled(modifier, currentDisabled, entry.expressionContext());
                 continue;
             }
             if (element.isJsonArray()) {
@@ -948,15 +988,20 @@ public class JBeamParser {
                 if (isHeader) { isHeader = false; continue; }
                 if (row.size() >= 3) {
                     boolean inlineCollision = currentCollision;
+                    boolean inlineDisabled = currentDisabled;
                     java.util.List<String> inlineBreakGroups = currentBreakGroups;
                     if (row.get(row.size() - 1).isJsonObject()) {
                         JsonObject inline = row.get(row.size() - 1).getAsJsonObject();
+                        inlineDisabled = isRowDisabled(inline, inlineDisabled, entry.expressionContext());
+                        if (inlineDisabled) continue;
                         if (inline.has("triangleType")) {
                             inlineCollision = !inline.get("triangleType").getAsString().equals("NONCOLLIDABLE");
                         }
                         if (inline.has("breakGroup")) {
                             inlineBreakGroups = parseGroups(inline.get("breakGroup"), entry.expressionContext());
                         }
+                    } else if (inlineDisabled) {
+                        continue;
                     }
                     vehicle.addTriangle(new PhysicsSpecs.TriangleSpec(
                             row.get(0).getAsString(),
@@ -1000,6 +1045,7 @@ public class JBeamParser {
                     if (row.get(row.size() - 1).isJsonObject()) {
                         mergeJsonObjectsRecursive(properties, row.get(row.size() - 1).getAsJsonObject());
                     }
+                    if (isRowDisabled(properties, false, entry.expressionContext())) continue;
                     float spring = getFloatSafe(properties, "spring", 0.0f, entry.expressionContext());
                     float damp = getFloatSafe(properties, "damp", 0.0f, entry.expressionContext());
                     PhysicsSpecs.TorsionBarSpec torsionBar = new PhysicsSpecs.TorsionBarSpec(
@@ -1102,6 +1148,7 @@ public class JBeamParser {
         // Tawami extension and therefore keeps its neutral zero default.
         float currentSpring = DEFAULT_BEAM_SPRING;
         float currentDamp = 0.0f;
+        boolean currentDisabled = false;
 
         for (JsonElement element : slidenodes) {
 
@@ -1110,6 +1157,7 @@ public class JBeamParser {
                 JsonObject modifier = element.getAsJsonObject();
                 currentSpring = getFloatSafe(modifier, "spring", currentSpring, entry.expressionContext());
                 currentDamp = getFloatSafe(modifier, "damp", currentDamp, entry.expressionContext());
+                currentDisabled = isRowDisabled(modifier, currentDisabled, entry.expressionContext());
                 continue;
             }
 
@@ -1126,22 +1174,28 @@ public class JBeamParser {
                     // 继承全局状态
                     float inlineSpring = currentSpring;
                     float inlineDamp = currentDamp;
+                    boolean inlineDisabled = currentDisabled;
 
                     // 3. 行内修饰符（字典 {}），如 ["fh4r", "strut_FR", {"spring": 12000}]
                     if (row.get(row.size() - 1).isJsonObject()) {
                         JsonObject inline = row.get(row.size() - 1).getAsJsonObject();
+                        inlineDisabled = isRowDisabled(inline, inlineDisabled, entry.expressionContext());
+                        if (inlineDisabled) continue;
                         inlineSpring = getFloatSafe(inline, "spring", inlineSpring, entry.expressionContext());
                         inlineDamp = getFloatSafe(inline, "damp", inlineDamp, entry.expressionContext());
                     }
                     // 4. 旧写法：按格子顺序读取
-                    else if (row.size() > 5) {
-                        try {
-                            String sStr = row.get(5).getAsString().trim();
-                            // 跳过 FLT_MAX 占位符
-                            if (!sStr.isEmpty() && !sStr.contains("FLT")) {
-                                inlineSpring = Float.parseFloat(sStr);
-                            }
-                        } catch (Exception ignored) {} // 读到非数字时保留默认值
+                    else {
+                        if (inlineDisabled) continue;
+                        if (row.size() > 5) {
+                            try {
+                                String sStr = row.get(5).getAsString().trim();
+                                // 跳过 FLT_MAX 占位符
+                                if (!sStr.isEmpty() && !sStr.contains("FLT")) {
+                                    inlineSpring = Float.parseFloat(sStr);
+                                }
+                            } catch (Exception ignored) {} // 读到非数字时保留默认值
+                        }
                     }
 
                     // 绑定到轨道
@@ -1170,6 +1224,7 @@ public class JBeamParser {
         String currentDeformGroup = "";
         String currentDeformMaterialBase = "";
         String currentDeformMaterialDamaged = "";
+        boolean currentDisabled = false;
 
         for (JsonElement element : flexbodies) {
             // 更新全局状态修改器
@@ -1183,6 +1238,7 @@ public class JBeamParser {
                         modifier, "deformMaterialBase", currentDeformMaterialBase);
                 currentDeformMaterialDamaged = getStringSafe(
                         modifier, "deformMaterialDamaged", currentDeformMaterialDamaged);
+                currentDisabled = isRowDisabled(modifier, currentDisabled, expressionContext);
                 continue;
             }
 
@@ -1214,11 +1270,13 @@ public class JBeamParser {
                     String deformGroup = currentDeformGroup;
                     String deformMaterialBase = currentDeformMaterialBase;
                     String deformMaterialDamaged = currentDeformMaterialDamaged;
+                    boolean inlineDisabled = currentDisabled;
 
                     // 提取行内末尾的位移/旋转/缩放字典
                     for (int i = 1; i < row.size(); i++) {
                         if (row.get(i).isJsonObject()) {
                             JsonObject trans = row.get(i).getAsJsonObject();
+                            inlineDisabled = isRowDisabled(trans, inlineDisabled, expressionContext);
                             float[] pos = vectorValue(trans.get("pos"), expressionContext,
                                     entry.expressionContext(), 0);
                             if (pos != null) {
@@ -1247,6 +1305,7 @@ public class JBeamParser {
                                     trans, "deformMaterialDamaged", deformMaterialDamaged);
                         }
                     }
+                    if (inlineDisabled) continue;
 
                     vehicle.flexbodies.registerFlexbody(
                             meshName, rootPartName, targetGroups,

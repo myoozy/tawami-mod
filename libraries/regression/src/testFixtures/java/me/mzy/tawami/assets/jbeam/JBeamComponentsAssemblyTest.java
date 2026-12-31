@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -147,6 +148,75 @@ class JBeamComponentsAssemblyTest {
         assertEquals(0.6f, vehicle.nodes.posX[right], 1e-5f);
         assertEquals(0.75f, vehicle.nodes.posY[left], 1e-5f);
         assertEquals(0.75f, vehicle.nodes.posY[right], 1e-5f);
+    }
+
+    @Test
+    void disabledStructuralRowsAreSkippedAndCrossPartSlidenodesBindLaterRails() {
+        JsonObject root = part("""
+                {
+                  "slots": [
+                    ["type", "default"],
+                    ["slider_slot", "synthetic_slider"],
+                    ["rail_slot", "synthetic_rail"]
+                  ],
+                  "components": {
+                    "enableExtra": false
+                  },
+                  "nodes": [
+                    ["id", "posX", "posY", "posZ"],
+                    ["r0", 0.0, 0.0, 0.0],
+                    ["r1", 1.0, 0.0, 0.0],
+                    {"disable": true},
+                    ["disabledNode", 2.0, 0.0, 0.0],
+                    {"disable": ""},
+                    ["condDisabledNode", 3.0, 0.0, 0.0, {"disable": "$=$components.enableExtra ~= true"}]
+                  ],
+                  "beams": [
+                    ["id1:", "id2:"],
+                    ["r0", "r1"],
+                    ["r0", "r1", {"disable": true}]
+                  ],
+                  "flexbodies": [
+                    ["mesh", "[group]:"],
+                    ["kept_mesh", ["g"]],
+                    ["skipped_mesh", ["g"], {"disable": "$=$components.enableExtra ~= true"}]
+                  ]
+                }
+                """);
+        JsonObject slider = part("""
+                {
+                  "slotType": "slider_slot",
+                  "nodes": [
+                    ["id", "posX", "posY", "posZ"],
+                    ["s0", 0.5, 0.0, 0.0]
+                  ],
+                  "slidenodes": [
+                    ["id:", "railName"],
+                    ["s0", "late_rail"]
+                  ]
+                }
+                """);
+        JsonObject rail = part("""
+                {
+                  "slotType": "rail_slot",
+                  "rails": {
+                    "late_rail": {"links:": ["r0", "r1"]}
+                  }
+                }
+                """);
+        SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
+
+        assertTrue(new JBeamAssembler().assembleVehicle(
+                "root", Map.of(),
+                Map.of("root", root, "synthetic_slider", slider, "synthetic_rail", rail),
+                vehicle));
+
+        assertFalse(vehicle.nodes.nameToIndex.containsKey("disabledNode"));
+        assertFalse(vehicle.nodes.nameToIndex.containsKey("condDisabledNode"));
+        assertEquals(1, vehicle.normalBeams.count);
+        assertEquals(1, vehicle.flexbodies.meshCount);
+        assertEquals("kept_mesh", vehicle.flexbodies.meshName[0]);
+        assertEquals(1, vehicle.slidenodes.count);
     }
 
     private static JsonObject part(String json) {
