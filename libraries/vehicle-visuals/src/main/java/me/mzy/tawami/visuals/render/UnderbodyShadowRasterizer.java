@@ -194,7 +194,7 @@ public final class UnderbodyShadowRasterizer {
             return 0;
         }
         ensureNodeCapacity(nodeCount);
-        buildConnectedComponents(vehicle, nodeCount);
+        buildConnectedComponents(vehicle, interpX, interpY, interpZ, nodeCount);
         return extractIslands(vehicle, nodeComponent, interpX, interpY, interpZ, nodeCount);
     }
 
@@ -448,10 +448,6 @@ public final class UnderbodyShadowRasterizer {
 
         rasterizeBeams(vehicle.normalBeams, islandSlot, interpX, interpY, interpZ, nodeCount,
                 cx, cz, minY, rx, rz, fx, fz, invSpanU, invSpanV, scaleX, scaleY);
-        rasterizeBeams(vehicle.supportBeams, islandSlot, interpX, interpY, interpZ, nodeCount,
-                cx, cz, minY, rx, rz, fx, fz, invSpanU, invSpanV, scaleX, scaleY);
-        rasterizeBeams(vehicle.boundedBeams, islandSlot, interpX, interpY, interpZ, nodeCount,
-                cx, cz, minY, rx, rz, fx, fz, invSpanU, invSpanV, scaleX, scaleY);
 
         for (int i = 0; i < nodeCount; i++) {
             if (nodeToSlot[i] != islandSlot) continue;
@@ -509,44 +505,81 @@ public final class UnderbodyShadowRasterizer {
         }
     }
 
-    private void buildConnectedComponents(SoftBodyVehicle vehicle, int nodeCount) {
+    private void buildConnectedComponents(
+            SoftBodyVehicle vehicle,
+            float[] interpX,
+            float[] interpY,
+            float[] interpZ,
+            int nodeCount
+    ) {
         for (int i = 0; i < nodeCount; i++) {
             dsuParent[i] = i;
         }
-        unionBeams(vehicle.normalBeams, nodeCount);
-        unionBeams(vehicle.supportBeams, nodeCount);
-        unionBeams(vehicle.boundedBeams, nodeCount);
-        unionLBeams(vehicle.lBeams, nodeCount);
+        // Only union true structural beams (normalBeams & lBeams), matching SelfCollisionIslandIndex.
+        // Support/bounded beams are one-way limiters that never break under tension and would
+        // otherwise glue detached crash parts back to the chassis across long gaps.
+        unionBeams(vehicle.normalBeams, interpX, interpY, interpZ, nodeCount);
+        unionLBeams(vehicle.lBeams, interpX, interpY, interpZ, nodeCount);
 
         for (int i = 0; i < nodeCount; i++) {
             nodeComponent[i] = findRoot(i);
         }
     }
 
-    private void unionBeams(BeamContainer beams, int nodeCount) {
+    private void unionBeams(
+            BeamContainer beams,
+            float[] interpX,
+            float[] interpY,
+            float[] interpZ,
+            int nodeCount
+    ) {
         for (int b = 0; b < beams.count; b++) {
             if (beams.broken[b]) continue;
             int n1 = beams.node1[b];
             int n2 = beams.node2[b];
-            if (n1 >= 0 && n2 >= 0 && n1 < nodeCount && n2 < nodeCount) {
+            if (n1 >= 0 && n2 >= 0 && n1 < nodeCount && n2 < nodeCount
+                    && isWithinStretchLimit(n1, n2, beams.restLength[b], interpX, interpY, interpZ)) {
                 union(n1, n2);
             }
         }
     }
 
-    private void unionLBeams(LBeamContainer beams, int nodeCount) {
+    private void unionLBeams(
+            LBeamContainer beams,
+            float[] interpX,
+            float[] interpY,
+            float[] interpZ,
+            int nodeCount
+    ) {
         for (int b = 0; b < beams.count; b++) {
             if (beams.broken[b]) continue;
             int n1 = beams.node1[b];
             int n2 = beams.node2[b];
             int n3 = beams.node3[b];
-            if (n1 >= 0 && n2 >= 0 && n1 < nodeCount && n2 < nodeCount) {
+            if (n1 >= 0 && n2 >= 0 && n1 < nodeCount && n2 < nodeCount
+                    && isWithinStretchLimit(n1, n2, beams.restLength[b], interpX, interpY, interpZ)) {
                 union(n1, n2);
             }
-            if (n2 >= 0 && n3 >= 0 && n2 < nodeCount && n3 < nodeCount) {
+            if (n2 >= 0 && n3 >= 0 && n2 < nodeCount && n3 < nodeCount
+                    && isWithinStretchLimit(n2, n3, beams.restLength[b], interpX, interpY, interpZ)) {
                 union(n2, n3);
             }
         }
+    }
+
+    private static boolean isWithinStretchLimit(
+            int n1,
+            int n2,
+            float restLength,
+            float[] interpX,
+            float[] interpY,
+            float[] interpZ
+    ) {
+        float dx = interpX[n2] - interpX[n1];
+        float dy = interpY[n2] - interpY[n1];
+        float dz = interpZ[n2] - interpZ[n1];
+        float maxDist = restLength > 0.0f ? (restLength * 2.5f + 0.5f) : 4.0f;
+        return dx * dx + dy * dy + dz * dz <= maxDist * maxDist;
     }
 
     private int findRoot(int x) {

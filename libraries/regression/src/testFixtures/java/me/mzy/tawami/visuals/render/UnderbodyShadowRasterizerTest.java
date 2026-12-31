@@ -115,11 +115,23 @@ class UnderbodyShadowRasterizerTest {
         assertEquals(1, intactIslands, "Intact multi-part truck must merge into 1 unified island");
         assertTrue(rasterizer.island(0).halfLength >= 4.0f, "Unified truck island must span cab + rear frame");
 
-        // Break both connecting beams -> cab and rear frame separate into 2 islands.
+        // Break both connecting beams -> cab and rear frame separate into 2 islands,
+        // even if an unbroken one-way supportBeam still spans between them.
         beams.broken[8] = true;
         beams.broken[9] = true;
-        int brokenIslands = rasterizer.extractIslands(vehicle, nodes.posX, nodes.posY, nodes.posZ, nodes.count);
-        assertEquals(2, brokenIslands, "Breaking connecting beams must split into 2 independent islands");
+        vehicle.supportBeams.count = 1;
+        vehicle.supportBeams.node1[0] = 2;
+        vehicle.supportBeams.node2[0] = 4;
+        vehicle.supportBeams.broken[0] = false;
+        // Move detached rear frame 12m away to confirm AO does not stretch across the gap.
+        float[] movedZ = nodes.posZ.clone();
+        for (int i = 4; i < 8; i++) {
+            movedZ[i] += 12.0f;
+        }
+        int brokenIslands = rasterizer.extractIslands(vehicle, nodes.posX, nodes.posY, movedZ, nodes.count);
+        assertEquals(2, brokenIslands, "Breaking structural beams must split into 2 islands despite unbroken supportBeams");
+        assertTrue(rasterizer.island(0).halfLength < 4.0f, "Main island must not stretch across detached part");
+        assertTrue(rasterizer.island(1).halfLength < 4.0f, "Detached island must stay tightly bounded");
     }
 
     @Test
