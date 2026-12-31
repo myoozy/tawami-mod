@@ -816,8 +816,9 @@ public final class BaselinePowertrainCompiler {
     /**
      * In DIAGNOSED_FALLBACK mode, if a device name is declared multiple times (e.g. variant
      * rows in the same part targeting alternative upstream assemblies) and exactly one
-     * declaration references a present input (or root), keep that unique connected declaration
-     * and drop the disconnected variant row(s) with an explicit fallback notice.
+     * declaration is reachable from a prime mover (while all other declarations cannot reach
+     * any prime mover even through unresolved duplicates), keep that unique reachable
+     * declaration and drop the disconnected variant row(s) with an explicit fallback notice.
      */
     private static List<Device> resolveDuplicateDevicesByConnectivity(List<Device> devices, List<String> fallbacks) {
         Map<String, List<Device>> byName = new LinkedHashMap<>();
@@ -826,26 +827,78 @@ public final class BaselinePowertrainCompiler {
                 byName.computeIfAbsent(d.name(), ignored -> new ArrayList<>()).add(d);
             }
         }
-        Set<String> allDeclared = byName.keySet();
-        Map<String, Device> resolvedWinners = new HashMap<>();
-        for (Map.Entry<String, List<Device>> entry : byName.entrySet()) {
-            List<Device> group = entry.getValue();
-            if (group.size() < 2) continue;
-            if (group.stream().anyMatch(d -> d.parameters().keySet().stream().anyMatch(k -> k.startsWith("!")))) continue;
-            List<Device> connected = group.stream()
-                    .filter(d -> rootInput(d) || allDeclared.contains(d.inputName()))
-                    .toList();
-            if (connected.size() == 1) {
-                Device winner = connected.getFirst();
-                resolvedWinners.put(entry.getKey(), winner);
-                String droppedInputs = group.stream()
-                        .filter(d -> d != winner)
-                        .map(Device::inputName)
-                        .collect(java.util.stream.Collectors.joining(", "));
-                fallbacks.add("[fallback] " + entry.getKey() + ": duplicate declaration(s) referencing absent input(s) ["
-                        + droppedInputs + "] dropped; keeping connected declaration from '" + winner.inputName() + "'");
+        Set<String> reachable = new HashSet<>();
+        for (List<Device> group : byName.values()) {
+            if (group.size() == 1) {
+                Device d = group.getFirst();
+                if (isPrimeMover(d) && rootInput(d) && !hasErrorParameter(d)) {
+                    reachable.add(d.name());
+                }
             }
         }
+        Map<String, Device> resolvedWinners = new HashMap<>();
+        boolean progress;
+        do {
+            progress = false;
+            // Propagate confirmed reachability through unique and already-resolved devices.
+            boolean grown;
+            do {
+                grown = false;
+                for (Map.Entry<String, List<Device>> entry : byName.entrySet()) {
+                    if (reachable.contains(entry.getKey())) continue;
+                    List<Device> group = entry.getValue();
+                    Device active = group.size() == 1 ? group.getFirst() : resolvedWinners.get(entry.getKey());
+                    if (active != null && !hasErrorParameter(active) && reachable.contains(active.inputName())) {
+                        reachable.add(entry.getKey());
+                        grown = true;
+                    }
+                }
+            } while (grown);
+
+            // Compute optimistic reachability allowing any candidate in still-unresolved groups.
+            Set<String> potentiallyReachable = new HashSet<>(reachable);
+            boolean potGrown;
+            do {
+                potGrown = false;
+                for (Map.Entry<String, List<Device>> entry : byName.entrySet()) {
+                    if (potentiallyReachable.contains(entry.getKey())) continue;
+                    Device resolved = resolvedWinners.get(entry.getKey());
+                    List<Device> candidates = resolved != null ? List.of(resolved) : entry.getValue();
+                    for (Device d : candidates) {
+                        if (!hasErrorParameter(d) && (rootInput(d) || potentiallyReachable.contains(d.inputName()))) {
+                            potentiallyReachable.add(entry.getKey());
+                            potGrown = true;
+                            break;
+                        }
+                    }
+                }
+            } while (potGrown);
+
+            for (Map.Entry<String, List<Device>> entry : byName.entrySet()) {
+                List<Device> group = entry.getValue();
+                if (group.size() < 2 || resolvedWinners.containsKey(entry.getKey())) continue;
+                if (group.stream().anyMatch(BaselinePowertrainCompiler::hasErrorParameter)) continue;
+                List<Device> confirmed = group.stream()
+                        .filter(d -> rootInput(d) || reachable.contains(d.inputName()))
+                        .toList();
+                List<Device> potential = group.stream()
+                        .filter(d -> rootInput(d) || potentiallyReachable.contains(d.inputName()))
+                        .toList();
+                if (confirmed.size() == 1 && potential.size() == 1) {
+                    Device winner = confirmed.getFirst();
+                    resolvedWinners.put(entry.getKey(), winner);
+                    reachable.add(entry.getKey());
+                    String droppedInputs = group.stream()
+                            .filter(d -> d != winner)
+                            .map(Device::inputName)
+                            .collect(java.util.stream.Collectors.joining(", "));
+                    fallbacks.add("[fallback] " + entry.getKey() + ": duplicate declaration(s) referencing unreachable/absent input(s) ["
+                            + droppedInputs + "] dropped; keeping connected declaration from '" + winner.inputName() + "'");
+                    progress = true;
+                }
+            }
+        } while (progress);
+
         if (resolvedWinners.isEmpty()) return devices;
         List<Device> filtered = new ArrayList<>(devices.size());
         for (Device d : devices) {
@@ -853,6 +906,10 @@ public final class BaselinePowertrainCompiler {
             if (winner == null || winner == d) filtered.add(d);
         }
         return filtered;
+    }
+
+    private static boolean hasErrorParameter(Device device) {
+        return device.parameters().keySet().stream().anyMatch(k -> k.startsWith("!"));
     }
 
     /**

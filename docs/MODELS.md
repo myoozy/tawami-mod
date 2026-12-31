@@ -59,10 +59,10 @@ bounded fallback rules are:
   `compressor` or `hydraulicPump` leaves attached to any resolved parent
   without parser-error markers, are isolated (not simulated);
 - duplicate device declarations without parser-error markers where exactly one
-  declaration references a present input (or root) and the remaining
-  declaration(s) reference absent upstream device names drop the disconnected
-  variant row(s) (genuinely ambiguous duplicates where zero or multiple
-  declarations are connected still reject);
+  declaration is reachable from a prime mover (while all other declarations
+  cannot reach any prime mover even through unresolved duplicates) drop the
+  disconnected variant row(s) (genuinely ambiguous duplicates where zero or
+  multiple declarations are potentially reachable still reject);
 - unloaded dead-end branches (no wheel reference, no prime mover, no parser or
   validation errors) attached to a multi-output carrier or sharing a port with
   a wheel-bearing sibling are pruned;

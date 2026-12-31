@@ -193,9 +193,29 @@ class PowertrainFallbackTest {
         assertTrue(BaselinePowertrainCompiler.compile(devices, wheels, CompilePolicy.STRICT).drives().isEmpty());
         var build = BaselinePowertrainCompiler.compile(devices, wheels, CompilePolicy.DIAGNOSED_FALLBACK);
         assertEquals(1, build.drives().size(), build.diagnostics().toString());
-        assertTrue(build.fallbacks().stream().anyMatch(s -> s.contains("referencing absent input(s) [absentPassThrough]")));
+        assertTrue(build.fallbacks().stream().anyMatch(s -> s.contains("referencing unreachable/absent input(s) [absentPassThrough]")));
 
-        // Two duplicates that both reference existing inputs are genuinely ambiguous and must reject.
+        // Chained duplicates where disconnected variant rows target declared-but-unreachable upstream devices
+        // (e.g. an optional pass-through shaft whose own parent is absent) still disambiguate cleanly.
+        List<Device> chained = List.of(
+                new Device("combustionEngine", "engine", "dummy", 0,
+                        Map.of("inertia", 1, "idleRPM", 800, "maxRPM", 6000, "torque", 200)),
+                new Device("frictionClutch", "clutch", "engine", 1, Map.of("clutchTorque", 300)),
+                new Device("manualGearbox", "gearbox", "clutch", 1, Map.of("gearRatios", List.of(-2, 0, 2))),
+                new Device("shaft", "driveshaft_RM", "absentCenterDiff", 1, Map.of("gearRatio", 1)),
+                new Device("shaft", "driveshaft_R", "gearbox", 1, Map.of("gearRatio", 1)),
+                new Device("shaft", "driveshaft_R", "driveshaft_RM", 1, Map.of("gearRatio", 1)),
+                new Device("differential", "diff", "driveshaft_R", 1, Map.of("gearRatio", 3, "diffType", "open")),
+                new Device("differential", "diff", "absentPassThrough", 1, Map.of("gearRatio", 3, "diffType", "open")),
+                new Device("shaft", "left", "diff", 1, Map.of("wheelName", "W0")),
+                new Device("shaft", "right", "diff", 2, Map.of("wheelName", "W1")));
+        assertTrue(BaselinePowertrainCompiler.compile(chained, wheels, CompilePolicy.STRICT).drives().isEmpty());
+        var chainedBuild = BaselinePowertrainCompiler.compile(chained, wheels, CompilePolicy.DIAGNOSED_FALLBACK);
+        assertEquals(1, chainedBuild.drives().size(), chainedBuild.diagnostics().toString());
+        assertTrue(chainedBuild.fallbacks().stream().anyMatch(s -> s.contains("driveshaft_R") && s.contains("driveshaft_RM")));
+        assertTrue(chainedBuild.fallbacks().stream().anyMatch(s -> s.contains("diff") && s.contains("absentPassThrough")));
+
+        // Two duplicates that both reference reachable inputs are genuinely ambiguous and must reject.
         List<Device> ambiguous = new ArrayList<>(basicManual());
         ambiguous.add(new Device("differential", "diff", "gearbox", 1,
                 Map.of("gearRatio", 4, "diffType", "open")));
