@@ -136,6 +136,8 @@ public final class BaselinePowertrainCompiler {
         if (policy == CompilePolicy.DIAGNOSED_FALLBACK) {
             devices = resolveDuplicateDevicesByConnectivity(devices, fallbacks);
         }
+        Set<String> declaredNames = new HashSet<>();
+        for (Device d : devices) if (d.name() != null && !d.name().isBlank()) declaredNames.add(d.name());
         Map<String, Device> names = new LinkedHashMap<>();
         // Ambiguous identifiers prevent any trustworthy connectivity reconstruction.
         for (Device device : devices) {
@@ -148,10 +150,13 @@ public final class BaselinePowertrainCompiler {
                     if (!existing.inputNotices().isEmpty() || !device.inputNotices().isEmpty()) {
                         extra = " notices=[existing:" + existing.inputNotices() + "; duplicate:" + device.inputNotices() + "]";
                     }
+                    String present = " inputPresent=[existing=" + (rootInput(existing) || declaredNames.contains(existing.inputName()))
+                            + ", duplicate=" + (rootInput(device) || declaredNames.contains(device.inputName())) + "]";
                     diagnostics.add("Powertrain disabled: missing or duplicate device name '" + device.name()
                             + "'. Give every device a unique name. [existing: " + existing.type() + "<-"
                             + existing.inputName() + "#" + existing.inputIndex()
-                            + "; duplicate: " + device.type() + "<-" + device.inputName() + "#" + device.inputIndex() + "]" + extra);
+                            + "; duplicate: " + device.type() + "<-" + device.inputName() + "#" + device.inputIndex() + "]"
+                            + present + extra);
                 }
             }
         }

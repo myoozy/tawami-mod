@@ -22,9 +22,12 @@ public final class JBeamPressureWheelsParser {
             JBeamAssembler.PartEntry entry, JsonObject blackboard) {
         if (table == null) return;
         List<String> columns = null;
+        boolean localDisableTouched = false;
         for (JsonElement item : table) {
             if (item.isJsonObject()) {
-                overlay(blackboard, item.getAsJsonObject());
+                JsonObject obj = item.getAsJsonObject();
+                if (obj.has("disable") || obj.has("disable:")) localDisableTouched = true;
+                overlay(blackboard, obj);
                 continue;
             }
             if (!item.isJsonArray()) continue;
@@ -40,14 +43,22 @@ public final class JBeamPressureWheelsParser {
                 if (!row.get(i).isJsonObject() && !columns.get(i).isEmpty())
                     values.add(columns.get(i), row.get(i).deepCopy());
             }
+            boolean rowDisableSet = false;
             // All row dictionaries have row scope, including an abbreviated row's final cell.
-            for (JsonElement cell : row) if (cell.isJsonObject()) overlay(values, cell.getAsJsonObject());
+            for (JsonElement cell : row) {
+                if (cell.isJsonObject()) {
+                    JsonObject obj = cell.getAsJsonObject();
+                    if (obj.has("disable") || obj.has("disable:")) rowDisableSet = true;
+                    overlay(values, obj);
+                }
+            }
             Fields fields = new Fields(values, entry.expressionContext());
             if (fields.bool("disable", false)) {
                 String disabledName = fields.string("name", "");
                 if (!disabledName.isBlank()) {
+                    String source = (rowDisableSet || localDisableTouched) ? "local" : "inherited";
                     System.err.println("[pressureWheels] skipped wheel '" + disabledName
-                            + "': disabled (part=" + entry.partName + ")");
+                            + "': disabled (" + source + ", part=" + entry.partName + ")");
                 }
                 continue;
             }
