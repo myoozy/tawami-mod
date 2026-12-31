@@ -561,7 +561,6 @@ public final class BaselinePowertrainCompiler {
         Map<String, Object> next = new LinkedHashMap<>(d.parameters());
         if (next.containsKey("diffType") || !next.containsKey("differentialType")) next.put("diffType", "open");
         if (next.containsKey("differentialType")) next.put("differentialType", "open");
-        next.remove("diffTorqueSplit");
         return new Device(d.type(), d.name(), d.inputName(), d.inputIndex(), next, d.inputNotices());
     }
 
@@ -576,6 +575,12 @@ public final class BaselinePowertrainCompiler {
         for (String key:List.of("diffType","differentialType")) {
             if ("differential".equals(device.type()) && device.parameters().get(key) instanceof List<?> modes && modes.size()>1)
                 result.add(device.name()+": authored "+key+" mode list uses first entry as initial static mode (Tawami policy); runtime switching not integrated");
+        }
+        if ("differential".equals(device.type()) && "open".equals(differentialMode(device))
+                && device.parameters().containsKey("diffTorqueSplit")
+                && finite(device.parameters().get("diffTorqueSplit"))
+                && number(device, "diffTorqueSplit", .5) != .5) {
+            result.add(device.name() + ": Tawami weighted open differential, diffTorqueSplit is port 1 share (default 0.5)");
         }
         for (Device child:children.get(device)) collectModeNotices(child,children,result);
     }
@@ -701,11 +706,24 @@ public final class BaselinePowertrainCompiler {
                 String mode = differentialMode(device);
                 DifferentialRole role = differentialRole(outputs, children);
                 if ("open".equals(mode)) {
+                    if (role == DifferentialRole.AXLE) {
+                        if (device.parameters().containsKey("diffTorqueSplit")
+                                && (!finite(device.parameters().get("diffTorqueSplit")) || number(device, "diffTorqueSplit", 0) != .5)) {
+                            failures.add(device.name() + " axle differential supports only symmetric diffTorqueSplit=0.5");
+                            return;
+                        }
+                    } else if (device.parameters().containsKey("diffTorqueSplit")
+                            && (!finite(device.parameters().get("diffTorqueSplit"))
+                            || number(device, "diffTorqueSplit", 0) <= 0 || number(device, "diffTorqueSplit", 1) >= 1)) {
+                        failures.add(device.name() + " central diffTorqueSplit must be finite strictly between 0 and 1");
+                        return;
+                    }
+                    double weight = role == DifferentialRole.AXLE ? .5 : number(device, "diffTorqueSplit", .5);
                     int localCouplings = lsds.size();
                     int start = links.size();
-                    walk(left, ratio, share * .5, primaryPath, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, couplings, failures);
+                    walk(left, ratio, share * weight, primaryPath, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, couplings, failures);
                     int second = links.size();
-                    walk(right, ratio, share * .5, primaryPath, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, couplings, failures);
+                    walk(right, ratio, share * (1 - weight), primaryPath, children, wheels, seen, links, reactions, lsds, splits, centers, branchCarriers, couplings, failures);
                     int leftCount = second - start, rightCount = links.size() - second;
                     if (lsds.size() > localCouplings && (leftCount < 2 || rightCount < 2)) {
                         failures.add(device.name() + " open carrier with nested LSD requires at least two wheels per branch");
@@ -713,7 +731,7 @@ public final class BaselinePowertrainCompiler {
                     // Pure open trees already flatten to the ordinary wheel map, at any depth.
                     // A branch descriptor is needed only to admit/route its local couplings.
                     if (role == DifferentialRole.CENTRAL && lsds.size() > localCouplings && second == start + 2 && links.size() == second + 2)
-                        branchCarriers.add(new BranchCarrierLink(device, ratio, start, second, .5));
+                        branchCarriers.add(new BranchCarrierLink(device, ratio, start, second, weight));
                     return;
                 }
                 if (role == DifferentialRole.AXLE) {
@@ -1392,12 +1410,10 @@ public final class BaselinePowertrainCompiler {
                         nonnegative(device, "viscousCoef", true, errors);
                         nonnegative(device, "viscousTorque", true, errors);
                         positive(device, "viscousExponent", false, errors);
-                        if (device.parameters().containsKey("diffTorqueSplit") && (!finite(device.parameters().get("diffTorqueSplit"))
-                                || number(device, "diffTorqueSplit", 0) <= 0 || number(device, "diffTorqueSplit", 1) >= 1))
-                            errors.add("central diffTorqueSplit must be finite strictly between 0 and 1");
-                    } else if ("open".equals(differentialMode(device)) && device.parameters().containsKey("diffTorqueSplit")
-                            && (!finite(device.parameters().get("diffTorqueSplit")) || number(device,"diffTorqueSplit",0) != .5))
-                        errors.add("open differential subset supports only symmetric diffTorqueSplit=0.5");
+                    }
+                    if (device.parameters().containsKey("diffTorqueSplit") && (!finite(device.parameters().get("diffTorqueSplit"))
+                            || number(device, "diffTorqueSplit", 0) <= 0 || number(device, "diffTorqueSplit", 1) >= 1))
+                        errors.add("diffTorqueSplit must be finite strictly between 0 and 1");
                 }
                 if (device.parameters().containsKey("outputPortOverride")) {
                     if (outputPort(device) < 1) errors.add("outputPortOverride requires one positive integer port (scalar or singleton list)");

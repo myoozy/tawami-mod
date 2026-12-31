@@ -193,4 +193,66 @@ class CenterPowertrainTest {
             SplitPowertrainRuntimeTest.clearForces(v);
         }
     }
+    @Test void weightedOpenCenterDistributesTorqueAndSpeedByPortShare() {
+        for (double f : new double[]{.25, .5, .75}) {
+            var v = rig(Map.of("diffType", "open", "diffTorqueSplit", f), false, 2, -1);
+            boolean weightedNotice = v.powertrain.configurationDiagnostics().stream()
+                    .anyMatch(d -> d.contains("Tawami weighted open differential"));
+            assertEquals(f != .5, weightedNotice);
+            v.powertrain.requestShiftUp();
+            v.powertrain.engineState(0).angularVelocity = 100;
+            v.powertrain.solve(.01f);
+            double input = 4 * v.powertrain.debugClutchTorque();
+            assertTrue(input > 0);
+            assertEquals(input * f, torque(v, 0), 1e-4);
+            assertEquals(input * f, torque(v, 1), 1e-4);
+            assertEquals(-input * (1 - f) * .5, torque(v, 2), 1e-4);
+            assertEquals(-input * (1 - f) * .5, torque(v, 3), 1e-4);
+            assertEquals(0, LsdPowertrainRuntimeTest.moment(v, 0, v.nodes.count - 1), 1e-3);
+        }
+    }
+    @Test void weightedOpenCenterComposesWithLeafLsdAndStartsFromRest() {
+        var rows = new java.util.ArrayList<>(devices(Map.of("diffType", "open", "diffTorqueSplit", .7), false, 1, 1));
+        rows.set(5, new Device("differential", "axle0", "split", 1,
+                Map.of("diffType", "lsd", "lsdPreload", 25, "lsdLockCoef", .2)));
+        rows.set(8, new Device("differential", "axle1", "split", 2,
+                Map.of("diffType", "lsd", "lsdPreload", 25, "lsdLockCoef", .2)));
+        var build = BaselinePowertrainCompiler.compile(rows, SplitPowertrainRuntimeTest.body().wheels);
+        assertEquals(1, build.drives().size(), build.diagnostics().toString());
+        assertNotNull(build.drives().getFirst().branchCarrier());
+        assertEquals(.7, build.drives().getFirst().branchCarrier().firstShare(), 1e-9);
+
+        var v = SplitPowertrainRuntimeTest.body();
+        v.powertrain.addSpecs(rows);
+        v.powertrain.finalizeSetup();
+        assertEquals(1, v.powertrain.driveCount(), v.powertrain.configurationDiagnostics().toString());
+        v.powertrain.requestShiftUp();
+        v.powertrain.engineState(0).angularVelocity = 100;
+        v.powertrain.solve(.01f);
+        double input = 4 * v.powertrain.debugClutchTorque();
+        assertTrue(input > 0);
+        assertEquals(input * .7, torque(v, 0) + torque(v, 1), 1e-3);
+        assertEquals(input * .3, torque(v, 2) + torque(v, 3), 1e-3);
+        assertEquals(0, LsdPowertrainRuntimeTest.moment(v, 0, v.nodes.count - 1), 1e-2);
+
+        v.powertrain.reset();
+        v.powertrain.engineState(0).angularVelocity = 0;
+        v.powertrain.engineState(0).running = false;
+        v.powertrain.setControls(0, 1, true);
+        for (int step = 0; step < 200; step++) v.powertrain.solve(.005f);
+        assertTrue(v.powertrain.engineState(0).running);
+        assertTrue(v.powertrain.debugEngineRPM() > 0);
+    }
+    @Test void weightedOpenRejectsOutOfRangeSplitAndAsymmetricLeafAxle() {
+        for (double bad : new double[]{0, 1, -.2, 1.2, Double.NaN}) {
+            var rows = devices(Map.of("diffType", "open", "diffTorqueSplit", bad), false, 1, 1);
+            assertTrue(BaselinePowertrainCompiler.compile(rows, SplitPowertrainRuntimeTest.body().wheels).drives().isEmpty());
+        }
+        var rows = new java.util.ArrayList<>(devices(Map.of("diffType", "open"), false, 1, 1));
+        rows.set(5, new Device("differential", "axle0", "split", 1,
+                Map.of("diffType", "open", "diffTorqueSplit", .65)));
+        var rejected = BaselinePowertrainCompiler.compile(rows, SplitPowertrainRuntimeTest.body().wheels);
+        assertTrue(rejected.drives().isEmpty());
+        assertTrue(rejected.diagnostics().toString().contains("axle differential supports only symmetric diffTorqueSplit=0.5"));
+    }
 }
