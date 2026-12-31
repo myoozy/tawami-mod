@@ -41,6 +41,7 @@ may remain in development history or previously built artifacts.
 ## Detailed records
 
 - [Initial provenance and public references](docs/provenance/initial-release.md)
+- [0.1.0 through 0.3.1, including merged contributions](docs/provenance/0.1.0-to-0.3.1.md)
 - [0.4.0 development snapshot review](docs/provenance/0.4.0.md)
 
 These links refer to the source tree. The detailed records are also available
