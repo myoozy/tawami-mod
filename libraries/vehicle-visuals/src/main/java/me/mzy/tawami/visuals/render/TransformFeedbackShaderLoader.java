@@ -58,6 +58,10 @@ public final class TransformFeedbackShaderLoader {
     }
 
     public static int compile(String shaderSource) {
+        return compile(shaderSource, SkinningVertexLayout.TRANSFORM_OUTPUT);
+    }
+
+    public static int compile(String shaderSource, SkinningVertexLayout outputLayout) {
         int shaderId = GL20.glCreateShader(GL20.GL_VERTEX_SHADER);
         int programId = 0;
 
@@ -74,7 +78,7 @@ public final class TransformFeedbackShaderLoader {
             GL20.glAttachShader(programId, shaderId);
             GL30.glTransformFeedbackVaryings(
                     programId,
-                    new CharSequence[]{"tfPosition", "tfNormal"},
+                    outputLayout.attributeNames(),
                     GL30.GL_INTERLEAVED_ATTRIBS
             );
             GL20.glLinkProgram(programId);
