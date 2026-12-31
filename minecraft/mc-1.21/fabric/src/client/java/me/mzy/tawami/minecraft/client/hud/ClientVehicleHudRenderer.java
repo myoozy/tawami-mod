@@ -9,7 +9,8 @@ import net.minecraft.text.Text;
 /** Minimal powertrain HUD for the Tawami vehicle the local player is riding. */
 public final class ClientVehicleHudRenderer {
     private record HudState(int vehicleId, float engineRpm, String gear, String shiftMode,
-                            float turboPressurePsi, float superchargerPressurePsi, int fallbackCount) {}
+                            float turboPressurePsi, boolean superchargerActive,
+                            float superchargerPressurePsi, int fallbackCount) {}
 
     private static volatile HudState state;
     private static double physicsTotalMs;
@@ -29,11 +30,14 @@ public final class ClientVehicleHudRenderer {
             state = null;
             return;
         }
+        boolean superchargerActive = vehicle.powertrain.driveCount() > 0
+                && vehicle.powertrain.superchargerActive(0);
         state = new HudState(vehicleId,
                 vehicle.powertrain.debugEngineRPM(),
                 vehicle.powertrain.debugCurrentGearName(),
                 vehicle.powertrain.drivingShiftDisplay(),
                 vehicle.powertrain.debugTurboPressurePSI(),
+                superchargerActive,
                 vehicle.powertrain.debugSuperchargerPressurePSI(),
                 vehicle.powertrain.fallbackCount());
     }
@@ -53,14 +57,21 @@ public final class ClientVehicleHudRenderer {
                     Text.literal(String.format("Engine RPM: %.0f", snapshot.engineRpm())), 10, 20, 0xFFFFFF);
             drawContext.drawTextWithShadow(client.textRenderer,
                     Text.literal("Gear: " + snapshot.gear() + (snapshot.shiftMode().isEmpty() ? "" : "  " + snapshot.shiftMode())), 10, 30, 0xFFFFFF);
-            drawContext.drawTextWithShadow(client.textRenderer,
-                    Text.literal(String.format("Turbo pressure proxy: %.2f PSI", snapshot.turboPressurePsi())), 10, 40, 0xFFFFFF);
-            drawContext.drawTextWithShadow(client.textRenderer,
-                    Text.literal(String.format("Supercharger pressure proxy: %.2f PSI", snapshot.superchargerPressurePsi())), 10, 50, 0xFFFFFF);
+            int y = 40;
+            if (Float.isFinite(snapshot.turboPressurePsi())) {
+                drawContext.drawTextWithShadow(client.textRenderer,
+                        Text.literal(String.format("Turbo pressure proxy: %.2f PSI", snapshot.turboPressurePsi())), 10, y, 0xFFFFFF);
+                y += 10;
+            }
+            if (snapshot.superchargerActive()) {
+                drawContext.drawTextWithShadow(client.textRenderer,
+                        Text.literal(String.format("Supercharger pressure proxy: %.2f PSI", snapshot.superchargerPressurePsi())), 10, y, 0xFFFFFF);
+                y += 10;
+            }
             if (snapshot.fallbackCount() > 0) {
                 drawContext.drawTextWithShadow(client.textRenderer,
                         Text.literal("Powertrain fallback active (" + snapshot.fallbackCount() + ") - see log"),
-                        10, 60, 0xFFAA00);
+                        10, y, 0xFFAA00);
             }
         });
     }
