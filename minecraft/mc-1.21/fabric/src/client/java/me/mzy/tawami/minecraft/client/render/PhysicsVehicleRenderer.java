@@ -183,6 +183,7 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
             }
         }
 
+        UnderbodyShadowRenderer.INSTANCE.render(entity, vehicle, partialTicks, matrixStack, vertexConsumers);
         super.render(entity, entityYaw, partialTicks, matrixStack, vertexConsumers, packedLight);
     }
 

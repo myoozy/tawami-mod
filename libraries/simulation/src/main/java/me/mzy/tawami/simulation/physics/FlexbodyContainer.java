@@ -18,6 +18,16 @@ public class FlexbodyContainer {
     int[] originalIslands;
     float[][] restNodes;
 
+    /** Returns the latest immutable node-to-island partition published by physics, or null before first step. */
+    public int[] renderIslands() {
+        return renderIslands;
+    }
+
+    /** Monotonic counter incremented when the vehicle is repaired/reset. */
+    public int repairRevision() {
+        return repairRevision;
+    }
+
     void captureRestTopology(NodeContainer nodes) {
         originalIslands = renderIslands;
         if (meshCount > 0) {
