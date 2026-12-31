@@ -13,6 +13,7 @@
   "gui.tawami.vehicles.configs": "Configuration",
   "gui.tawami.vehicles.default_config": "Default",
   "gui.tawami.vehicles.paint": "Paint Color",
+  "gui.tawami.vehicles.paint_slot": "Paint Slot %s",
   "gui.tawami.vehicles.color_picker": "Color Picker",
   "gui.tawami.vehicles.paint_default": "Default",
   "gui.tawami.vehicles.paint_placeholder": "#RRGGBB or name",

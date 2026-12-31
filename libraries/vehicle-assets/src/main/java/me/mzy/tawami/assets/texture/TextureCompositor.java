@@ -41,6 +41,96 @@ public final class TextureCompositor {
     private TextureCompositor() {
     }
 
+    /**
+     * Flattens a masked diffuse layer and a 3-slot {@code colorPaletteMap} paint layer.
+     *
+     * <p>Per BeamNG PBR 1.5 public material semantics, the palette map's R, G, B
+     * channels weight Paint Slots 1, 2, and 3 respectively, and its Alpha channel
+     * controls blend intensity over {@code base} (the layer's native paint factor).
+     * When {@code palette} is null, falls back to uniform primary paint.
+     */
+    public static DecodedImage composeFlatPaint(DecodedImage texture, DecodedImage mask, DecodedImage palette,
+                                                float p1R, float p1G, float p1B,
+                                                float p2R, float p2G, float p2B,
+                                                float p3R, float p3G, float p3B,
+                                                float baseR, float baseG, float baseB,
+                                                float factorR, float factorG, float factorB,
+                                                boolean paintOnTop) {
+        if (palette == null) {
+            return composeFlatPaint(texture, mask, p1R, p1G, p1B, factorR, factorG, factorB, paintOnTop);
+        }
+        byte[] pixels = texture.pixelData();
+        byte[] masks = mask.pixelData();
+        byte[] palettes = palette.pixelData();
+        byte[] out = new byte[pixels.length];
+        int width = texture.width(), height = texture.height();
+        boolean sameSizeMask = width == mask.width() && height == mask.height();
+        boolean sameSizePalette = width == palette.width() && height == palette.height();
+        boolean srgb = texture.isSrgb();
+        MaskSpan maskRows = new MaskSpan(), maskCols = new MaskSpan();
+        MaskSpan palRows = new MaskSpan(), palCols = new MaskSpan();
+        float[] rgba = new float[4];
+        for (int y = 0; y < height; y++) {
+            if (!sameSizeMask) maskRows.set(y, height, mask.height());
+            if (!sameSizePalette) palRows.set(y, height, palette.height());
+            for (int x = 0; x < width; x++) {
+                int i = (y * width + x) * 4;
+                float coverage;
+                if (sameSizeMask) {
+                    coverage = (masks[i] & 255) / 255f;
+                } else {
+                    maskCols.set(x, width, mask.width());
+                    coverage = sampleMask(masks, mask.width(), maskCols, maskRows);
+                }
+                if (!paintOnTop) coverage *= (pixels[i + 3] & 255) / 255f;
+                float paintWeight = paintOnTop ? coverage : 1f - coverage;
+
+                float pr, pg, pb, pa;
+                if (sameSizePalette) {
+                    pr = (palettes[i] & 255) / 255f;
+                    pg = (palettes[i + 1] & 255) / 255f;
+                    pb = (palettes[i + 2] & 255) / 255f;
+                    pa = (palettes[i + 3] & 255) / 255f;
+                } else {
+                    palCols.set(x, width, palette.width());
+                    sampleRgba(palettes, palette.width(), palCols, palRows, rgba);
+                    pr = rgba[0];
+                    pg = rgba[1];
+                    pb = rgba[2];
+                    pa = rgba[3];
+                }
+
+                float sum = pr + pg + pb;
+                float w1, w2, w3, wBase;
+                if (sum > 1f) {
+                    float inv = 1f / sum;
+                    w1 = pr * inv;
+                    w2 = pg * inv;
+                    w3 = pb * inv;
+                    wBase = 0f;
+                } else {
+                    w1 = pr;
+                    w2 = pg;
+                    w3 = pb;
+                    wBase = 1f - sum;
+                }
+                float mixedR = w1 * p1R + w2 * p2R + w3 * p3R + wBase * baseR;
+                float mixedG = w1 * p1G + w2 * p2G + w3 * p3G + wBase * baseG;
+                float mixedB = w1 * p1B + w2 * p2B + w3 * p3B + wBase * baseB;
+
+                float effR = baseR * (1f - pa) + mixedR * pa;
+                float effG = baseG * (1f - pa) + mixedG * pa;
+                float effB = baseB * (1f - pa) + mixedB * pa;
+
+                out[i] = blend(pixels[i], srgb, effR, factorR, paintWeight);
+                out[i + 1] = blend(pixels[i + 1], srgb, effG, factorG, paintWeight);
+                out[i + 2] = blend(pixels[i + 2], srgb, effB, factorB, paintWeight);
+                out[i + 3] = (byte) 255;
+            }
+        }
+        return DecodedImage.ofOwned(texture.width(), texture.height(), out, texture.isSrgb());
+    }
+
     /** Flatten a masked diffuse layer and opaque flat paint, keeping coverage opaque.
      * Factors and blending are linear; sRGB texture channels are decoded/encoded around the blend.
      * The mask is data and is never gamma corrected. Inputs remain unchanged.
@@ -112,6 +202,21 @@ public final class TextureCompositor {
         float bottom = (pixels[(bottomRow + columns.first) * 4] & 255) * (1f - fx)
                 + (pixels[(bottomRow + columns.second) * 4] & 255) * fx;
         return (top * (1f - fy) + bottom * fy) / 255f;
+    }
+
+    private static void sampleRgba(byte[] pixels, int width, MaskSpan columns, MaskSpan rows, float[] out) {
+        int topRow = rows.first * width, bottomRow = rows.second * width;
+        int i00 = (topRow + columns.first) * 4;
+        int i10 = (topRow + columns.second) * 4;
+        int i01 = (bottomRow + columns.first) * 4;
+        int i11 = (bottomRow + columns.second) * 4;
+        float fx = columns.fraction, fy = rows.fraction;
+        float invFx = 1f - fx, invFy = 1f - fy;
+        for (int c = 0; c < 4; c++) {
+            float top = (pixels[i00 + c] & 255) * invFx + (pixels[i10 + c] & 255) * fx;
+            float bottom = (pixels[i01 + c] & 255) * invFx + (pixels[i11 + c] & 255) * fx;
+            out[c] = (top * invFy + bottom * fy) / 255f;
+        }
     }
 
     private static float linearToSrgb(float value) {

@@ -87,4 +87,46 @@ class VehiclePaintColorTest {
         assertEquals(VehiclePaintColor.colorNames().size(),
                 VehiclePaintColor.colorNames().stream().distinct().count());
     }
+
+    @Test
+    void canonicalizesAndParsesThreeSlotPalettes() {
+        assertEquals("red,#00ff00,blue", VehiclePaintColor.canonical(" Red , #0f0 , BLUE "));
+        assertEquals("red", VehiclePaintColor.canonical("red,,"));
+        assertEquals(",blue", VehiclePaintColor.canonical(" , blue , "));
+        assertEquals(",,#112233", VehiclePaintColor.canonical(",,#112233"));
+        assertEquals("", VehiclePaintColor.canonical(",,"));
+        assertNull(VehiclePaintColor.canonical("red,invalid"));
+        assertNull(VehiclePaintColor.canonical("red,blue,green,white"));
+
+        assertEquals("red,#00ff00,blue", VehiclePaintColor.canonicalPalette("red", "#0f0", "blue"));
+        assertEquals("", VehiclePaintColor.canonicalPalette("", " ", null));
+        assertNull(VehiclePaintColor.canonicalPalette("red", "bad", ""));
+
+        VehiclePaintColor.PaintPalette palette = VehiclePaintColor.parsePalette("red,,#0000ff");
+        assertEquals(VehiclePaintColor.parse("red"), palette.primary());
+        assertNull(palette.secondary());
+        assertEquals(new RgbaColor(0.0f, 0.0f, 1.0f, 1.0f), palette.tertiary());
+        assertTrue(VehiclePaintColor.parsePalette("").isEmpty());
+    }
+
+    @Test
+    void paletteOverrideAppliesPerSlotColorsAndRetainsPalettePath() {
+        MaterialDefinition definition = MaterialDefinition.fromJson("synthetic_body", JsonParser.parseString("""
+                {"version":1.5,"activeLayers":2,"Stages":[
+                  {"colorPaletteMap":"synthetic_paint_p.color.png"},
+                  {"baseColorMap":"synthetic_body_diffuse.png","opacityMap":"synthetic_body_opacity.png"}
+                ]}
+                """).getAsJsonObject(), "test");
+        MaterialRenderPlan base = MaterialRenderPlanner.plan(definition);
+        assertEquals("synthetic_paint_p.color.png", base.flatPaint().palettePath());
+        assertFalse(base.flatPaint().usesPaletteMap());
+
+        VehiclePaintColor.PaintPalette palette = VehiclePaintColor.parsePalette("#ff0000,#00ff00,#0000ff");
+        MaterialRenderPlan painted = VehiclePaintColor.applyPalette(base, palette);
+        assertTrue(painted.flatPaint().usesPaletteMap());
+        assertEquals(new RgbaColor(1.0f, 0.0f, 0.0f, 1.0f), painted.flatPaint().paintColor());
+        assertEquals(new RgbaColor(0.0f, 1.0f, 0.0f, 1.0f), painted.flatPaint().paintColor2());
+        assertEquals(new RgbaColor(0.0f, 0.0f, 1.0f, 1.0f), painted.flatPaint().paintColor3());
+        assertEquals(RgbaColor.WHITE, painted.flatPaint().basePaintColor());
+    }
 }

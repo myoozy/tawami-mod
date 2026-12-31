@@ -76,9 +76,9 @@ public class TawamiClient implements ClientModInitializer {
 			if (tintIndex != 0) {
 				return 0xFFFFFFFF;
 			}
-			RgbaColor paint = VehiclePaintColor.parse(VehicleSpawnerItem.getPaintColor(stack));
+			RgbaColor paint = VehiclePaintColor.parsePalette(VehicleSpawnerItem.getPaintColor(stack)).primary();
 			if (paint == null) {
-				return 0xFFD63A34;
+				return 0xFFFFFFFF;
 			}
 			int r = Math.max(0, Math.min(255, Math.round(paint.r() * 255.0f)));
 			int g = Math.max(0, Math.min(255, Math.round(paint.g() * 255.0f)));

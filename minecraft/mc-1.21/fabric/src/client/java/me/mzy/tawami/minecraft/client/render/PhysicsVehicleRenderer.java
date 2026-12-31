@@ -137,7 +137,7 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
             Matrix4f projection = RenderSystem.getProjectionMatrix();
 
             if (!pipeline.getSubMeshRanges().isEmpty()) {
-                RgbaColor paintOverride = VehiclePaintColor.parse(entity.getPaintColor());
+                VehiclePaintColor.PaintPalette paintOverride = VehiclePaintColor.parsePalette(entity.getPaintColor());
                 renderSubMeshes(vehicle, flex, pipeline, modelView, projection, packedLight, paintOverride);
             } else {
                 // No per-material ranges computed: draw the whole mesh against the
@@ -202,7 +202,7 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
      */
     private void renderSubMeshes(SoftBodyVehicle vehicle, FlexbodyContainer flex, ComputeSkinningPipeline pipeline,
                                  Matrix4f modelView, Matrix4f projection, int packedLight,
-                                 RgbaColor paintOverride) {
+                                 VehiclePaintColor.PaintPalette paintOverride) {
         List<TranslucentDraw> translucent = new ArrayList<>();
         boolean cutout = false;
         for (SubMeshRange range : pipeline.getSubMeshRanges()) {
@@ -214,7 +214,7 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
                 variant = null;
             }
             MaterialDefinition material = resolveMaterial(vehicle, flex, range, variant);
-            MaterialRenderPlan plan = VehiclePaintColor.applyTo(MaterialRenderPlanner.plan(material), paintOverride);
+            MaterialRenderPlan plan = VehiclePaintColor.applyPalette(MaterialRenderPlanner.plan(material), paintOverride);
             boolean blended = plan.mode() == MaterialRenderPlan.RenderMode.TRANSLUCENT;
             if (blended) translucent.add(new TranslucentDraw(range, plan, material, packedLight, modelView));
             if (material != null && material.emission != null) {
@@ -372,7 +372,10 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
         if (plan.flatPaint() != null && diffuse != null) {
             TextureResource mask = MaterialLibrary.resolveTexture(plan.flatPaint().maskPath());
             if (mask != null) {
-                return VehicleTextureUploader.INSTANCE.getOrUploadPaint(diffuse, mask, namespace, plan.flatPaint());
+                TextureResource palette = plan.flatPaint().usesPaletteMap()
+                        ? MaterialLibrary.resolveTexture(plan.flatPaint().palettePath())
+                        : null;
+                return VehicleTextureUploader.INSTANCE.getOrUploadPaint(diffuse, mask, palette, namespace, plan.flatPaint());
             }
             warnOnceMissingOpacity(namespace, range.materialName, plan.flatPaint().maskPath());
         }

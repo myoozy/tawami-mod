@@ -64,6 +64,10 @@ public class VehiclePickerScreen extends Screen {
     private static final int PALETTE_BTN_W = 14;
     private static final int PALETTE_BTN_H = 12;
     private static final int PALETTE_BTN_GAP = 2;
+    private static final int PAINT_SLOT_COUNT = 3;
+    private static final int SLOT_CHIP_W = 13;
+    private static final int SLOT_CHIP_H = 9;
+    private static final int SLOT_CHIP_GAP = 2;
     private static final int PICKER_SV_SIZE = 68;
     private static final int PICKER_HUE_W = 10;
     private static final int PICKER_GAP = 5;
@@ -98,7 +102,8 @@ public class VehiclePickerScreen extends Screen {
     private boolean draggingConfigScroll;
 
     private TextFieldWidget paintField;
-    private String selectedPaint = "";
+    private final String[] selectedPaints = { "", "", "" };
+    private int activePaintSlot = 0;
     private ButtonWidget backButton;
     private ButtonWidget takeButton;
 
@@ -185,9 +190,9 @@ public class VehiclePickerScreen extends Screen {
                 Text.translatable("gui.tawami.vehicles.paint"));
         paintField.setPlaceholder(Text.translatable("gui.tawami.vehicles.paint_placeholder"));
         paintField.setMaxLength(24);
-        paintField.setText(selectedPaint);
+        paintField.setText(activePaint());
         paintField.setChangedListener(text -> {
-            selectedPaint = text;
+            setActivePaint(text);
             updateTakeButtonState();
             if (!syncingPaintField) {
                 syncPickerFromPaint(text);
@@ -204,7 +209,8 @@ public class VehiclePickerScreen extends Screen {
 
     private void updateTakeButtonState() {
         if (takeButton != null) {
-            takeButton.active = VehiclePaintColor.canonical(selectedPaint) != null;
+            takeButton.active = VehiclePaintColor.canonicalPalette(
+                    selectedPaints[0], selectedPaints[1], selectedPaints[2]) != null;
         }
     }
 
@@ -242,7 +248,8 @@ public class VehiclePickerScreen extends Screen {
         if (selectedVehicle == null) {
             return;
         }
-        String canonical = VehiclePaintColor.canonical(selectedPaint);
+        String canonical = VehiclePaintColor.canonicalPalette(
+                selectedPaints[0], selectedPaints[1], selectedPaints[2]);
         if (canonical == null) {
             return;
         }
@@ -299,9 +306,18 @@ public class VehiclePickerScreen extends Screen {
         if (isOverReturnTab(mouseX, mouseY)) {
             context.drawTooltip(textRenderer, Text.translatable("gui.tawami.vehicles.back_to_inventory"), mouseX, mouseY);
         } else if (selectedVehicle != null
-                && isInside(mouseX, mouseY, paletteBtnX(), paletteBtnY(), PALETTE_BTN_W, PALETTE_BTN_H)
                 && !(colorPickerOpen && isInside(mouseX, mouseY, pickerPopupX(), pickerPopupY(), PICKER_W, PICKER_H))) {
-            context.drawTooltip(textRenderer, Text.translatable("gui.tawami.vehicles.color_picker"), mouseX, mouseY);
+            if (isInside(mouseX, mouseY, paletteBtnX(), paletteBtnY(), PALETTE_BTN_W, PALETTE_BTN_H)) {
+                context.drawTooltip(textRenderer, Text.translatable("gui.tawami.vehicles.color_picker"), mouseX, mouseY);
+            } else {
+                for (int s = 0; s < PAINT_SLOT_COUNT; s++) {
+                    if (isInside(mouseX, mouseY, slotChipX(s), slotChipY(), SLOT_CHIP_W, SLOT_CHIP_H)) {
+                        context.drawTooltip(textRenderer,
+                                Text.translatable("gui.tawami.vehicles.paint_slot", s + 1), mouseX, mouseY);
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -446,19 +462,29 @@ public class VehiclePickerScreen extends Screen {
         int paintY = detailPaintY();
         int paintH = 42;
         drawSubPanel(context, rightX, paintY, rightW, paintH);
-        context.drawText(textRenderer, Text.translatable("gui.tawami.vehicles.paint"),
+        int labelMaxW = Math.max(12, slotChipX(0) - (rightX + 4) - 2);
+        context.drawText(textRenderer,
+                trimToWidth(Text.translatable("gui.tawami.vehicles.paint").getString(), labelMaxW),
                 rightX + 4, paintY + 3, COLOR_TEXT, false);
 
-        RgbaColor parsed = VehiclePaintColor.parse(selectedPaint);
-        String canonical = VehiclePaintColor.canonical(selectedPaint);
-        if (parsed != null) {
-            int chipX = rightX + rightW - 16;
-            int chipY = paintY + 3;
-            context.fill(chipX - 1, chipY - 1, chipX + 13, chipY + 9, COLOR_BORDER);
-            context.fill(chipX, chipY, chipX + 12, chipY + 8, toArgb(parsed));
-        } else if (canonical == null) {
-            context.drawText(textRenderer, "!", rightX + rightW - 9, paintY + 3, 0xFFB02020, false);
+        // 3 paint slot selector chips (Slot 1 / 2 / 3)
+        int chipY = slotChipY();
+        for (int s = 0; s < PAINT_SLOT_COUNT; s++) {
+            int cx = slotChipX(s);
+            RgbaColor slotColor = VehiclePaintColor.parse(selectedPaints[s]);
+            boolean slotInvalid = VehiclePaintColor.canonical(selectedPaints[s]) == null;
+            boolean isActiveSlot = (s == activePaintSlot);
+            int borderColor = slotInvalid ? 0xFFB02020 : (isActiveSlot ? 0xFFFFFF55 : COLOR_BORDER);
+            int fillColor = slotColor != null ? toArgb(slotColor) : 0xFFE8E8E8;
+            context.fill(cx - 1, chipY - 1, cx + SLOT_CHIP_W + 1, chipY + SLOT_CHIP_H + 1, borderColor);
+            context.fill(cx, chipY, cx + SLOT_CHIP_W, chipY + SLOT_CHIP_H, fillColor);
+            String num = Integer.toString(s + 1);
+            int numX = cx + (SLOT_CHIP_W - textRenderer.getWidth(num)) / 2;
+            int numColor = isDarkColor(fillColor) ? 0xFFFFFFFF : 0xFF202020;
+            context.drawText(textRenderer, num, numX, chipY + 1, numColor, false);
         }
+
+        String canonical = VehiclePaintColor.canonical(activePaint());
 
         // Single clean row of 8 compact swatches inside the Paint sub-panel
         int swatchGap = 2;
@@ -586,6 +612,16 @@ public class VehiclePickerScreen extends Screen {
             }
         }
 
+        // Paint slot chips (1 / 2 / 3)
+        int chipY = slotChipY();
+        for (int s = 0; s < PAINT_SLOT_COUNT; s++) {
+            if (isInside(mouseX, mouseY, slotChipX(s), chipY, SLOT_CHIP_W, SLOT_CHIP_H)) {
+                playClickSound();
+                selectPaintSlot(s);
+                return true;
+            }
+        }
+
         // Paint swatches
         int rightX = detailRightX();
         int rightW = detailRightW();
@@ -599,11 +635,12 @@ public class VehiclePickerScreen extends Screen {
             int sx = rightX + 4 + i * (swatchW + swatchGap);
             if (isInside(mouseX, mouseY, sx, swatchY, swatchW, swatchH)) {
                 playClickSound();
-                // Clicking an already-selected swatch resets to default paint.
+                // Clicking an already-selected swatch resets this slot to default paint.
                 String clicked = SWATCH_COLORS[i];
-                selectedPaint = clicked.equalsIgnoreCase(VehiclePaintColor.canonical(selectedPaint)) ? "" : clicked;
+                String next = clicked.equalsIgnoreCase(VehiclePaintColor.canonical(activePaint())) ? "" : clicked;
+                setActivePaint(next);
                 if (paintField != null) {
-                    paintField.setText(selectedPaint);
+                    paintField.setText(next);
                 }
                 updateTakeButtonState();
                 return true;
@@ -801,8 +838,47 @@ public class VehiclePickerScreen extends Screen {
         return MathHelper.clamp(paletteBtnY() - PICKER_H - 2, 4, Math.max(4, this.height - PICKER_H - 4));
     }
 
+    private String activePaint() {
+        return selectedPaints[activePaintSlot];
+    }
+
+    private void setActivePaint(String value) {
+        selectedPaints[activePaintSlot] = value == null ? "" : value;
+    }
+
+    private void selectPaintSlot(int slot) {
+        activePaintSlot = MathHelper.clamp(slot, 0, PAINT_SLOT_COUNT - 1);
+        String text = activePaint();
+        if (paintField != null) {
+            syncingPaintField = true;
+            try {
+                paintField.setText(text);
+            } finally {
+                syncingPaintField = false;
+            }
+        }
+        syncPickerFromPaint(text);
+    }
+
+    private int slotChipX(int slot) {
+        int totalW = PAINT_SLOT_COUNT * SLOT_CHIP_W + (PAINT_SLOT_COUNT - 1) * SLOT_CHIP_GAP;
+        int startX = detailRightX() + detailRightW() - 4 - totalW;
+        return startX + slot * (SLOT_CHIP_W + SLOT_CHIP_GAP);
+    }
+
+    private int slotChipY() {
+        return detailPaintY() + 2;
+    }
+
+    private static boolean isDarkColor(int argb) {
+        int r = (argb >> 16) & 0xFF;
+        int g = (argb >> 8) & 0xFF;
+        int b = argb & 0xFF;
+        return (0.299 * r + 0.587 * g + 0.114 * b) < 128.0;
+    }
+
     private void openColorPicker() {
-        syncPickerFromPaint(selectedPaint);
+        syncPickerFromPaint(activePaint());
         colorPickerOpen = true;
         draggingSv = false;
         draggingHue = false;
@@ -827,7 +903,7 @@ public class VehiclePickerScreen extends Screen {
     private void applyPickerColor() {
         int argb = PaintColorPickerMath.hsvToArgb(pickerHue, pickerSat, pickerVal);
         String hex = PaintColorPickerMath.toHex(argb);
-        selectedPaint = hex;
+        setActivePaint(hex);
         if (paintField != null) {
             syncingPaintField = true;
             try {
