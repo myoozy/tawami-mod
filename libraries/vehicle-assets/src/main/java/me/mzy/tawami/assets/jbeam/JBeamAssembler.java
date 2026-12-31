@@ -118,15 +118,16 @@ public class JBeamAssembler {
                 resolveSlotTransform(entry, vehicleContext, componentsRoot);
             }
 
-            // Shared parts may generate different node IDs, beam endpoints and
-            // mesh groups per slot. Never write those names into the registry.
+            // Shared parts and component-driven parts may generate different node IDs,
+            // beam endpoints and mesh groups via "$=..." string expressions.
+            // Never write evaluated names back into the shared registry.
             boolean rewroteSlotNames = false;
             for (PartEntry entry : activeParts) {
-                var scope = entry.transform.seatVariables;
-                if (scope.isEmpty()) continue;
-                entry.json = entry.json.deepCopy();
-                resolveSlotNames(entry.json, entry.expressionContext());
-                rewroteSlotNames = true;
+                JsonObject rewritten = resolvePartStringExpressions(entry.json, entry.expressionContext());
+                if (rewritten != null) {
+                    entry.json = rewritten;
+                    rewroteSlotNames = true;
+                }
             }
 
             JsonObject assembledData = rewroteSlotNames
@@ -410,21 +411,54 @@ public class JBeamAssembler {
                 breakGroup), latchGroup);
     }
 
-    private static JsonElement resolveSlotNames(JsonElement value, BeamExpressionContext context) {
+    private static final java.util.Set<String> EXPRESSION_SKIP_TOP_LEVEL = java.util.Set.of(
+            "variables", "components", "information", "slotType", "slots", "slots2", "powertrain");
+
+    private static JsonObject resolvePartStringExpressions(JsonObject part, BeamExpressionContext context) {
+        if (!containsStringExpression(part)) return null;
+        JsonObject copy = part.deepCopy();
+        boolean[] changed = new boolean[1];
+        for (var field : copy.entrySet()) {
+            if (EXPRESSION_SKIP_TOP_LEVEL.contains(field.getKey())) continue;
+            field.setValue(resolveSlotNames(field.getValue(), context, changed));
+        }
+        return changed[0] ? copy : null;
+    }
+
+    private static boolean containsStringExpression(JsonElement value) {
         if (value.isJsonObject()) {
             for (var field : value.getAsJsonObject().entrySet()) {
-                field.setValue(resolveSlotNames(field.getValue(), context));
+                if (EXPRESSION_SKIP_TOP_LEVEL.contains(field.getKey())) continue;
+                if (containsStringExpression(field.getValue())) return true;
+            }
+        } else if (value.isJsonArray()) {
+            for (JsonElement el : value.getAsJsonArray()) {
+                if (containsStringExpression(el)) return true;
+            }
+        } else if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
+            return value.getAsString().startsWith("$=");
+        }
+        return false;
+    }
+
+    private static JsonElement resolveSlotNames(JsonElement value, BeamExpressionContext context, boolean[] changed) {
+        if (value.isJsonObject()) {
+            for (var field : value.getAsJsonObject().entrySet()) {
+                field.setValue(resolveSlotNames(field.getValue(), context, changed));
             }
         } else if (value.isJsonArray()) {
             JsonArray array = value.getAsJsonArray();
             for (int i = 0; i < array.size(); i++) {
-                array.set(i, resolveSlotNames(array.get(i), context));
+                array.set(i, resolveSlotNames(array.get(i), context, changed));
             }
         } else if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
             String expression = value.getAsString();
-            if (expression.startsWith("$=") && expression.contains("..")) {
+            if (expression.startsWith("$=")) {
                 var result = JBeamExpressionEvaluator.evaluate(expression, context);
-                if (result.ok() && result.value() instanceof String name) return new JsonPrimitive(name);
+                if (result.ok() && result.value() instanceof String name) {
+                    changed[0] = true;
+                    return new JsonPrimitive(name);
+                }
             }
         }
         return value;
@@ -550,8 +584,21 @@ public class JBeamAssembler {
         boolean isHeader = true;
         int typeIdx = 0;
         int defaultIdx = 1;
+        JsonObject scopeMod = new JsonObject();
 
         for (JsonElement element : slotsArray) {
+            if (element.isJsonObject()) {
+                for (var entry : element.getAsJsonObject().entrySet()) {
+                    JsonElement val = entry.getValue();
+                    if (val == null || val.isJsonNull()
+                            || (val.isJsonPrimitive() && val.getAsJsonPrimitive().isString() && val.getAsString().isEmpty())) {
+                        scopeMod.remove(entry.getKey());
+                    } else {
+                        scopeMod.add(entry.getKey(), val.deepCopy());
+                    }
+                }
+                continue;
+            }
             if (element.isJsonArray()) {
                 JsonArray row = element.getAsJsonArray();
 
@@ -574,9 +621,18 @@ public class JBeamAssembler {
                 if (!partToLoad.equals("none") && !partToLoad.isEmpty()) {
                     JsonObject childPart = registry.get(partToLoad);
                     if (childPart != null) {
-                        JsonObject mod = row.get(row.size() - 1).isJsonObject()
+                        JsonObject inlineMod = row.get(row.size() - 1).isJsonObject()
                                 ? row.get(row.size() - 1).getAsJsonObject()
                                 : null;
+                        JsonObject mod = null;
+                        if (scopeMod.size() > 0 || inlineMod != null) {
+                            mod = scopeMod.deepCopy();
+                            if (inlineMod != null) {
+                                for (var e : inlineMod.entrySet()) {
+                                    mod.add(e.getKey(), e.getValue().deepCopy());
+                                }
+                            }
+                        }
                         Map<String, Double> varSnapshot = mod != null ? new HashMap<>(globalVariables) : null;
                         collectPartsRecursive(partToLoad, childPart, userConfig, registry, activeParts, parentEntry, mod, varSnapshot, globalVariables, configuredVariables);
                     } else {

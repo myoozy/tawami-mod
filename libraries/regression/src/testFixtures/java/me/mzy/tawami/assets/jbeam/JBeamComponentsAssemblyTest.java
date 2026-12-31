@@ -219,6 +219,68 @@ class JBeamComponentsAssemblyTest {
         assertEquals(1, vehicle.slidenodes.count);
     }
 
+    @Test
+    void tableScopedSlotModifiersAndComponentStringExpressionsResolveWithoutSeatVariables() {
+        JsonObject root = part("""
+                {
+                  "slots": [
+                    ["type", "default"],
+                    {"nodeMove": {"x": 0.0, "y": 1.0, "z": 0.0}},
+                    ["rear_slot", "synthetic_rear"],
+                    {"nodeMove": ""},
+                    ["front_slot", "synthetic_front"]
+                  ],
+                  "components": {
+                    "rearMount": {
+                      "anchor": "rAnchor"
+                    }
+                  },
+                  "nodes": [
+                    ["id", "posX", "posY", "posZ"],
+                    ["rAnchor", 0.0, 1.0, 0.0]
+                  ]
+                }
+                """);
+        JsonObject rear = part("""
+                {
+                  "slotType": "rear_slot",
+                  "nodes": [
+                    ["id", "posX", "posY", "posZ"],
+                    ["lamp0", 0.0, 0.0, 0.5]
+                  ],
+                  "beams": [
+                    ["id1:", "id2:"],
+                    ["lamp0", "$=$components.rearMount.anchor"]
+                  ]
+                }
+                """);
+        JsonObject front = part("""
+                {
+                  "slotType": "front_slot",
+                  "nodes": [
+                    ["id", "posX", "posY", "posZ"],
+                    ["front0", 0.0, 0.0, 0.0]
+                  ]
+                }
+                """);
+        SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
+
+        assertTrue(new JBeamAssembler().assembleVehicle(
+                "root", Map.of(),
+                Map.of("root", root, "synthetic_rear", rear, "synthetic_front", front),
+                vehicle));
+
+        Integer lamp = vehicle.nodes.nameToIndex.get("lamp0");
+        Integer frontNode = vehicle.nodes.nameToIndex.get("front0");
+        assertNotNull(lamp);
+        assertNotNull(frontNode);
+        // JBeam Y=1.0 maps to Tawami Z=-1.0 for rear_slot; reset clears nodeMove for front_slot.
+        assertEquals(-1.0f, vehicle.nodes.posZ[lamp], 1e-5f);
+        assertEquals(0.0f, vehicle.nodes.posZ[frontNode], 1e-5f);
+        // Beam endpoint resolved from "$=$components.rearMount.anchor" even with empty seatVariables.
+        assertEquals(1, vehicle.normalBeams.count);
+    }
+
     private static JsonObject part(String json) {
         return JsonParser.parseString(json).getAsJsonObject();
     }
