@@ -90,11 +90,14 @@ Malformed numbers, cycles, duplicate names, missing or shared wheels, port
 conflicts, unresolved modifiers, parser-error records, and inline unknown
 devices on a wheel power path always reject under both policies.
 
-At the JBeam asset boundary, a valid same-named device from a later selected
-part replaces the complete earlier device record; this is a Tawami assembly
-policy, not a claim about upstream resolution. Repeated declarations from the
-same part source and parser-error records remain visible for compiler diagnostics.
-Callers without reliable part-source identities retain append behavior.
+At the JBeam asset boundary, `powertrain` table rows whose resolved `disable`
+property evaluates to `true` (via scope/row dictionary or `$=` expression) are
+skipped before assembly, matching standard JBeam table-scope semantics. A valid
+same-named device from a later selected part replaces the complete earlier
+device record; this is a Tawami assembly policy, not a claim about upstream
+resolution. Repeated declarations from the same part source and parser-error
+records remain visible for compiler diagnostics. Callers without reliable
+part-source identities retain append behavior.
 
 A terminal `compressor` or `hydraulicPump` directly attached to a uniquely
 occupied, declared combustion-engine output port 2 or higher is retained as a

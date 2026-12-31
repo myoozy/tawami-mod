@@ -194,4 +194,25 @@ class PowertrainInputAssemblerTest {
 
         assertEquals(1200.0, ((Number) device.parameters().get("tawamiCvtHighRPM")).doubleValue());
     }
+
+    @Test void powertrainRowsWithDisableTrueAreSkippedIncludingConditionalExpressions() {
+        var part = Map.<String,Object>of(
+                "powertrain", List.of(
+                        HEADER,
+                        Map.of("disable", true),
+                        List.of("shaft", "skippedByScope", "gearbox", 1),
+                        Map.of("disable", ""),
+                        List.of("shaft", "driveshaft_R", "transfercase", 1, Map.of("disable", "$=$components.is6x6 == true")),
+                        List.of("shaft", "driveshaft_R", "driveshaft_RM", 1, Map.of("disable", "$=$components.is6x6 ~= true")),
+                        List.of("shaft", "wheelaxle_1RL", "diffR", 1, Map.of("disable", true)),
+                        List.of("shaft", "axle_1RL", "diffR", 1, Map.of("disable", false))),
+                "components", Map.of("is6x6", false));
+
+        var devices = PowertrainInputAssembler.assemble(List.of(part), Map.of(), List.of("test_part"));
+
+        assertEquals(List.of("driveshaft_R", "axle_1RL"), devices.stream().map(d -> d.name()).toList());
+        assertEquals("transfercase", devices.getFirst().inputName());
+        assertFalse(devices.get(0).parameters().containsKey("disable"));
+        assertFalse(devices.get(1).parameters().containsKey("disable"));
+    }
 }
