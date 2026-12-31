@@ -926,9 +926,12 @@ public final class VehicleInternalForceSolver {
 
             double pnx = nx - px, pny = ny - py, pnz = nz - pz;
             double dist = Math.sqrt(pnx*pnx + pny*pny + pnz*pnz);
+            double restDist = slidenodes.restDist[i];
 
-            // Anti zero-divide protection
+            // When already seated on the rail with zero rest offset, no radial force acts
+            // and dividing by a near-zero vector would inject arbitrary direction noise.
             if (dist < KINDA_SMALL_NUMBER) {
+                if (restDist < KINDA_SMALL_NUMBER) continue;
                 dist = KINDA_SMALL_NUMBER;
             }
 
@@ -936,24 +939,41 @@ public final class VehicleInternalForceSolver {
             double nDirX = pnx * invDist, nDirY = pny * invDist, nDirZ = pnz * invDist;
 
             double mN = nodes.mass[nId];
-            double mRail = nodes.mass[aId] + nodes.mass[bId];
-            if (mN < KINDA_SMALL_NUMBER ||  mRail < KINDA_SMALL_NUMBER) continue;
+            double mA = nodes.mass[aId];
+            double mB = nodes.mass[bId];
+            if (mN < KINDA_SMALL_NUMBER || mA < KINDA_SMALL_NUMBER || mB < KINDA_SMALL_NUMBER) continue;
 
-            double reducedMass = (mN * mRail) / (mN + mRail);
-            double maxSafeSpring = reducedMass * invDt * invDt;
+            // Exact endpoint-weighted effective mass shared across all beams and slidenodes
+            // incident on the sliding node and rail endpoints, keeping explicit integration
+            // strictly inside the stability boundary even when layered onto stiff beam meshes.
+            double wA = 1.0 - t;
+            double wB = t;
+            double cN = Math.max(1, nodes.degree[nId] + nodes.slideDegree[nId]);
+            double cA = Math.max(1, nodes.degree[aId] + nodes.slideDegree[aId]);
+            double cB = Math.max(1, nodes.degree[bId] + nodes.slideDegree[bId]);
+            double invEffMass = (cN / mN) + (wA * wA * cA / mA) + (wB * wB * cB / mB);
+            double effMass = 1.0 / invEffMass;
+
+            double maxSafeSpring = 0.20 * effMass * invDt * invDt;
             double activeSpring = Math.min(slidenodes.spring[i], maxSafeSpring);
 
             // Keep original rest offset, no forced snap
-            double springForce = activeSpring * (dist - slidenodes.restDist[i]);
+            double springForce = activeSpring * (dist - restDist);
 
             // Rail point velocity interpolation
-            double vpx = nodes.velX[aId] * (1 - t) + nodes.velX[bId] * t;
-            double vpy = nodes.velY[aId] * (1 - t) + nodes.velY[bId] * t;
-            double vpz = nodes.velZ[aId] * (1 - t) + nodes.velZ[bId] * t;
+            double vpx = nodes.velX[aId] * wA + nodes.velX[bId] * wB;
+            double vpy = nodes.velY[aId] * wA + nodes.velY[bId] * wB;
+            double vpz = nodes.velZ[aId] * wA + nodes.velZ[bId] * wB;
 
             double relVel = (nodes.velX[nId] - vpx) * nDirX + (nodes.velY[nId] - vpy) * nDirY + (nodes.velZ[nId] - vpz) * nDirZ;
 
-            double activeDamp = Math.min(slidenodes.damp[i], reducedMass * invDt);
+            double maxSafeDamp = 0.40 * effMass * invDt;
+            double configuredDamp = slidenodes.damp[i];
+            // Standard JBeam slidenodes do not author damping; apply a light 5% critical
+            // numerical damping ratio when unauthored to suppress explicit high-frequency ringing.
+            double activeDamp = configuredDamp > 0.0
+                    ? Math.min(configuredDamp, maxSafeDamp)
+                    : Math.min(0.10 * Math.sqrt(activeSpring * effMass), maxSafeDamp);
             double dampForce = activeDamp * relVel;
 
             // Apply slide constraint force
@@ -962,8 +982,8 @@ public final class VehicleInternalForceSolver {
             double fz = (springForce + dampForce) * nDirZ;
 
             nodes.forceX[nId] -= fx; nodes.forceY[nId] -= fy; nodes.forceZ[nId] -= fz;
-            nodes.forceX[aId] += fx * (1 - t); nodes.forceY[aId] += fy * (1 - t); nodes.forceZ[aId] += fz * (1 - t);
-            nodes.forceX[bId] += fx * t;       nodes.forceY[bId] += fy * t;       nodes.forceZ[bId] += fz * t;
+            nodes.forceX[aId] += fx * wA; nodes.forceY[aId] += fy * wA; nodes.forceZ[aId] += fz * wA;
+            nodes.forceX[bId] += fx * wB; nodes.forceY[bId] += fy * wB; nodes.forceZ[bId] += fz * wB;
         }
     }
 

@@ -73,6 +73,7 @@ public class NodeContainer {
 
     public int[] degree = new int[INIT_NODE_CAP];
     public int[] torsionDegree = new int[INIT_NODE_CAP];
+    public int[] slideDegree = new int[INIT_NODE_CAP];
 
     // Physics-thread scratch used only by getMedianPosition(). Keeping it per
     // vehicle avoids allocations and avoids sharing mutable sort storage across
@@ -100,6 +101,7 @@ public class NodeContainer {
             collisionRate = Utility.expand(collisionRate, newSize); sleepRate = Utility.expand(sleepRate, newSize);
             degree = Utility.expand(degree, newSize);
             torsionDegree = Utility.expand(torsionDegree, newSize);
+            slideDegree = Utility.expand(slideDegree, newSize);
 
             renderSnapPrevX = Utility.expand(renderSnapPrevX, newSize);
             renderSnapPrevY = Utility.expand(renderSnapPrevY, newSize);
@@ -157,6 +159,7 @@ public class NodeContainer {
             sleepRate[count] = 0;
             degree[count] = 0;
             torsionDegree[count] = 0;
+            slideDegree[count] = 0;
 
             velX[count] = 0;  velY[count] = 0;  velZ[count] = 0;
             forceX[count] = 0; forceY[count] = 0; forceZ[count] = 0;
@@ -201,6 +204,7 @@ public class NodeContainer {
             sleepRate[i] = 0;
             degree[i] = 0;
             torsionDegree[i] = 0;
+            slideDegree[i] = 0;
         }
         count = 0;
         nameToIndex.clear();

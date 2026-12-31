@@ -1175,28 +1175,37 @@ public class JBeamParser {
                     float inlineSpring = currentSpring;
                     float inlineDamp = currentDamp;
                     boolean inlineDisabled = currentDisabled;
+                    boolean attached = true;
 
-                    // 3. 行内修饰符（字典 {}），如 ["fh4r", "strut_FR", {"spring": 12000}]
-                    if (row.get(row.size() - 1).isJsonObject()) {
+                    boolean hasInlineObj = row.get(row.size() - 1).isJsonObject();
+                    int positionalCount = hasInlineObj ? row.size() - 1 : row.size();
+
+                    // Standard JBeam slidenodes columns:
+                    // ["id:", "railName", "attached", "fixToRail", "tolerance", "spring", "strength", "capStrength"]
+                    if (positionalCount > 2 && row.get(2).isJsonPrimitive() && row.get(2).getAsJsonPrimitive().isBoolean()) {
+                        attached = row.get(2).getAsBoolean();
+                    }
+                    if (positionalCount > 5 && !row.get(5).isJsonNull()) {
+                        double colSpring = getDoubleCell(row.get(5), Double.NaN, entry.expressionContext());
+                        if (Double.isFinite(colSpring) && colSpring >= 0.0) {
+                            inlineSpring = (float) colSpring;
+                        }
+                    }
+
+                    // 3. 行内修饰符（字典 {}），可覆写位置列值
+                    if (hasInlineObj) {
                         JsonObject inline = row.get(row.size() - 1).getAsJsonObject();
                         inlineDisabled = isRowDisabled(inline, inlineDisabled, entry.expressionContext());
                         if (inlineDisabled) continue;
+                        if (inline.has("attached")) {
+                            attached = getBooleanSafe(inline, "attached", attached);
+                        }
                         inlineSpring = getFloatSafe(inline, "spring", inlineSpring, entry.expressionContext());
                         inlineDamp = getFloatSafe(inline, "damp", inlineDamp, entry.expressionContext());
+                    } else if (inlineDisabled) {
+                        continue;
                     }
-                    // 4. 旧写法：按格子顺序读取
-                    else {
-                        if (inlineDisabled) continue;
-                        if (row.size() > 5) {
-                            try {
-                                String sStr = row.get(5).getAsString().trim();
-                                // 跳过 FLT_MAX 占位符
-                                if (!sStr.isEmpty() && !sStr.contains("FLT")) {
-                                    inlineSpring = Float.parseFloat(sStr);
-                                }
-                            } catch (Exception ignored) {} // 读到非数字时保留默认值
-                        }
-                    }
+                    if (!attached) continue;
 
                     // 绑定到轨道
                     String[] links = globalRailMap.get(railName);

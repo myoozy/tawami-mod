@@ -461,6 +461,9 @@ public class SoftBodyVehicle {
 
         // Pass calculated index data to slide node container
         if (bestA != -1 && bestB != -1) {
+            nodes.slideDegree[nId]++;
+            nodes.slideDegree[bestA]++;
+            nodes.slideDegree[bestB]++;
             slidenodes.addSlideNode(spec, nId, bestA, bestB, (float) bestRestDist);
         }
     }
