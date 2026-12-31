@@ -75,6 +75,33 @@ class PropRuntimeAcceptanceTest {
     }
 
     @Test
+    void negativeOffsetShiftsRestPoseBelowMinClampAndMovesSmoothlyFromZero() {
+        SoftBodyVehicle v = vehicle();
+        PropContainer p = v.props;
+        p.function[0] = "synth_tach";
+        p.min[0] = 0;
+        p.max[0] = 8000;
+        p.offset[0] = -2500;
+        p.multiplier[0] = 1;
+        p.translationX[0] = 0.001f;
+        p.translationUseMeters[0] = true;
+
+        float[] outX = new float[4];
+        double[] inputs = {0, 1250, 2500, 9500};
+        for (int i = 0; i < inputs.length; i++) {
+            v.electrics.set("synth_tach", inputs[i]);
+            float[] x = {2, 5, 2, 0, 0, 0}, y = {3, 3, 7, 0, 0, 0}, z = {4, 4, 4, 0, 0, 0};
+            PropRuntime.appendRenderNodes(p, v, x, y, z, 3);
+            outX[i] = x[3];
+        }
+        assertAll(
+                () -> assertEquals(2.0f - 2.5f, outX[0], 1e-4f, "0 signal shifts back by negative offset"),
+                () -> assertEquals(2.0f - 1.25f, outX[1], 1e-4f, "1250 signal moves linearly below 2500"),
+                () -> assertEquals(2.0f, outX[2], 1e-4f, "2500 signal aligns with authored rest pose"),
+                () -> assertEquals(2.0f + 5.5f, outX[3], 1e-4f, "signal above max clamps at 8000 before offset"));
+    }
+
+    @Test
     void translationUseMetersChangesXYFromFractionsToMeters() {
         SoftBodyVehicle v=vehicle(); PropContainer p=v.props;
         p.function[0]="meter_translation_acceptance"; v.electrics.set("meter_translation_acceptance",1.0);

@@ -53,8 +53,10 @@ public final class PropRuntime {
 
             double signal = functionValue(vehicle, props.function[p], x, y, z, physicsNodeCount);
             if (!Double.isFinite(signal)) signal=0;
-            // The project contract applies multiplier and offset before limiting movement.
-            double u = clamp(signal * props.multiplier[p] + props.offset[p], props.min[p], props.max[p]);
+            // Clamp the raw signal to [min, max] (documented in function units) before
+            // applying offset/multiplier so a negative offset can shift the rest pose below 0.
+            double clamped = clamp(signal, props.min[p], props.max[p]);
+            double u = (clamped + props.offset[p]) * props.multiplier[p];
             if (!Double.isFinite(u)) u = 0.0;
             SlotTransform context = context(vehicle, props, p);
             V dTranslation = translation(props, p, u, vx, vy0, ex, eyRaw, ez);
