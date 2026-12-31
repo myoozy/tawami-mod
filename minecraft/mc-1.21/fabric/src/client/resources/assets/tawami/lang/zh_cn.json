@@ -13,6 +13,7 @@
   "gui.tawami.vehicles.configs": "车辆配置",
   "gui.tawami.vehicles.default_config": "默认配置",
   "gui.tawami.vehicles.paint": "车漆颜色",
+  "gui.tawami.vehicles.color_picker": "调色盘",
   "gui.tawami.vehicles.paint_default": "原车默认",
   "gui.tawami.vehicles.paint_placeholder": "#RRGGBB 或颜色名",
   "gui.tawami.vehicles.paint_invalid": "颜色格式无效",
