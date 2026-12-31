@@ -97,7 +97,7 @@ public final class JBeamRotatorsParser {
                         SURROGATE_SPRING, SURROGATE_DAMP,
                         SURROGATE_SPRING, SURROGATE_DAMP,
                         SURROGATE_SPRING, SURROGATE_DAMP,
-                        false, false, false, "", "",
+                        false, false, false, "", List.of(),
                         false, "", "", false, false, false, 0, 0, 0,
                         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0, 0);
                 wheels.generateRotatorHub(hub);

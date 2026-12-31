@@ -191,6 +191,25 @@ class PressureWheelInputContractTest {
         assertFalse(p.tire().enableTireSupportBeams());
     }
 
+    @Test void arrayValuedHubGroupAndTireGroupAttachToGeneratedWheelNodes() {
+        SoftBodyVehicle v = vehicle();
+        JsonArray table = array("""
+                [
+                  ["name", "numGroups", "node1:", "node2:", "nodeS", "nodeArm:", "wheelDir"],
+                  {"hubGroup": ["wheelhub_R1", "brake_drum_R1"], "group": ["tire_R1", "wheel_R1"],
+                   "radius": 0.5, "hubRadius": 0.25, "numRays": 6},
+                  ["R1L", "", "a", "b", 9999, "lever", 1]
+                ]
+                """);
+        parse(table, v, new JsonObject(), Map.of());
+        Integer wheel = v.wheels.nameToIndex.get("R1L");
+        assertNotNull(wheel);
+        int hubNode = v.wheels.hubOuterNodes[wheel * WheelContainer.MAX_RAYS];
+        int tireNode = v.wheels.tireOuterNodes[wheel * WheelContainer.MAX_RAYS];
+        assertEquals(List.of("wheelhub_R1", "brake_drum_R1"), v.nodes.assignedGroups[hubNode]);
+        assertEquals(List.of("tire_R1", "wheel_R1"), v.nodes.assignedGroups[tireNode]);
+    }
+
     private static JBeamPressureWheelsParser.PreparedWheel prepare(String options) {
         JsonObject row = object(options);
         row.addProperty("name", "W"); row.addProperty("node1", "a"); row.addProperty("node2", "b");

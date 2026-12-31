@@ -68,7 +68,7 @@ final class PressureWheelRuntimeBuilder {
         for (int i=0;i<mesh.vertices().size();i++) {
             Vertex vertex=mesh.vertices().get(i);
             ids[i]=addVertex(prefix+"h"+vertex.ring()+"_"+vertex.slot(),vertex.position(),
-                    spec.nodeWeight(),spec.frictionCoef(),spec.frictionCoef(),spec.hubGroup(),part,collision);
+                    spec.nodeWeight(),spec.frictionCoef(),spec.frictionCoef(),spec.hubGroups(),part,collision);
         }
         Hub hub=new Hub(spec,frame,rays,prefix,ids);
         for (Link link:mesh.links()) registerLink(hub,null,link,wheel);
@@ -120,7 +120,7 @@ final class PressureWheelRuntimeBuilder {
         for (int i=2*hub.rays;i<mesh.vertices().size();i++) {
             Vertex vertex=mesh.vertices().get(i);
             hub.ids[i]=addVertex(hub.prefix+"t"+vertex.ring()+"_"+vertex.slot(),vertex.position().plus(tireShift),
-                    spec.nodeWeight(),spec.frictionCoef(),spec.slidingFrictionCoef(),spec.group(),part,true);
+                    spec.nodeWeight(),spec.frictionCoef(),spec.slidingFrictionCoef(),spec.groups(),part,true);
             vehicle.nodes.bindToTire(hub.ids[i],wheel);
         }
         for (Link link:mesh.links()) if (isTireFamily(link.family())) registerLink(hub,spec,link,wheel);
@@ -210,10 +210,10 @@ final class PressureWheelRuntimeBuilder {
             default -> hub.ids[id];
         };
     }
-    private int addVertex(String name,Point point,double mass,double friction,double sliding,String group,int part,boolean collision) {
+    private int addVertex(String name,Point point,double mass,double friction,double sliding,List<String> groups,int part,boolean collision) {
         vehicle.addNode(new PhysicsSpecs.NodeSpec(name,(float)point.x(),(float)point.y(),(float)point.z(),
                 (float)mass,(float)friction,(float)sliding,part,collision,false,
-                group==null || group.isBlank() ? List.of() : List.of(group)));
+                groups==null ? List.of() : groups));
         return vehicle.nodes.nameToIndex.get(name);
     }
     private Frame frame(int first,int second) {

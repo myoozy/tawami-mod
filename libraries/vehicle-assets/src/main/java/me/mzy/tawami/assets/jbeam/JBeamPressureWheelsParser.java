@@ -188,7 +188,7 @@ public final class JBeamPressureWheelsParser {
                 f.nonnegative("hubPeripheryBeamSpring", hs), f.nonnegative("hubPeripheryBeamDamp", hd),
                 f.nonnegative("hubSideBeamSpring", hs), f.nonnegative("hubSideBeamDamp", hd),
                 f.nonnegative("hubReinfBeamSpring", f.nonnegative("hubSideBeamSpring", hs)), f.nonnegative("hubReinfBeamDamp", f.nonnegative("hubSideBeamDamp", hd)),
-                false, false, false, "", f.string("hubGroup", ""),
+                false, false, false, "", f.groups("hubGroup"),
                 false, "", "", false, false, false, 0, 0, 0,
                 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0, 0);
         PhysicsSpecs.WheelTireSpec tire = null;
@@ -223,7 +223,7 @@ public final class JBeamPressureWheelsParser {
                     lbeams, f.bool("enableTireReinfBeams", false),
                     f.bool("enableTireSideReinfBeams", false), f.bool("enableTreadReinfBeams", false),
                     f.bool("enableTirePeripheryReinfBeams", false), false, 0, 0,
-                    false, false, false, false, "", f.string("group", ""),
+                    false, false, false, false, "", f.groups("group"),
                     f.nonnegative("brakeTorque", 0), f.nonnegative("parkingTorque", 0),
                     f.nonnegative("brakeSpring", 10), false, 0, 0, "", "", 0, "",
                     f.unit("brakeInputSplit", 1), f.unit("brakeSplitCoef", 1),
@@ -281,6 +281,11 @@ public final class JBeamPressureWheelsParser {
         String string(String name, String fallback) {
             Object v = value(name);
             return v instanceof String s ? s : fallback;
+        }
+        List<String> groups(String name) {
+            JsonElement cell = json.get(name);
+            if (cell == null || cell.isJsonNull()) return List.of();
+            return JBeamParser.parseGroups(cell, context);
         }
         int node(String name, SoftBodyVehicle vehicle) {
             Object v = value(name);
