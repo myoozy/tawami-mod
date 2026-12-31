@@ -45,6 +45,9 @@ public final class ClientPhysicsLoop {
 
         // Lifecycle changes and HUD reads are safe only after the worker joined.
         ClientVehicleManager.update(client);
+        for (var vehicle : world.vehicles) {
+            vehicle.powertrain.publishGaugeElectrics();
+        }
         if (client.world == null || world.vehicles.isEmpty()) lastTotalMs = 0.0;
         ClientVehicleHudRenderer.publish(client, lastTotalMs);
         BeamDebugRenderer.publish(world.vehicles);

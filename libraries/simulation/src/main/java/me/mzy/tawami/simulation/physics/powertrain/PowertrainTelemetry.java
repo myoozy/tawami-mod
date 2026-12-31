@@ -10,7 +10,8 @@ import me.mzy.tawami.simulation.physics.powertrain.BaselinePowertrainConfig.Whee
  */
 final class PowertrainTelemetry {
     volatile String drivingShiftDisplay = "";
-    volatile float rpm, actualThrottle, clutchTorque, combustionTorque, activeRatio;
+    volatile float rpm, maxRpm, actualThrottle, clutchTorque, combustionTorque, activeRatio;
+    volatile float wheelSpeedMps, airSpeedMps;
     volatile boolean running, limiting;
     volatile float limiterCutFraction;
     volatile String limiterType = "HARD";
@@ -48,7 +49,9 @@ final class PowertrainTelemetry {
         scGain = 1;
         scObservation = "not equipped";
         if (units.length == 0) {
-            rpm = actualThrottle = clutchTorque = combustionTorque = activeRatio = turboAngularVelocity = limiterCutFraction = 0;
+            rpm = maxRpm = actualThrottle = clutchTorque = combustionTorque = activeRatio = turboAngularVelocity = limiterCutFraction = 0;
+            wheelSpeedMps = 0;
+            airSpeedMps = (float) vehicle.horizontalSpeedMps();
             limiterType = "HARD";
             turboPressurePSI = turboPressureTargetPSI = turboSignedCurvePSI = 0;
             running = limiting = false;
@@ -77,14 +80,24 @@ final class PowertrainTelemetry {
             clutchCapacitySource = first.authoredDryCapacity ? "authored"
                     : boostReserve ? "boost reserve default" : "NA reserve default";
         }
-        double output = 0, tread = 0;
+        double output = 0, tread = 0, wheelSpeedSum = 0;
+        int wheelSpeedCount = 0;
         for (int i = 0; i < first.wheels.length; i++) {
             WheelLink w = first.wheels[i];
-            double omega = vehicle.wheels.getAngularVelocity(w.wheelIndex());
+            int wheelIdx = w.wheelIndex();
+            double omega = vehicle.wheels.getAngularVelocity(wheelIdx);
+            double radius = vehicle.wheels.tireRadius[wheelIdx];
             output += first.outputMap(i) * omega;
-            tread = Math.max(tread, Math.abs(omega) * vehicle.wheels.tireRadius[w.wheelIndex()]);
+            double wheelTread = Math.abs(omega) * radius;
+            tread = Math.max(tread, wheelTread);
+            if (radius > 0.0 && Double.isFinite(wheelTread)) {
+                wheelSpeedSum += wheelTread;
+                wheelSpeedCount++;
+            }
         }
         maxTreadSpeed = (float) tread;
+        wheelSpeedMps = wheelSpeedCount > 0 ? (float) (wheelSpeedSum / wheelSpeedCount) : (float) tread;
+        airSpeedMps = (float) vehicle.horizontalSpeedMps();
         if (first.hydraulic == null && first.totalRatio() != 0 && !(first.dct != null && first.dct.externalControl())) {
             double target = first.totalRatio() * output * 30 / Math.PI;
             targetInputRPM = (float) target;
@@ -95,6 +108,7 @@ final class PowertrainTelemetry {
             if (turboTorqueEnabled && first.turboObserver.active()) turboTorqueType = "ON";
         }
         rpm = (float) (first.engine.angularVelocity * 30 / Math.PI);
+        maxRpm = (float) first.parameters.maxRPM();
         actualThrottle = (float) first.engine.actualThrottle;
         combustionTorque = (float) first.engine.combustionTorque;
         clutchTorque = first.transmittedTorque;

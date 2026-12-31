@@ -26,8 +26,10 @@ public final class PowertrainSystem implements PowertrainControlPort {
     private final Map<String, ProjectSuperchargerInputMapper.Admission> pendingSupercharger = new LinkedHashMap<>();
     private List<Device> inputDevices = List.of();
     private PowertrainDriveUnit[] units = new PowertrainDriveUnit[0];
-    private final int throttleId, clutchId, starterId, upId, downId, brakeId;
+    private final int throttleId, clutchId, starterId, upId, downId, brakeId, parkingBrakeId;
     private final int driverShiftId, shiftModeId, autoClutchId, revMatchId, liftId;
+    private final int rpmOutId, wheelSpeedOutId, airSpeedOutId, throttleOutId, brakeOutId, clutchOutId;
+    private final int boostOutId, turboOutId, parkingBrakeOutId;
     private Map<String, Object> vehicleController = Map.of();
     private boolean turboTorqueEnabled = true;
     private ProjectTurboPreparedDriver.SupplyMode turboSupplyMode = ProjectTurboPreparedDriver.SupplyMode.REQUEST;
@@ -48,11 +50,21 @@ public final class PowertrainSystem implements PowertrainControlPort {
         upId = vehicle.electrics.register(ElectricSignals.SHIFT_UP_EVENT);
         downId = vehicle.electrics.register(ElectricSignals.SHIFT_DOWN_EVENT);
         brakeId = vehicle.electrics.register(ElectricSignals.BRAKE_INPUT);
+        parkingBrakeId = vehicle.electrics.register(ElectricSignals.PARKING_BRAKE_INPUT);
         driverShiftId = vehicle.electrics.register(ElectricSignals.DRIVER_SHIFT_CONTROL);
         shiftModeId = vehicle.electrics.register(ElectricSignals.SHIFT_MODE);
         autoClutchId = vehicle.electrics.register(ElectricSignals.AUTO_CLUTCH);
         revMatchId = vehicle.electrics.register(ElectricSignals.AUTO_REV_MATCH);
         liftId = vehicle.electrics.register(ElectricSignals.AUTO_UPSHIFT_LIFT);
+        rpmOutId = vehicle.electrics.register(ElectricSignals.RPM);
+        wheelSpeedOutId = vehicle.electrics.register(ElectricSignals.WHEEL_SPEED);
+        airSpeedOutId = vehicle.electrics.register(ElectricSignals.AIR_SPEED);
+        throttleOutId = vehicle.electrics.register(ElectricSignals.THROTTLE);
+        brakeOutId = vehicle.electrics.register(ElectricSignals.BRAKE);
+        clutchOutId = vehicle.electrics.register(ElectricSignals.CLUTCH);
+        boostOutId = vehicle.electrics.register(ElectricSignals.BOOST);
+        turboOutId = vehicle.electrics.register(ElectricSignals.TURBO);
+        parkingBrakeOutId = vehicle.electrics.register(ElectricSignals.PARKING_BRAKE);
     }
 
     public void addSpecs(List<Device> specs) { pending.addAll(specs); }
@@ -408,6 +420,35 @@ public final class PowertrainSystem implements PowertrainControlPort {
     public double dualClutchElasticEnergy(int drive) { return units[drive].dualClutchElasticEnergy(); }
 
     public float debugEngineRPM() { return telemetry.rpm; }
+    public float debugMaxRPM() { return telemetry.maxRpm; }
+    public float debugWheelSpeedMps() { return telemetry.wheelSpeedMps; }
+    public float debugAirSpeedMps() { return telemetry.airSpeedMps; }
+
+    /**
+     * Publishes standard telemetry signals to {@code vehicle.electrics} for mechanical
+     * interior prop gauges. Call at the tick barrier after the physics worker has joined.
+     */
+    public void publishGaugeElectrics() {
+        double boost = 0.0;
+        if (telemetry.turboActive && Double.isFinite(telemetry.turboPressurePSI)) {
+            boost = telemetry.turboPressurePSI;
+        } else if (telemetry.scActive && Double.isFinite(telemetry.scPressure)) {
+            boost = telemetry.scPressure;
+        }
+        vehicle.electrics.set(rpmOutId, finiteOrZero(telemetry.rpm));
+        vehicle.electrics.set(wheelSpeedOutId, finiteOrZero(telemetry.wheelSpeedMps));
+        vehicle.electrics.set(airSpeedOutId, finiteOrZero(telemetry.airSpeedMps));
+        vehicle.electrics.set(throttleOutId, finiteOrZero(telemetry.actualThrottle));
+        vehicle.electrics.set(brakeOutId, finiteOrZero(vehicle.electrics.get(brakeId)));
+        vehicle.electrics.set(clutchOutId, finiteOrZero(1.0 - debugClutchEngagement()));
+        vehicle.electrics.set(boostOutId, boost);
+        vehicle.electrics.set(turboOutId, telemetry.turboActive ? finiteOrZero(telemetry.turboPressurePSI) : 0.0);
+        vehicle.electrics.set(parkingBrakeOutId, finiteOrZero(vehicle.electrics.get(parkingBrakeId)));
+    }
+
+    private static double finiteOrZero(double value) {
+        return Double.isFinite(value) ? value : 0.0;
+    }
     public boolean debugTurboActive() { return telemetry.turboActive; }
     public float debugTurboAngularVelocity() { return telemetry.turboAngularVelocity; }
     public float debugTurboPressureTargetPSI() { return telemetry.turboPressureTargetPSI; }

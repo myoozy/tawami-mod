@@ -19,6 +19,17 @@ public final class ElectricSignals {
     /** BeamNG-compatible 0..1 torque-converter lock-up command. */
     public static final String LOCKUP_CLUTCH_RATIO = "lockupClutchRatio";
 
+    // Telemetry outputs consumed by HUD and mechanical interior prop gauges.
+    public static final String RPM = "rpm";
+    public static final String WHEEL_SPEED = "wheelspeed";
+    public static final String AIR_SPEED = "airspeed";
+    public static final String THROTTLE = "throttle";
+    public static final String BRAKE = "brake";
+    public static final String CLUTCH = "clutch";
+    public static final String BOOST = "boost";
+    public static final String TURBO = "turbo";
+    public static final String PARKING_BRAKE = "parkingbrake";
+
     private ElectricSignals() {
     }
 }
