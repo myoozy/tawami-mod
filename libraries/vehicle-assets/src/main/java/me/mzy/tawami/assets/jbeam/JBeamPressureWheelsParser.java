@@ -54,11 +54,12 @@ public final class JBeamPressureWheelsParser {
             }
             Fields fields = new Fields(values, entry.expressionContext());
             if (fields.bool("disable", false)) {
-                String disabledName = fields.string("name", "");
-                if (!disabledName.isBlank()) {
-                    String source = (rowDisableSet || localDisableTouched) ? "local" : "inherited";
-                    System.err.println("[pressureWheels] skipped wheel '" + disabledName
-                            + "': disabled (" + source + ", part=" + entry.partName + ")");
+                if (!rowDisableSet && !localDisableTouched) {
+                    String disabledName = fields.string("name", "");
+                    if (!disabledName.isBlank()) {
+                        System.err.println("[pressureWheels] skipped wheel '" + disabledName
+                                + "': disabled via inherited blackboard (part=" + entry.partName + ")");
+                    }
                 }
                 continue;
             }
