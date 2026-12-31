@@ -191,14 +191,14 @@ public final class PowertrainSystem implements PowertrainControlPort {
     /** Completed NA owner advances since observer construction, including disabled fallback; reset retains this work counter. */
     public long turboObservedSteps(int drive) { return units[drive].turboObserver == null ? 0 : units[drive].turboObserver.advancedSteps(); }
     public double turboObservedPower(int drive) { return units[drive].turboObserver == null ? 0 : units[drive].turboObserver.lastPower(); }
-    /** Static nonnegative Q target only; NaN means absent or disabled observation. */
-    public double turboObservedPressureTargetPSI(int drive) { return units[drive].turboObserver == null ? Double.NaN : units[drive].turboObserver.pressureTargetPSI(); }
-    /** Output-history proxy, not physical MAP. Static Q target remains separately observable. */
-    public double turboObservedPressurePSI(int drive) { return units[drive].turboObserver == null ? Double.NaN : units[drive].turboObserver.pressurePSI(); }
-    /** Raw signed Q curve projection; NaN means absent, invalid index, or disabled observation. */
+    /** Static nonnegative Q target only; 0 when absent or inactive (check turboObservationActive). */
+    public double turboObservedPressureTargetPSI(int drive) { return units[drive].turboObserver == null ? 0 : units[drive].turboObserver.pressureTargetPSI(); }
+    /** Output-history proxy, not physical MAP; 0 when absent or inactive (check turboObservationActive). */
+    public double turboObservedPressurePSI(int drive) { return units[drive].turboObserver == null ? 0 : units[drive].turboObserver.pressurePSI(); }
+    /** Raw signed Q curve projection; 0 when absent, invalid index, or inactive (check turboObservationActive). */
     public double turboObservedSignedCurvePSI(int drive) {
         return drive < 0 || drive >= units.length || units[drive].turboObserver == null
-                ? Double.NaN : units[drive].turboObserver.signedCurvePSI();
+                ? 0 : units[drive].turboObserver.signedCurvePSI();
     }
     public String turboObservationDiagnostic(int drive) { return units[drive].turboObservationDiagnostic(); }
     public double turboAppliedCombustionGain(int drive) { return units[drive].turboObserver == null ? 1 : units[drive].turboObserver.lastCombustionGain(); }
@@ -408,6 +408,7 @@ public final class PowertrainSystem implements PowertrainControlPort {
     public double dualClutchElasticEnergy(int drive) { return units[drive].dualClutchElasticEnergy(); }
 
     public float debugEngineRPM() { return telemetry.rpm; }
+    public boolean debugTurboActive() { return telemetry.turboActive; }
     public float debugTurboAngularVelocity() { return telemetry.turboAngularVelocity; }
     public float debugTurboPressureTargetPSI() { return telemetry.turboPressureTargetPSI; }
     public float debugTurboPressurePSI() { return telemetry.turboPressurePSI; }
@@ -417,6 +418,7 @@ public final class PowertrainSystem implements PowertrainControlPort {
     public String debugTurboTorqueMode() { return telemetry.turboTorqueType; }
     public float debugTurboTorqueGain() { return telemetry.turboCombustionGain; }
     public String debugTurboObservation() { return telemetry.turboObservation; }
+    public boolean debugSuperchargerActive() { return telemetry.scActive; }
     public float debugSuperchargerPressurePSI() { return telemetry.scPressure; }
     public float debugSuperchargerGain() { return telemetry.scGain; }
     public String debugSuperchargerObservation() { return telemetry.scObservation; }

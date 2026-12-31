@@ -15,14 +15,16 @@ final class PowertrainTelemetry {
     volatile float limiterCutFraction;
     volatile String limiterType = "HARD";
     volatile String gearName = "N";
+    volatile boolean turboActive;
     volatile float turboAngularVelocity;
-    volatile float turboPressureTargetPSI = Float.NaN;
-    volatile float turboPressurePSI = Float.NaN;
-    volatile float turboSignedCurvePSI = Float.NaN;
+    volatile float turboPressureTargetPSI;
+    volatile float turboPressurePSI;
+    volatile float turboSignedCurvePSI;
     volatile String turboObservation = "no turbo observer";
     volatile String turboSupplyType = "REQUEST";
     volatile String turboTorqueType = "NA FALLBACK";
     volatile float turboCombustionGain = 1;
+    volatile boolean scActive;
     volatile float scPressure, scGain = 1;
     volatile String scObservation = "not equipped";
     volatile float targetInputRPM = Float.NaN, selectedSlipRPM = Float.NaN;
@@ -39,14 +41,16 @@ final class PowertrainTelemetry {
         clutchCapacitySource = "n/a";
         turboSupplyType = turboSupplyMode.name();
         turboTorqueType = turboTorqueEnabled ? "NA FALLBACK" : "OFF";
+        turboActive = false;
         turboCombustionGain = 1;
+        scActive = false;
         scPressure = 0;
         scGain = 1;
         scObservation = "not equipped";
         if (units.length == 0) {
             rpm = actualThrottle = clutchTorque = combustionTorque = activeRatio = turboAngularVelocity = limiterCutFraction = 0;
             limiterType = "HARD";
-            turboPressurePSI = turboPressureTargetPSI = turboSignedCurvePSI = Float.NaN;
+            turboPressurePSI = turboPressureTargetPSI = turboSignedCurvePSI = 0;
             running = limiting = false;
             gearName = "N";
             turboObservation = "no turbo observer";
@@ -56,6 +60,7 @@ final class PowertrainTelemetry {
         drivingShiftDisplay = first.shiftController == null ? "" : first.shiftController.sport()
                 ? (first.shiftController.atShifting() ? "S · Shifting" : first.shiftController.holding() ? "S · Hold" : "S")
                 : (first.shiftController.atShifting() ? "M · Shifting" : first.shiftController.clutchAssist() ? "M · Auto clutch" : "M");
+        scActive = first.superchargerActive();
         scPressure = (float) first.superchargerPressurePSI();
         scGain = (float) first.superchargerAppliedCombustionGain();
         scObservation = first.superchargerDiagnostic();
@@ -100,10 +105,11 @@ final class PowertrainTelemetry {
         limiterType = first.parameters.limiterMode().name();
         gearName = first.dct != null && first.dct.externalControl() ? "EXT"
                 : first.shiftPolicyApplied ? first.shiftController.displayedGear() : first.gearbox.label();
+        turboActive = first.turboObserver != null && first.turboObserver.active();
         turboAngularVelocity = first.turboObserver == null ? 0 : (float) first.turboObserver.omega();
-        turboPressureTargetPSI = first.turboObserver == null ? Float.NaN : (float) first.turboObserver.pressureTargetPSI();
-        turboPressurePSI = first.turboObserver == null ? Float.NaN : (float) first.turboObserver.pressurePSI();
-        turboSignedCurvePSI = first.turboObserver == null ? Float.NaN : (float) first.turboObserver.signedCurvePSI();
+        turboPressureTargetPSI = first.turboObserver == null ? 0 : (float) first.turboObserver.pressureTargetPSI();
+        turboPressurePSI = first.turboObserver == null ? 0 : (float) first.turboObserver.pressurePSI();
+        turboSignedCurvePSI = first.turboObserver == null ? 0 : (float) first.turboObserver.signedCurvePSI();
         turboObservation = first.turboObservationDiagnostic();
     }
 }

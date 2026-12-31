@@ -136,12 +136,12 @@ public final class ProjectTurboPreparedDriver {
     public boolean active(){return active;}
     public String diagnostic(){return diagnostic;}
     public double omega(){return shaft.omega();}
-    /** Disabled/released observations have no current pressure target. */
-    public double pressureTargetPSI(){return active?shaft.pressureTargetPSI():Double.NaN;}
-    /** Committed project output proxy. Near-closed demand vents; native partial-opening transients remain unvalidated. */
-    public double pressurePSI(){return active?pressurePSI:Double.NaN;}
-    /** Raw signed Q curve sample; disabled/released observations have no current value. */
-    public double signedCurvePSI(){return active?shaft.signedCurvePSI():Double.NaN;}
+    /** Nonnegative target PSI, or 0 when inactive/released (check active()). */
+    public double pressureTargetPSI(){return active?shaft.pressureTargetPSI():0;}
+    /** Committed project output proxy, or 0 when inactive/released (check active()). Near-closed demand vents; native partial-opening transients remain unvalidated. */
+    public double pressurePSI(){return active?pressurePSI:0;}
+    /** Raw signed Q curve sample, or 0 when inactive/released (check active()). */
+    public double signedCurvePSI(){return active?shaft.signedCurvePSI():0;}
     public double upperAxis(){return shaft.upperAxis();}
     public int eventCount(){return events;}
     public String eventKind(int i){eventIndex(i);return kinds[i];}

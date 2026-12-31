@@ -38,7 +38,7 @@ class TurboPressurePreparedTest {
         assertTrue(d.pressurePSI()>5);
         double saved=d.pressurePSI(),axis=d.omega();
         d.step(.001,1,false,0,1,1,false,NaturallyAspiratedEngineSolver.LimiterMode.HARD,ProjectTurboPreparedDriver.SupplyMode.REQUEST,true);
-        assertFalse(d.active());assertEquals(axis,d.omega());assertTrue(Double.isNaN(d.pressurePSI()));
+        assertFalse(d.active());assertEquals(axis,d.omega());assertEquals(0,d.pressurePSI());
         var field=ProjectTurboPreparedDriver.class.getDeclaredField("pressurePSI");field.setAccessible(true);
         assertEquals(saved,field.getDouble(d),"failed companion duration must roll output back with shaft");
         d.reset(5000);assertEquals(0,d.pressurePSI());assertEquals(1,d.lastCombustionGain());
@@ -46,7 +46,7 @@ class TurboPressurePreparedTest {
         assertTrue(d.pressurePSI()>5);assertEquals(1,d.lastCombustionGain());
         for(int i=0;i<1000;i++){e.running=false;e.angularVelocity=0;d.step(DT,0,false,0,1,1,false);}
         assertEquals(0,d.pressurePSI());assertEquals(0,e.combustionTorque);
-        d.clear();assertTrue(Double.isNaN(d.pressurePSI()));
+        d.clear();assertFalse(d.active());assertEquals(0,d.pressurePSI());
     }
     @Test void freelyEvolvingEnginePressureAndCombustionConvergeAcrossReleaseAndReopen() {
         var a=new NaturallyAspiratedEngineSolver.State();var b=new NaturallyAspiratedEngineSolver.State();
