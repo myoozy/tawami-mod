@@ -778,8 +778,11 @@ public final class VehicleInternalForceSolver {
             double c2_sq = c2x*c2x + c2y*c2y + c2z*c2z;
             double b2_sq = b2x*b2x + b2y*b2y + b2z*b2z;
 
-            if (Double.isNaN(c1_sq) || Double.isNaN(c2_sq) ||  Double.isNaN(b2_sq)) {
+            if (Double.isNaN(c1_sq) || Double.isNaN(c2_sq) || Double.isNaN(b2_sq)) {
                 torsionbars.broken[i] = true;
+                continue;
+            }
+            if (!(c1_sq > 1e-12) || !(c2_sq > 1e-12) || !(b2_sq > 1e-12)) {
                 continue;
             }
 
@@ -836,13 +839,19 @@ public final class VehicleInternalForceSolver {
             double g3_sq_val = g3x*g3x + g3y*g3y + g3z*g3z;
             double g4_sq_val = g4x*g4x + g4y*g4y + g4z*g4z;
 
-            double invGenMass = (g1_sq_val / nodes.mass[n1]) + (g2_sq_val / nodes.mass[n2]) +
-                    (g3_sq_val / nodes.mass[n3]) + (g4_sq_val / nodes.mass[n4]);
+            // Share each node's mass across every torsionbar acting on it so stacked
+            // frame torsionbars cannot exceed the explicit symplectic Euler stability bound.
+            int d1 = Math.max(1, nodes.torsionDegree[n1]);
+            int d2 = Math.max(1, nodes.torsionDegree[n2]);
+            int d3 = Math.max(1, nodes.torsionDegree[n3]);
+            int d4 = Math.max(1, nodes.torsionDegree[n4]);
+            double invGenMass = (g1_sq_val * d1 / nodes.mass[n1]) + (g2_sq_val * d2 / nodes.mass[n2]) +
+                    (g3_sq_val * d3 / nodes.mass[n3]) + (g4_sq_val * d4 / nodes.mass[n4]);
 
             double genMass = 1.0 / invGenMass;
 
-            double maxSafeSpring = genMass * invDt * invDt;
-            double maxSafeDamp = genMass * invDt;
+            double maxSafeSpring = 0.25 * genMass * invDt * invDt;
+            double maxSafeDamp = 0.5 * genMass * invDt;
 
             float configuredSpring = deltaAngle >= 0.0
                     ? torsionbars.spring[i] : torsionbars.spring2[i];
