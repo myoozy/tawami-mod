@@ -23,7 +23,6 @@ class CollisionPipelineCcdTest {
         SoftBodyVehicle triangleVehicle = stationaryUnitTriangle();
         SoftBodyCollisionManager manager = new SoftBodyCollisionManager();
         manager.addContact(nodeVehicle, 0, triangleVehicle, 0, 1, 2);
-        manager.buildAndColorBatches();
 
         CollisionPipeline pipeline = new CollisionPipeline(
                 new VoxelSnapshot(), manager);

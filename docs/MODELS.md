@@ -18,20 +18,88 @@ The assembled engine's `revLimiterType` selects the project limiter at
 at the threshold. A missing mode uses hard limiting. Unsupported modes such as
 `timeBased` also use hard limiting and produce a configuration diagnostic.
 
-`PowertrainSystem` owns synchronous engine prepare/advance and local coupling
-solves. Velocity Jacobians and their negative transpose route wheel/mount torque.
-Supported manual/sequential/DCT and hydraulic paths use shared passive kernels;
-ideal ratios/open splits compile to maps. Supported central/leaf locks, LSD,
-power-law viscous and splitshaft combinations have explicit admission limits.
-Park/PRND selector scheduling, pneumatic compressors/reservoirs/air brakes and
+`PowertrainSystem` coordinates independent driveline backends
+(`CoupledDriveline`, `HydraulicDriveline`, `NonlinearDctDriveline`, and
+`SimpleMechanicalDriveline`) on real crank and wheel inertias without virtual
+intermediate rotors (optional JBeam `defaultVirtualInertia` fields are retained
+as unmodeled). Velocity Jacobians and their negative transpose route wheel and
+mount torque. Supported manual/sequential/DCT and hydraulic paths use shared
+passive kernels; ideal ratios, open differentials (with optional finite
+`diffTorqueSplit` in `(0, 1)` as port 1 share on central/branch carriers; leaf
+axle differentials remain symmetric at `0.5`), and `multiShaft` devices
+(modeled as an equal-share splitter across connected ports) compile to maps.
+
+Single-engine recursive branching trees (including multi-axle 6×6/8×8 layouts,
+nested differentials, and nested `splitShaft`s) compile up to
+`JointCouplingSolver.MAX_CHANNELS = 12` coupled channels. For `n <= 5`,
+`JointCouplingSolver` evaluates exact `3^n` active sets; for `6 <= n <= 12`, it
+uses a preallocated symmetric Projected Gauss-Seidel (PGS) solver on the same
+convex box-constrained quadratic problem. Multi-axle tree behavior and zero
+substep allocation are verified on synthetic test rigs, not calibrated against
+real-vehicle measurements. Multi-engine shared-wheel hybrids, chained
+gearboxes, and downstream `rangeBox` placement remain unsupported. Park/PRND
+selector scheduling, pneumatic compressors/reservoirs/air brakes, and
 unaccepted multi-channel hydraulic LSD/viscous combinations are not complete.
 Hydraulic stator housing torque is not fully applied to the body in every path.
 
-At the JBeam asset boundary, a valid same-named device from a later selected
-part replaces the complete earlier device record; this is a Tawami assembly
-policy, not a claim about upstream resolution. Repeated declarations from the
-same part source and parser-error records remain visible for compiler diagnostics.
-Callers without reliable part-source identities retain append behavior.
+`BaselinePowertrainCompiler.compile(devices, wheels)` defaults to
+`CompilePolicy.STRICT`, which rejects unmodeled modes, accessories, and solver
+combinations. `PowertrainSystem.finalizeSetup()` uses
+`CompilePolicy.DIAGNOSED_FALLBACK` so non-fatal unmodeled features do not
+silently fail or brick a drivable vehicle. Every fallback is non-silent: it is
+prefixed with `[fallback]`, stored in `PowertrainSystem.fallbackDiagnostics()`,
+printed to `stderr`, and surfaced as a warning banner on the client HUD. The
+bounded fallback rules are:
+- omitted `electricMotor` `inertia` uses a project fallback of `0.1 kg*m^2`
+  (explicitly nonpositive or nonfinite `inertia` still rejects);
+- `hydrodynamicRetarder` devices without parser-error markers downgrade to a
+  pass-through `shaft` (preserving a valid positive `gearRatio`, defaulting to
+  `1.0`); retarder braking is not modeled;
+- unrecognized string `diffType`/`differentialType` values downgrade to `open`;
+- unrecognized terminal accessories directly on a uniquely occupied declared
+  combustion-engine port 2 or higher (with no children), as well as terminal
+  `compressor` or `hydraulicPump` leaves attached to any resolved parent
+  without parser-error markers, are isolated (not simulated);
+- duplicate device declarations without parser-error markers where exactly one
+  declaration is reachable from a prime mover (while all other declarations
+  cannot reach any prime mover even through unresolved duplicates) drop the
+  disconnected variant row(s) (genuinely ambiguous duplicates where zero or
+  multiple declarations are potentially reachable still reject);
+- unloaded dead-end branches (no wheel reference, no prime mover, no parser or
+  validation errors) attached to a multi-output carrier or sharing a port with
+  a wheel-bearing sibling are pruned;
+- redundant shared-port branches whose resolved wheel set is already covered by
+  a more specific sibling on the same port (for example a single-tire shaft
+  alongside a dually sub-differential covering the same wheel) are pruned;
+- multiple wheel-bearing outputs sharing one downstream port on a non-prime-mover
+  device are coupled via synthetic 1:1 `locked` coaxial differentials;
+- single-output `differential` or `splitShaft` devices (for example after
+  isolating an accessory or pruning an unloaded PTO branch) downgrade to a
+  pass-through `shaft` retaining the authored `gearRatio` (`1.0` for `splitShaft`);
+- nonlinear central viscosity (`viscousExponent != 1`) combined with other
+  couplings downgrades `viscousExponent` to `1.0`, while incompatible viscous
+  axles or `torqueConverter` downstream LSD/viscous couplings downgrade those
+  differentials to `open`.
+
+JBeam `rotators` sections (public syntax reference:
+`https://documentation.beamng.com/modding/vehicle/sections/rotators/`) are
+adapted as lightweight, non-colliding, tire-free 4-ray hub surrogates mounted on
+the authored `node1`–`node2` axis so powertrain shafts and service/parking
+brakes can couple to them. Driven `group` physical meshes/propellers are not
+directly torqued by this surrogate.
+
+Malformed numbers, cycles, duplicate names, missing or shared wheels, port
+conflicts, unresolved modifiers, parser-error records, and inline unknown
+devices on a wheel power path always reject under both policies.
+
+At the JBeam asset boundary, `powertrain` table rows whose resolved `disable`
+property evaluates to `true` (via scope/row dictionary or `$=` expression) are
+skipped before assembly, matching standard JBeam table-scope semantics. A valid
+same-named device from a later selected part replaces the complete earlier
+device record; this is a Tawami assembly policy, not a claim about upstream
+resolution. Repeated declarations from the same part source and parser-error
+records remain visible for compiler diagnostics. Callers without reliable
+part-source identities retain append behavior.
 
 A terminal `compressor` or `hydraulicPump` directly attached to a uniquely
 occupied, declared combustion-engine output port 2 or higher is retained as a

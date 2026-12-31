@@ -35,15 +35,32 @@ public class JBeamAssembler {
         int partId;
         String partName;
         SlotTransform transform;
+        final PartEntry parent;
+        final JsonObject slotModifier;
+        final Map<String, Double> slotVariablesSnapshot;
 
         public Map<String, Double> variables;
+        public BeamExpressionContext expressionContext;
 
         public PartEntry(JsonObject j, int id, String name, SlotTransform transform, Map<String, Double> variables) {
+            this(j, id, name, transform, variables, null, null, null);
+        }
+
+        PartEntry(JsonObject j, int id, String name, SlotTransform transform, Map<String, Double> variables,
+                  PartEntry parent, JsonObject slotModifier, Map<String, Double> slotVariablesSnapshot) {
             this.json = j;
             this.partId = id;
             this.partName = name;
             this.transform = transform;
             this.variables = variables;
+            this.parent = parent;
+            this.slotModifier = slotModifier;
+            this.slotVariablesSnapshot = slotVariablesSnapshot;
+            this.expressionContext = BeamExpressionContext.ofVariables(variables);
+        }
+
+        public BeamExpressionContext expressionContext() {
+            return expressionContext != null ? expressionContext : BeamExpressionContext.ofVariables(variables);
         }
     }
 
@@ -76,32 +93,56 @@ public class JBeamAssembler {
                 return false;
             }
             JsonObject rootPart = registry.get(assemblyRootName);
+            List<PartEntry> collectedParts = new ArrayList<>();
             collectPartsRecursive(assemblyRootName, rootPart, userConfig, registry,
-                    activeParts, new SlotTransform(), globalVariables, configuration.variables());
+                    collectedParts, null, null, null, globalVariables, configuration.variables());
 
             // Occupants supply camera metadata only: never let their body physics,
             // meshes or props enter the vehicle-wide assembly or binding pools.
-            List<PartEntry> occupants = activeParts.stream()
+            List<PartEntry> occupants = collectedParts.stream()
                     .filter(entry -> OccupantCameraParser.isOccupant(entry.json)).toList();
-            activeParts.removeIf(entry -> OccupantCameraParser.isOccupant(entry.json));
-
-            // Shared parts may generate different node IDs, beam endpoints and
-            // mesh groups per slot. Never write those names into the registry.
-            for (PartEntry entry : activeParts) {
-                var scope = entry.transform.seatVariables;
-                if (scope.isEmpty()) continue;
-                entry.json = entry.json.deepCopy();
-                resolveSlotNames(entry.json, name -> scope.containsKey(name)
-                        ? scope.get(name) : globalVariables.get(name));
+            for (PartEntry entry : collectedParts) {
+                if (!OccupantCameraParser.isOccupant(entry.json)) {
+                    activeParts.add(entry);
+                }
             }
 
-            // Expressions in one selected part may refer to vehicle-wide
-            // components contributed by another selected part.
-            JsonObject assembledData = JBeamPartMerger.mergeParts(
+            // Expressions in slot transforms (nodeMove/nodeOffset/nodeRotate/variables)
+            // and in part sections may reference vehicle-wide components contributed by
+            // any selected part, so merge components before evaluating slot transforms.
+            JsonObject preAssembled = JBeamPartMerger.mergeParts(
                     activeParts.stream().map(entry -> entry.json).toList());
+            Map<String, Object> componentsRoot = expressionRoot(preAssembled);
+            BeamExpressionContext vehicleContext = BeamExpressionContext.of(globalVariables, componentsRoot);
+            for (PartEntry entry : collectedParts) {
+                resolveSlotTransform(entry, vehicleContext, componentsRoot);
+            }
+
+            // Shared parts and component-driven parts may generate different node IDs,
+            // beam endpoints and mesh groups via "$=..." string expressions.
+            // Never write evaluated names back into the shared registry.
+            boolean rewroteSlotNames = false;
+            for (PartEntry entry : activeParts) {
+                JsonObject rewritten = resolvePartStringExpressions(entry.json, entry.expressionContext());
+                if (rewritten != null) {
+                    entry.json = rewritten;
+                    rewroteSlotNames = true;
+                }
+            }
+
+            JsonObject assembledData = rewroteSlotNames
+                    ? JBeamPartMerger.mergeParts(activeParts.stream().map(entry -> entry.json).toList())
+                    : preAssembled;
             GlowMapCompiler.load(assembledData, vehicle.lamps);
-            BeamExpressionContext expressionContext = BeamExpressionContext.of(
-                    globalVariables, expressionRoot(assembledData));
+            if (rewroteSlotNames) {
+                BeamExpressionContext refreshedContext = BeamExpressionContext.of(
+                        globalVariables, expressionRoot(assembledData));
+                for (PartEntry entry : collectedParts) {
+                    entry.expressionContext = entry.transform.seatVariables.isEmpty()
+                            ? refreshedContext
+                            : BeamExpressionContext.overlay(entry.transform.seatVariables, refreshedContext);
+                }
+            }
 
             System.out.println("Starting multi-Pass Assembly");
             System.out.println("Collected " + activeParts.size() + " valid part modules.");
@@ -111,7 +152,7 @@ public class JBeamAssembler {
                 if (entry.json.has("nodes")) {
                     JBeamParser.parseNodes(entry.json.getAsJsonArray("nodes"), vehicle, entry, couplerRegistry);
                 }
-                JBeamParser.parseAdvancedCouplers(entry.json, entry.variables, couplerRegistry);
+                JBeamParser.parseAdvancedCouplers(entry.json, entry.expressionContext(), couplerRegistry);
             }
             // Internal camera rows define their own nodes and link to ordinary
             // nodes from any active part, so parse them after the node pass.
@@ -148,25 +189,30 @@ public class JBeamAssembler {
                 if (entry.json.has("rails")) {
                     JBeamParser.parseRails(entry.json.getAsJsonObject("rails"), vehicleRailMap);
                 }
-                if (entry.json.has("slidenodes")) {
-                    JBeamParser.parseSlidenodes(entry.json.getAsJsonArray("slidenodes"), vehicleRailMap, vehicle, entry);
-                }
                 if (entry.json.has("flexbodies")) {
                     // Flexbody 也需要接受空间变换矩阵以正确渲染位移
                     JBeamParser.parseFlexbodies(entry.json.getAsJsonArray("flexbodies"),
-                            vehicle, rootPartName, entry, expressionContext);
+                            vehicle, rootPartName, entry, entry.expressionContext());
                 }
                 if (entry.json.has("props")) {
                     JBeamParser.parseProps(entry.json.getAsJsonArray("props"),
-                            vehicle, rootPartName, entry, expressionContext);
+                            vehicle, rootPartName, entry, entry.expressionContext());
+                }
+            }
+            // Resolve slidenodes after every part has registered its rails so cross-part
+            // rail references do not depend on part traversal order.
+            for (PartEntry entry : activeParts) {
+                if (entry.json.has("slidenodes")) {
+                    JBeamParser.parseSlidenodes(entry.json.getAsJsonArray("slidenodes"), vehicleRailMap, vehicle, entry);
                 }
             }
             int beamsCount = vehicle.normalBeams.count + vehicle.supportBeams.count + vehicle.boundedBeams.count;
             System.out.println("✅ Pass 2 Complete: Structures built | Total beams: " + beamsCount);
 
-            // Pass 3: 逆向解析车轮
+            // Pass 3: 逆向解析车轮与旋转体 (rotators)
             System.out.println("Assembling Wheels");
             JsonObject wheelConfigBlackboard = new JsonObject();
+            JsonObject rotatorConfigBlackboard = new JsonObject();
             for (PartEntry entry : activeParts) {
                 if (entry.json.has("pressureWheels")) {
                     JBeamPressureWheelsParser.parsePressureWheels(
@@ -175,6 +221,21 @@ public class JBeamAssembler {
                             entry,
                             wheelConfigBlackboard
                     );
+                }
+                if (entry.json.has("rotators")) {
+                    JBeamRotatorsParser.parseRotators(
+                            entry.json.getAsJsonArray("rotators"),
+                            vehicle,
+                            entry,
+                            rotatorConfigBlackboard
+                    );
+                }
+                for (String legacySection : List.of("hubWheels", "wheels")) {
+                    if (entry.json.has(legacySection) && entry.json.get(legacySection).isJsonArray()
+                            && entry.json.getAsJsonArray(legacySection).size() > 1) {
+                        System.err.println("[wheels] part '" + entry.partName
+                                + "' contains unsupported section '" + legacySection + "'");
+                    }
                 }
             }
             System.out.println("✅ Pass 3 Complete: Wheels generated.");
@@ -350,27 +411,136 @@ public class JBeamAssembler {
                 breakGroup), latchGroup);
     }
 
-    private static JsonElement resolveSlotNames(JsonElement value, BeamExpressionContext context) {
+    private static final java.util.Set<String> EXPRESSION_SKIP_TOP_LEVEL = java.util.Set.of(
+            "variables", "components", "information", "slotType", "slots", "slots2", "powertrain");
+
+    private static JsonObject resolvePartStringExpressions(JsonObject part, BeamExpressionContext context) {
+        if (!containsStringExpression(part)) return null;
+        JsonObject copy = part.deepCopy();
+        boolean[] changed = new boolean[1];
+        for (var field : copy.entrySet()) {
+            if (EXPRESSION_SKIP_TOP_LEVEL.contains(field.getKey())) continue;
+            field.setValue(resolveSlotNames(field.getValue(), context, changed));
+        }
+        return changed[0] ? copy : null;
+    }
+
+    private static boolean containsStringExpression(JsonElement value) {
         if (value.isJsonObject()) {
             for (var field : value.getAsJsonObject().entrySet()) {
-                field.setValue(resolveSlotNames(field.getValue(), context));
+                if (EXPRESSION_SKIP_TOP_LEVEL.contains(field.getKey())) continue;
+                if (containsStringExpression(field.getValue())) return true;
+            }
+        } else if (value.isJsonArray()) {
+            for (JsonElement el : value.getAsJsonArray()) {
+                if (containsStringExpression(el)) return true;
+            }
+        } else if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
+            return value.getAsString().startsWith("$=");
+        }
+        return false;
+    }
+
+    private static JsonElement resolveSlotNames(JsonElement value, BeamExpressionContext context, boolean[] changed) {
+        if (value.isJsonObject()) {
+            for (var field : value.getAsJsonObject().entrySet()) {
+                field.setValue(resolveSlotNames(field.getValue(), context, changed));
             }
         } else if (value.isJsonArray()) {
             JsonArray array = value.getAsJsonArray();
             for (int i = 0; i < array.size(); i++) {
-                array.set(i, resolveSlotNames(array.get(i), context));
+                array.set(i, resolveSlotNames(array.get(i), context, changed));
             }
         } else if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
             String expression = value.getAsString();
-            if (expression.startsWith("$=") && expression.contains("..")) {
+            if (expression.startsWith("$=")) {
                 var result = JBeamExpressionEvaluator.evaluate(expression, context);
-                if (result.ok() && result.value() instanceof String name) return new JsonPrimitive(name);
+                if (result.ok() && result.value() instanceof String name) {
+                    changed[0] = true;
+                    return new JsonPrimitive(name);
+                }
             }
         }
         return value;
     }
 
-    private void collectPartsRecursive(String partName, JsonObject part, Map<String, String> userConfig, Map<String, JsonObject> registry, List<PartEntry> activeParts, SlotTransform currentTransform, Map<String, Double> globalVariables, Map<String, Double> configuredVariables) {
+    private static void resolveSlotTransform(PartEntry entry, BeamExpressionContext vehicleContext,
+                                             Map<String, Object> componentsRoot) {
+        SlotTransform transform = entry.parent != null
+                ? new SlotTransform(entry.parent.transform)
+                : new SlotTransform();
+        JsonObject mod = entry.slotModifier;
+        if (mod != null) {
+            BeamExpressionContext slotBaseContext = entry.slotVariablesSnapshot != null
+                    ? BeamExpressionContext.of(entry.slotVariablesSnapshot, componentsRoot)
+                    : vehicleContext;
+            JsonObject slotVariables = objectMember(mod, "variables");
+            if (slotVariables != null) {
+                for (var variable : slotVariables.entrySet()) {
+                    JsonElement value = variable.getValue();
+                    if (!value.isJsonPrimitive()) continue;
+                    Object resolved = value.getAsJsonPrimitive().isNumber() ? value.getAsDouble()
+                            : value.getAsJsonPrimitive().isBoolean() ? value.getAsBoolean() : value.getAsString();
+                    if (resolved instanceof String expression && expression.startsWith("$=")) {
+                        BeamExpressionContext varCtx = transform.seatVariables.isEmpty()
+                                ? slotBaseContext
+                                : BeamExpressionContext.overlay(transform.seatVariables, slotBaseContext);
+                        var outcome = JBeamExpressionEvaluator.evaluate(expression, varCtx);
+                        resolved = outcome.ok() ? outcome.value() : null;
+                    }
+                    transform.seatVariables.put(variable.getKey().replaceFirst("^\\$", ""), resolved);
+                }
+            }
+            BeamExpressionContext ctx = transform.seatVariables.isEmpty()
+                    ? slotBaseContext
+                    : BeamExpressionContext.overlay(transform.seatVariables, slotBaseContext);
+            JsonObject seatRotation = objectMember(mod, "nodeRotate1");
+            if (seatRotation != null) {
+                transform.seatRotX += JBeamParser.getDoubleSafe(seatRotation, "x", 0, ctx);
+                transform.seatRotY += JBeamParser.getDoubleSafe(seatRotation, "y", 0, ctx);
+                transform.seatRotZ += JBeamParser.getDoubleSafe(seatRotation, "z", 0, ctx);
+            }
+
+            // 1. 提取 nodeRotate (按照标准顺序首先生效旋转)
+            JsonObject nr = objectMember(mod, "nodeRotate");
+            if (nr != null) {
+                Float rx = JBeamParser.evaluateBeamNGExpression(JBeamParser.getStringSafe(nr, "x", "0"), ctx);
+                Float ry = JBeamParser.evaluateBeamNGExpression(JBeamParser.getStringSafe(nr, "y", "0"), ctx);
+                Float rz = JBeamParser.evaluateBeamNGExpression(JBeamParser.getStringSafe(nr, "z", "0"), ctx);
+                if (rx != null) transform.rotX += rx;
+                if (ry != null) transform.rotY += ry;
+                if (rz != null) transform.rotZ += rz;
+            }
+
+            // 2. 提取 nodeOffset (累加至对称镜像平移层)
+            JsonObject no = objectMember(mod, "nodeOffset");
+            if (no != null) {
+                Float ox = JBeamParser.evaluateBeamNGExpression(JBeamParser.getStringSafe(no, "x", "0"), ctx);
+                Float oy = JBeamParser.evaluateBeamNGExpression(JBeamParser.getStringSafe(no, "y", "0"), ctx);
+                Float oz = JBeamParser.evaluateBeamNGExpression(JBeamParser.getStringSafe(no, "z", "0"), ctx);
+                if (ox != null) transform.offsetX += ox;
+                if (oy != null) transform.offsetY += oy;
+                if (oz != null) transform.offsetZ += oz;
+            }
+
+            // 3. 提取 nodeMove (累加至绝对方向平移层)
+            JsonObject nm = objectMember(mod, "nodeMove");
+            if (nm != null) {
+                Float mx = JBeamParser.evaluateBeamNGExpression(JBeamParser.getStringSafe(nm, "x", "0"), ctx);
+                Float my = JBeamParser.evaluateBeamNGExpression(JBeamParser.getStringSafe(nm, "y", "0"), ctx);
+                Float mz = JBeamParser.evaluateBeamNGExpression(JBeamParser.getStringSafe(nm, "z", "0"), ctx);
+                if (mx != null) transform.posX += mx;
+                if (my != null) transform.posY += my;
+                if (mz != null) transform.posZ += mz;
+            }
+        }
+        entry.transform = transform;
+        entry.expressionContext = transform.seatVariables.isEmpty()
+                ? vehicleContext
+                : BeamExpressionContext.overlay(transform.seatVariables, vehicleContext);
+    }
+
+    private void collectPartsRecursive(String partName, JsonObject part, Map<String, String> userConfig, Map<String, JsonObject> registry, List<PartEntry> activeParts, PartEntry parentEntry, JsonObject slotModifier, Map<String, Double> slotVariablesSnapshot, Map<String, Double> globalVariables, Map<String, Double> configuredVariables) {
         currentPartId++;
 
         // 提取变量并存入上下文
@@ -397,24 +567,38 @@ public class JBeamAssembler {
             }
         }
 
-        activeParts.add(new PartEntry(part, currentPartId, partName, currentTransform, globalVariables));
+        PartEntry entry = new PartEntry(part, currentPartId, partName, new SlotTransform(), globalVariables, parentEntry, slotModifier, slotVariablesSnapshot);
+        activeParts.add(entry);
 
         if (OccupantCameraParser.isOccupant(part)) return;
 
         if (part.has("slots2")) {
-            parseSlotsArray(part.getAsJsonArray("slots2"), partName, userConfig, registry, activeParts, currentTransform, globalVariables, configuredVariables);
+            parseSlotsArray(part.getAsJsonArray("slots2"), partName, userConfig, registry, activeParts, entry, globalVariables, configuredVariables);
         }
         if (part.has("slots")) {
-            parseSlotsArray(part.getAsJsonArray("slots"), partName, userConfig, registry, activeParts, currentTransform, globalVariables, configuredVariables);
+            parseSlotsArray(part.getAsJsonArray("slots"), partName, userConfig, registry, activeParts, entry, globalVariables, configuredVariables);
         }
     }
 
-    private void parseSlotsArray(JsonArray slotsArray, String partName, Map<String, String> userConfig, Map<String, JsonObject> registry, List<PartEntry> activeParts, SlotTransform parentTransform, Map<String, Double> globalVariables, Map<String, Double> configuredVariables) {
+    private void parseSlotsArray(JsonArray slotsArray, String partName, Map<String, String> userConfig, Map<String, JsonObject> registry, List<PartEntry> activeParts, PartEntry parentEntry, Map<String, Double> globalVariables, Map<String, Double> configuredVariables) {
         boolean isHeader = true;
         int typeIdx = 0;
         int defaultIdx = 1;
+        JsonObject scopeMod = new JsonObject();
 
         for (JsonElement element : slotsArray) {
+            if (element.isJsonObject()) {
+                for (var entry : element.getAsJsonObject().entrySet()) {
+                    JsonElement val = entry.getValue();
+                    if (val == null || val.isJsonNull()
+                            || (val.isJsonPrimitive() && val.getAsJsonPrimitive().isString() && val.getAsString().isEmpty())) {
+                        scopeMod.remove(entry.getKey());
+                    } else {
+                        scopeMod.add(entry.getKey(), val.deepCopy());
+                    }
+                }
+                continue;
+            }
             if (element.isJsonArray()) {
                 JsonArray row = element.getAsJsonArray();
 
@@ -437,69 +621,20 @@ public class JBeamAssembler {
                 if (!partToLoad.equals("none") && !partToLoad.isEmpty()) {
                     JsonObject childPart = registry.get(partToLoad);
                     if (childPart != null) {
-                        // 创建基于父节点的新变换上下文
-                        SlotTransform childTransform = new SlotTransform(parentTransform);
-
-                        if (row.get(row.size() - 1).isJsonObject()) {
-                            JsonObject mod = row.get(row.size() - 1).getAsJsonObject();
-                            Map<String, Double> vars = globalVariables;
-                            JsonObject slotVariables = objectMember(mod, "variables");
-                            if (slotVariables != null) {
-                                for (var variable : slotVariables.entrySet()) {
-                                    JsonElement value = variable.getValue();
-                                    if (!value.isJsonPrimitive()) continue;
-                                    Object resolved = value.getAsJsonPrimitive().isNumber() ? value.getAsDouble()
-                                            : value.getAsJsonPrimitive().isBoolean() ? value.getAsBoolean() : value.getAsString();
-                                    if (resolved instanceof String expression && expression.startsWith("$=")) {
-                                        var outcome = JBeamExpressionEvaluator.evaluate(expression,
-                                                name -> childTransform.seatVariables.containsKey(name)
-                                                        ? childTransform.seatVariables.get(name) : globalVariables.get(name));
-                                        resolved = outcome.ok() ? outcome.value() : null;
-                                    }
-                                    childTransform.seatVariables.put(variable.getKey().replaceFirst("^\\$", ""), resolved);
+                        JsonObject inlineMod = row.get(row.size() - 1).isJsonObject()
+                                ? row.get(row.size() - 1).getAsJsonObject()
+                                : null;
+                        JsonObject mod = null;
+                        if (scopeMod.size() > 0 || inlineMod != null) {
+                            mod = scopeMod.deepCopy();
+                            if (inlineMod != null) {
+                                for (var e : inlineMod.entrySet()) {
+                                    mod.add(e.getKey(), e.getValue().deepCopy());
                                 }
                             }
-                            JsonObject seatRotation = objectMember(mod, "nodeRotate1");
-                            if (seatRotation != null) {
-                                childTransform.seatRotX += JBeamParser.getDoubleSafe(seatRotation, "x", 0, vars);
-                                childTransform.seatRotY += JBeamParser.getDoubleSafe(seatRotation, "y", 0, vars);
-                                childTransform.seatRotZ += JBeamParser.getDoubleSafe(seatRotation, "z", 0, vars);
-                            }
-
-                            // 1. 提取 nodeRotate (按照标准顺序首先生效旋转)
-                            JsonObject nr = objectMember(mod, "nodeRotate");
-                            if (nr != null) {
-                                Float rx = JBeamParser.evaluateBeamNGExpression(JBeamParser.getStringSafe(nr, "x", "0"), vars);
-                                Float ry = JBeamParser.evaluateBeamNGExpression(JBeamParser.getStringSafe(nr, "y", "0"), vars);
-                                Float rz = JBeamParser.evaluateBeamNGExpression(JBeamParser.getStringSafe(nr, "z", "0"), vars);
-                                if (rx != null) childTransform.rotX += rx;
-                                if (ry != null) childTransform.rotY += ry;
-                                if (rz != null) childTransform.rotZ += rz;
-                            }
-
-                            // 2. 提取 nodeOffset (累加至对称镜像平移层)
-                            JsonObject no = objectMember(mod, "nodeOffset");
-                            if (no != null) {
-                                Float ox = JBeamParser.evaluateBeamNGExpression(JBeamParser.getStringSafe(no, "x", "0"), vars);
-                                Float oy = JBeamParser.evaluateBeamNGExpression(JBeamParser.getStringSafe(no, "y", "0"), vars);
-                                Float oz = JBeamParser.evaluateBeamNGExpression(JBeamParser.getStringSafe(no, "z", "0"), vars);
-                                if (ox != null) childTransform.offsetX += ox;
-                                if (oy != null) childTransform.offsetY += oy;
-                                if (oz != null) childTransform.offsetZ += oz;
-                            }
-
-                            // 3. 提取 nodeMove (累加至绝对方向平移层)
-                            JsonObject nm = objectMember(mod, "nodeMove");
-                            if (nm != null) {
-                                Float mx = JBeamParser.evaluateBeamNGExpression(JBeamParser.getStringSafe(nm, "x", "0"), vars);
-                                Float my = JBeamParser.evaluateBeamNGExpression(JBeamParser.getStringSafe(nm, "y", "0"), vars);
-                                Float mz = JBeamParser.evaluateBeamNGExpression(JBeamParser.getStringSafe(nm, "z", "0"), vars);
-                                if (mx != null) childTransform.posX += mx;
-                                if (my != null) childTransform.posY += my;
-                                if (mz != null) childTransform.posZ += mz;
-                            }
                         }
-                        collectPartsRecursive(partToLoad, childPart, userConfig, registry, activeParts, childTransform, globalVariables, configuredVariables);
+                        Map<String, Double> varSnapshot = mod != null ? new HashMap<>(globalVariables) : null;
+                        collectPartsRecursive(partToLoad, childPart, userConfig, registry, activeParts, parentEntry, mod, varSnapshot, globalVariables, configuredVariables);
                     } else {
                         System.err.println("🚨 Part [" + partName + "] slot [" + slotName + "] tried to load missing part: " + partToLoad);
                     }

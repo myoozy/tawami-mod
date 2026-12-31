@@ -40,7 +40,6 @@ import java.util.Set;
 import java.util.UUID;
 
 public final class ClientVehicleManager {
-
     private static final double MIN_INTERACTION_BOUNDS_SIDE = 0.75;
     private static final double MIN_RENDER_BOUNDS_SPAN = 4.0;
     private static final double RENDER_DEFORMATION_MARGIN = 2.0;

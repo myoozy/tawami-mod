@@ -77,7 +77,6 @@ class CollisionDiagnosticsTest {
         for (int i = 0; i < 3; i++) t.nodes.mass[i] = 1000000.0f;
         SoftBodyCollisionManager manager = new SoftBodyCollisionManager();
         manager.addContact(p, 0, t, 0, 1, 2);
-        if (mode == CollisionPipeline.SoftContactMode.COLORED) manager.buildAndColorBatches();
         return new Scene(List.of(p, t), new CollisionPipeline(new VoxelSnapshot(), manager, mode));
     }
 

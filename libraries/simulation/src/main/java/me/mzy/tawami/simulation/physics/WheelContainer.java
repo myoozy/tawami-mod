@@ -100,6 +100,11 @@ public class WheelContainer {
         builder.generateHub(spec);
     }
 
+    /** Registers a non-colliding tire-free hub surrogate for JBeam {@code rotators}. */
+    public void generateRotatorHub(PhysicsSpecs.WheelHubSpec spec) {
+        builder.generateRotatorHub(spec);
+    }
+
     public void generateTire(PhysicsSpecs.WheelTireSpec spec) {
         builder.generateTire(spec);
     }

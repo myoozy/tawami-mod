@@ -61,6 +61,10 @@ public class TorsionBarContainer {
 
         node1[count] = n1; node2[count] = n2;
         node3[count] = n3; node4[count] = n4;
+        nodes.torsionDegree[n1]++;
+        nodes.torsionDegree[n2]++;
+        nodes.torsionDegree[n3]++;
+        nodes.torsionDegree[n4]++;
 
         spring[count] = spec.spring(); damp[count] = spec.damp();
         spring2[count] = spec.spring2(); damp2[count] = spec.damp2();

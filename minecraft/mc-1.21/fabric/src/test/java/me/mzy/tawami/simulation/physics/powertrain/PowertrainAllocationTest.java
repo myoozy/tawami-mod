@@ -58,6 +58,7 @@ class PowertrainAllocationTest {
                         CenterPowertrainTest.parameters(10,100,2,.3),true,1,2)),
                 CitybusHydraulicPowertrainTest.allocationRig(),
                 HydraulicSplitNetworkTest.allocationRig(),
+                GeneralTreePowertrainTest.eightByEightAllocationRig(),
                 OtherTransmissionPowertrainTest.rig("centrifugalClutch","cvtGearbox",
                         OtherTransmissionPowertrainTest.CENT,OtherTransmissionPowertrainTest.CVT,false)
         };

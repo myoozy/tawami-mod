@@ -14,6 +14,74 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FlexbodyBindingUtilTest {
+    @Test
+    void offAxisHelperStillWorksBehindDenseCollinearNodes() {
+        for (int rank : new int[]{16, 17, 32}) {
+            NodeContainer n = new NodeContainer();
+            n.count = rank + 1;
+            for (int i = 1; i < rank; i++) n.baseX[i] = i * .01f;
+            n.baseY[rank] = .35f;
+            var pool = java.util.stream.IntStream.rangeClosed(0, rank).boxed().toList();
+            var f = flexForOneVertex();
+            assertTrue(FlexbodyBindingUtil.calculateDecoupledWeights(f, n, 0,
+                    .002, .003, .001, 0, 0, 1, null, pool), "helper rank " + rank);
+            assertTrue(f.vVxNode[0] == rank || f.vVyNode[0] == rank);
+            assertRestPositionReconstructs(f, n, .002, .003, .001);
+            n.baseY[rank] = 0;
+            assertFalse(FlexbodyBindingUtil.calculateDecoupledWeights(f, n, 0,
+                    .002, .003, .001, 0, 0, 1, null, pool));
+        }
+    }
+
+    private static SoftBodyVehicle panelWithPins() {
+        SoftBodyVehicle v = new SoftBodyVehicle("synthetic_panel");
+        v.nodes.count = 5;
+        v.nodes.baseX[1] = v.nodes.baseY[2] = 1;
+        v.nodes.baseX[3] = 0.02f;
+        v.nodes.baseY[4] = 0.02f;
+        var b = v.normalBeams;
+        for (int i = 1; i < 5; i++) {
+            int j = b.count++;
+            b.node1[j] = 0;
+            b.node2[j] = i;
+            if (i >= 3) b.assignedBreakGroups[j] = List.of("mount");
+        }
+        return v;
+    }
+
+    @Test
+    void panelVertexNearPinStaysOnPanelAfterMountSeparation() {
+        var v = panelWithPins();
+        var graph = BeamGraph.from(v);
+        var pool = FlexbodyBindingUtil.panelAnchors(List.of(3, 0, 4, 1, 2), v.nodes, 0, graph);
+        assertEquals(List.of(0, 1, 2), pool);
+        var f = v.flexbodies;
+        f.allocateSkinningBuffers(1);
+        assertTrue(FlexbodyBindingUtil.calculateDecoupledWeights(f, v.nodes, 0,
+                .02, 0, .01, 0, 0, 1, graph, pool));
+        assertEquals(0, f.vCenterNode[0]);
+        assertTrue(pool.contains(f.vVxNode[0]) && pool.contains(f.vVyNode[0]));
+        assertEquals(-1, f.vVzNode[0]);
+    }
+
+    @Test
+    void ambiguousOrDegeneratePanelsPreserveAuthoredAnchors() {
+        var v = panelWithPins();
+        var pool = List.of(0, 1, 2, 3, 4);
+        var graph = BeamGraph.from(v);
+        v.nodes.partId[3] = 1;
+        assertEquals(pool, FlexbodyBindingUtil.panelAnchors(pool, v.nodes, 0, graph));
+        v.nodes.partId[3] = 0;
+        v.nodes.baseY[2] = 0;
+        v.nodes.baseX[2] = 2;
+        assertEquals(pool, FlexbodyBindingUtil.panelAnchors(pool, v.nodes, 0, graph));
+        v.nodes.baseY[2] = 1;
+        int beam = v.normalBeams.count++;
+        v.normalBeams.node1[beam] = 3;
+        v.normalBeams.node2[beam] = 4;
+        assertEquals(pool, FlexbodyBindingUtil.panelAnchors(pool, v.nodes, 0, BeamGraph.from(v)));
+    }
+
 
     @Test
     void mixedVertexVotesDoNotRetainAFourthAnchorFromThePreviousVertex() {

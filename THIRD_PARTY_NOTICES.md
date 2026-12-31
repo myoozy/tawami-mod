@@ -10,9 +10,9 @@ Earlier BeamNG-source adaptations and their bCDDL notices are not included in th
 snapshot. Those works remain attributed to BeamNG GmbH and their contributors;
 they have not been relicensed. See SOURCE_PROVENANCE.md for the current boundary.
 BeamNG GmbH does not endorse or sponsor Tawami (formerly BeamCraft).
-## LWJGL Assimp bindings
+## LWJGL core, OpenGL, and GLFW bindings
 
-- Component: `org.lwjgl:lwjgl-assimp:3.3.3`
+- Components: `org.lwjgl:lwjgl:3.3.3`, `org.lwjgl:lwjgl-opengl:3.3.3` (runtime/API via Minecraft/LWJGL), and `org.lwjgl:lwjgl-glfw:3.3.3` (test/development only)
 - Project: <https://www.lwjgl.org/>
 - Source: <https://github.com/LWJGL/lwjgl3>
 - License: BSD 3-Clause
@@ -45,85 +45,16 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## Assimp native library
+## Gradle Wrapper
 
-- Component: Open Asset Import Library (`assimp`), bundled by LWJGL
-- Project and source: <https://github.com/assimp/assimp>
-- License: modified BSD 3-Clause
+The source distribution includes the Gradle Wrapper, licensed under the Apache
+License 2.0 reproduced in full below.
 
-```text
-Open Asset Import Library (assimp)
+## Apache License 2.0
 
-Copyright (c) 2006-2026, assimp team
-All rights reserved.
-
-Redistribution and use of this software in source and binary forms, with or
-without modification, are permitted provided that the following conditions are
-met:
-
-* Redistributions of source code must retain the above copyright notice, this
-  list of conditions and the following disclaimer.
-
-* Redistributions in binary form must reproduce the above copyright notice,
-  this list of conditions and the following disclaimer in the documentation
-  and/or other materials provided with the distribution.
-
-* Neither the name of the assimp team, nor the names of its contributors may be
-  used to endorse or promote products derived from this software without
-  specific prior written permission of the assimp team.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
-ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
-ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-******************************************************************************
-
-An exception applies to files in Assimp's test/models-nonbsd folder. Those
-test models are not distributed with Tawami.
-
-******************************************************************************
-
-Poly2Tri Copyright (c) 2009-2010, Poly2Tri Contributors
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-* Redistributions of source code must retain the above copyright notice, this
-  list of conditions and the following disclaimer.
-
-* Redistributions in binary form must reproduce the above copyright notice,
-  this list of conditions and the following disclaimer in the documentation
-  and/or other materials provided with the distribution.
-
-* Neither the name of Poly2Tri nor the names of its contributors may be used to
-  endorse or promote products derived from this software without specific
-  prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
-ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
-ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
-## Draco native library
-
-- Component: Draco native library, bundled by LWJGL with Assimp
-- Project and source: <https://github.com/google/draco>
-- License: Apache License 2.0
+The Apache License 2.0 text below applies to components identified as Apache
+2.0 in this document (Gradle Wrapper, fastutil, Gson, MessagePack for Java, and
+Aircompressor).
 
 ```text
                                  Apache License
@@ -329,10 +260,84 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    limitations under the License.
 ```
 
-## Gradle Wrapper
+## Shared-library Maven dependencies (provided by runtime environment)
 
-The source distribution includes the Gradle Wrapper, licensed under the Apache
-License 2.0 reproduced above.
+The shared Java libraries in `libraries/` declare the following external
+dependencies in `libraries/build.gradle`. They are resolved from Maven
+repositories (and supplied by the Minecraft/Fabric runtime environment) rather
+than embedded via jar-in-jar inside the Fabric mod archive.
+
+### fastutil
+
+- Component: `it.unimi.dsi:fastutil:8.5.12`
+- Project: <https://fastutil.di.unimi.it/>
+- License: Apache License 2.0, reproduced in full above.
+
+### Gson
+
+- Component: `com.google.code.gson:gson:2.10.1`
+- Project: <https://github.com/google/gson>
+- License: Apache License 2.0, reproduced in full above.
+
+### JOML
+
+- Component: `org.joml:joml:1.10.5`
+- Project: <https://github.com/JOML-CI/JOML>
+- License: MIT License
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2015-2022 JOML
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### SLF4J API
+
+- Component: `org.slf4j:slf4j-api:2.0.9`
+- Project: <https://www.slf4j.org/>
+- License: MIT License
+
+```text
+Copyright (c) 2004-2022 QOS.ch Sarl (Switzerland)
+All rights reserved.
+
+Permission is hereby granted, free  of charge, to any person obtaining
+a  copy  of this  software  and  associated  documentation files  (the
+"Software"), to deal in the Software without restriction, including
+without limitation  the rights to  use, copy, modify, merge, publish,
+distribute,  sublicense, and/or sell  copies of  the Software, and to
+permit persons to whom the Software  is furnished to do so, subject to
+the following conditions:
+
+The  above  copyright  notice  and  this permission  notice  shall  be
+included in all copies or substantial portions of the Software.
+
+THE  SOFTWARE IS  PROVIDED  "AS  IS", WITHOUT  WARRANTY  OF ANY  KIND,
+EXPRESS OR  IMPLIED, INCLUDING  BUT NOT LIMITED  TO THE  WARRANTIES OF
+MERCHANTABILITY,    FITNESS    FOR    A   PARTICULAR    PURPOSE    AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
 
 ## Fabric Example Mod
 
@@ -460,7 +465,7 @@ BeamNG-derived device implementations, which are excluded.
 - Component: `org.msgpack:msgpack-core:0.9.12`
 - Source at the published version: <https://github.com/msgpack/msgpack-java/tree/v0.9.12>
 - Upstream notice: <https://github.com/msgpack/msgpack-java/blob/v0.9.12/NOTICE>
-- License: Apache License 2.0, reproduced in full above under Draco native library.
+- License: Apache License 2.0, reproduced in full above under Apache License 2.0.
 
 MessagePack for Java is credited to its contributors. The upstream NOTICE also
 credits Google Guava (Apache 2.0) and sbt-extras by Paul Phillips (BSD).
@@ -473,7 +478,7 @@ of these credits.
 - Component: `io.airlift:aircompressor:2.0.3`
 - Source at the published version: <https://github.com/airlift/aircompressor/tree/2.0.3>
 - Upstream notice: <https://github.com/airlift/aircompressor/blob/2.0.3/notice.md>
-- License: Apache License 2.0, reproduced in full above under Draco native library.
+- License: Apache License 2.0, reproduced in full above under Apache License 2.0.
 
 Aircompressor is credited to Airlift and its contributors. The upstream
 Snappy attribution and license follow.

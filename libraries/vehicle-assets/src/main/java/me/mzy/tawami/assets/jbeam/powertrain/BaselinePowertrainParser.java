@@ -99,6 +99,9 @@ public final class BaselinePowertrainParser {
                     && n.doubleValue() == n.intValue() ? n.intValue() : -1;
             Map<String, Object> resolved = new LinkedHashMap<>();
             merged.forEach((key, value) -> resolved.put(key, resolver.resolve(value, key)));
+            Object disabled = resolved.get("disable");
+            if (Boolean.TRUE.equals(disabled)) continue;
+            if (Boolean.FALSE.equals(disabled) || "".equals(disabled)) resolved.remove("disable");
             devices.add(new Device(type, name, input, inputIndex, resolved, notices));
         }
         return List.copyOf(devices);

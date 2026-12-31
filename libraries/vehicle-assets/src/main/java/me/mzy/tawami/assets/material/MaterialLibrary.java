@@ -423,14 +423,36 @@ public final class MaterialLibrary {
 
     public static DecodedImage composeFlatPaint(TextureResource diffuse, TextureResource mask,
                                                String namespace, MaterialRenderPlan.FlatPaint paint) throws IOException {
+        return composeFlatPaint(diffuse, mask, null, namespace, paint);
+    }
+
+    public static DecodedImage composeFlatPaint(TextureResource diffuse, TextureResource mask,
+                                               TextureResource palette, String namespace,
+                                               MaterialRenderPlan.FlatPaint paint) throws IOException {
         DecodedImage texture = acquireDecodedTexture(diffuse, namespace);
         try {
             DecodedImage maskImage = acquireDecodedTexture(mask, namespace);
             try {
-                RgbaColor color = paint.paintColor();
+                RgbaColor c1 = paint.paintColor();
+                RgbaColor c2 = paint.paintColor2() != null ? paint.paintColor2() : c1;
+                RgbaColor c3 = paint.paintColor3() != null ? paint.paintColor3() : c1;
+                RgbaColor base = paint.basePaintColor() != null ? paint.basePaintColor() : RgbaColor.WHITE;
                 RgbaColor factor = paint.textureFactor();
-                return TextureCompositor.composeFlatPaint(texture, maskImage,
-                        color.r(), color.g(), color.b(), factor.r(), factor.g(), factor.b(), paint.paintOnTop());
+                if (palette == null) {
+                    return TextureCompositor.composeFlatPaint(texture, maskImage,
+                            c1.r(), c1.g(), c1.b(), factor.r(), factor.g(), factor.b(), paint.paintOnTop());
+                }
+                DecodedImage paletteImage = acquireDecodedTexture(palette, namespace);
+                try {
+                    return TextureCompositor.composeFlatPaint(texture, maskImage, paletteImage,
+                            c1.r(), c1.g(), c1.b(),
+                            c2.r(), c2.g(), c2.b(),
+                            c3.r(), c3.g(), c3.b(),
+                            base.r(), base.g(), base.b(),
+                            factor.r(), factor.g(), factor.b(), paint.paintOnTop());
+                } finally {
+                    releaseDecodedTexture(palette);
+                }
             } finally {
                 releaseDecodedTexture(mask);
             }

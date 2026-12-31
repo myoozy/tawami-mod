@@ -196,7 +196,8 @@ public final class MaterialRenderPlanner {
         RgbaColor textureColor = texture.baseColorFactor != null ? texture.baseColorFactor : fallbackFactor;
         if (paintColor.a() != 1f || textureColor.a() != 1f) return null;
         return MaterialRenderPlan.painted(texture.baseColorMap,
-                new MaterialRenderPlan.FlatPaint(second.opacityMap, paintColor, textureColor, paintOnTop));
+                new MaterialRenderPlan.FlatPaint(second.opacityMap, paint.colorPaletteMap,
+                        paintColor, paintColor, paintColor, paintColor, textureColor, paintOnTop));
     }
 
     /**

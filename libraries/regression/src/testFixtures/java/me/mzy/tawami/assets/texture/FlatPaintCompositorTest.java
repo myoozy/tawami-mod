@@ -72,4 +72,40 @@ class FlatPaintCompositorTest {
         assertEquals(191, result.getPixelRgba(2, 0) & 255);
         assertEquals(191, result.getPixelRgba(3, 0) & 255);
     }
+
+    @Test
+    void colorPaletteMapRoutesRgbChannelsToThreePaintSlotsAndRespectsAlpha() {
+        // 5 pixels: pure R (slot 1), pure G (slot 2), pure B (slot 3), R+G blend, alpha=0 (base white)
+        byte[] palBytes = new byte[] {
+                (byte) 255, 0, 0, (byte) 255,
+                0, (byte) 255, 0, (byte) 255,
+                0, 0, (byte) 255, (byte) 255,
+                (byte) 255, (byte) 255, 0, (byte) 255,
+                (byte) 255, 0, 0, 0
+        };
+        DecodedImage texture = pixels(false, 0, 0, 0, 0, 0);
+        DecodedImage mask = pixels(false, 255, 255, 255, 255, 255);
+        DecodedImage palette = DecodedImage.of(5, 1, palBytes, false);
+
+        // Slot 1 = Red, Slot 2 = Green, Slot 3 = Blue, Base = White
+        DecodedImage result = TextureCompositor.composeFlatPaint(
+                texture, mask, palette,
+                1f, 0f, 0f,
+                0f, 1f, 0f,
+                0f, 0f, 1f,
+                1f, 1f, 1f,
+                1f, 1f, 1f,
+                true);
+
+        // Pixel 0: pure Red -> ARGB 0xFFFF0000
+        assertEquals(0xFFFF0000, result.getPixelRgba(0, 0));
+        // Pixel 1: pure Green -> ARGB 0xFF00FF00
+        assertEquals(0xFF00FF00, result.getPixelRgba(1, 0));
+        // Pixel 2: pure Blue -> ARGB 0xFF0000FF
+        assertEquals(0xFF0000FF, result.getPixelRgba(2, 0));
+        // Pixel 3: R+G normalized 50/50 -> R=128, G=128, B=0 -> ARGB 0xFF808000
+        assertEquals(0xFF808000, result.getPixelRgba(3, 0));
+        // Pixel 4: alpha=0 -> native base white -> 0xFFFFFFFF
+        assertEquals(0xFFFFFFFF, result.getPixelRgba(4, 0));
+    }
 }

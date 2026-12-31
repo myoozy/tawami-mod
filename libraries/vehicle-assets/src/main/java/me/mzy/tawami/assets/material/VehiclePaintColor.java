@@ -72,6 +72,28 @@ public final class VehiclePaintColor {
         NAMED = Collections.unmodifiableMap(colors);
     }
 
+    /** Three-slot vehicle paint override corresponding to R, G, B channels of {@code colorPaletteMap}. */
+    public record PaintPalette(RgbaColor primary, RgbaColor secondary, RgbaColor tertiary) {
+        public static final PaintPalette EMPTY = new PaintPalette(null, null, null);
+
+        public static PaintPalette ofPrimary(RgbaColor primary) {
+            return primary == null ? EMPTY : new PaintPalette(primary, null, null);
+        }
+
+        public boolean isEmpty() {
+            return primary == null && secondary == null && tertiary == null;
+        }
+
+        public RgbaColor slot(int index) {
+            return switch (index) {
+                case 0 -> primary;
+                case 1 -> secondary;
+                case 2 -> tertiary;
+                default -> null;
+            };
+        }
+    }
+
     private VehiclePaintColor() {
     }
 
@@ -123,11 +145,69 @@ public final class VehiclePaintColor {
     }
 
     /**
-     * Canonical storage form: lowercase name for named colors or
-     * {@code #rrggbb} for hex colors. Blank input stays blank; invalid input
-     * returns null.
+     * Canonical storage form for either a single paint color or up to three
+     * comma-separated paint slots ({@code slot1[,slot2[,slot3]]}). Each non-blank
+     * slot is normalized to a lowercase color name or {@code #rrggbb}. Trailing
+     * blank slots are trimmed; blank input stays blank; invalid input returns null.
      */
     public static String canonical(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return "";
+        }
+        String text = raw.trim();
+        if (!text.contains(",")) {
+            return canonicalSingle(text);
+        }
+        String[] parts = text.split(",", -1);
+        if (parts.length > 3) {
+            return null;
+        }
+        String[] normalized = new String[3];
+        for (int i = 0; i < 3; i++) {
+            String part = i < parts.length ? parts[i] : "";
+            String single = canonicalSingle(part);
+            if (single == null) {
+                return null;
+            }
+            normalized[i] = single;
+        }
+        return joinPaletteSlots(normalized[0], normalized[1], normalized[2]);
+    }
+
+    /**
+     * Canonicalizes three individual paint slot inputs into the compact storage
+     * string ({@code ""}, {@code "c1"}, {@code "c1,c2"}, or {@code "c1,c2,c3"}).
+     * Returns null if any slot is invalid.
+     */
+    public static String canonicalPalette(String slot1, String slot2, String slot3) {
+        String c1 = canonicalSingle(slot1);
+        String c2 = canonicalSingle(slot2);
+        String c3 = canonicalSingle(slot3);
+        if (c1 == null || c2 == null || c3 == null) {
+            return null;
+        }
+        return joinPaletteSlots(c1, c2, c3);
+    }
+
+    /**
+     * Parses a 1-to-3-slot comma-separated paint string into a {@link PaintPalette}.
+     * Blank or malformed slots become {@code null} (leaving that slot at default).
+     */
+    public static PaintPalette parsePalette(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return PaintPalette.EMPTY;
+        }
+        String[] parts = raw.split(",", -1);
+        RgbaColor c1 = parts.length > 0 ? parse(parts[0]) : null;
+        RgbaColor c2 = parts.length > 1 ? parse(parts[1]) : null;
+        RgbaColor c3 = parts.length > 2 ? parse(parts[2]) : null;
+        if (c1 == null && c2 == null && c3 == null) {
+            return PaintPalette.EMPTY;
+        }
+        return new PaintPalette(c1, c2, c3);
+    }
+
+    private static String canonicalSingle(String raw) {
         if (raw == null || raw.trim().isEmpty()) {
             return "";
         }
@@ -146,25 +226,54 @@ public final class VehiclePaintColor {
                 Math.round(color.b() * 255.0f));
     }
 
+    private static String joinPaletteSlots(String c1, String c2, String c3) {
+        if (!c3.isEmpty()) {
+            return c1 + "," + c2 + "," + c3;
+        }
+        if (!c2.isEmpty()) {
+            return c1 + "," + c2;
+        }
+        return c1;
+    }
+
     /**
-     * Applies an instance paint override to a two-layer flat-paint plan. The
-     * override tints the plan's authored paint factor; non-paint plans and
-     * null overrides are returned unchanged.
+     * Applies a single-slot (primary) paint override to a two-layer flat-paint plan.
      */
     public static MaterialRenderPlan applyTo(MaterialRenderPlan plan, RgbaColor paintOverride) {
-        if (plan == null || paintOverride == null || plan.flatPaint() == null) {
+        return applyPalette(plan, PaintPalette.ofPrimary(paintOverride));
+    }
+
+    /**
+     * Applies a 3-slot instance paint override to a two-layer flat-paint plan.
+     * Each non-null slot tints the plan's authored paint factor for that channel;
+     * non-paint plans and empty palettes are returned unchanged.
+     */
+    public static MaterialRenderPlan applyPalette(MaterialRenderPlan plan, PaintPalette palette) {
+        if (plan == null || palette == null || palette.isEmpty() || plan.flatPaint() == null) {
             return plan;
         }
         MaterialRenderPlan.FlatPaint flat = plan.flatPaint();
-        RgbaColor base = flat.paintColor() == null ? RgbaColor.WHITE : flat.paintColor();
-        RgbaColor tinted = new RgbaColor(
-                clamp01(base.r() * paintOverride.r()),
-                clamp01(base.g() * paintOverride.g()),
-                clamp01(base.b() * paintOverride.b()),
+        RgbaColor base = flat.basePaintColor() != null
+                ? flat.basePaintColor()
+                : (flat.paintColor() != null ? flat.paintColor() : RgbaColor.WHITE);
+        RgbaColor c1 = tint(base, palette.primary());
+        RgbaColor c2 = tint(base, palette.secondary());
+        RgbaColor c3 = tint(base, palette.tertiary());
+        return plan.withFlatPaint(new MaterialRenderPlan.FlatPaint(
+                flat.maskPath(), flat.palettePath(), c1, c2, c3, base,
+                flat.textureFactor(), flat.paintOnTop()));
+    }
+
+    private static RgbaColor tint(RgbaColor base, RgbaColor override) {
+        if (override == null) {
+            return base;
+        }
+        return new RgbaColor(
+                clamp01(base.r() * override.r()),
+                clamp01(base.g() * override.g()),
+                clamp01(base.b() * override.b()),
                 1.0f
         );
-        return plan.withFlatPaint(new MaterialRenderPlan.FlatPaint(
-                flat.maskPath(), tinted, flat.textureFactor(), flat.paintOnTop()));
     }
 
     private static boolean isHex(String value) {

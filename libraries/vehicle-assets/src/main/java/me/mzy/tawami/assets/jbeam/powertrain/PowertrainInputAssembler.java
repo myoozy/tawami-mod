@@ -63,14 +63,18 @@ public final class PowertrainInputAssembler {
                 String name = device.name();
                 if (name == null || name.isBlank() || name.startsWith("!") || hasErrorMarker(device)) {
                     if (name != null && !name.isBlank()) ambiguous.add(name);
-                    result.add(device);
+                    result.add(withNotice(device, "source part '" + sourceName + "' (error/invalid marker)"));
                     continue;
                 }
                 Set<String> seen = sourcesSeen.computeIfAbsent(name, ignored -> new HashSet<>());
                 boolean sameSourceRepeat = !seen.add(sourceName);
                 Integer previousIndex = winners.get(name);
                 if (previousIndex == null || ambiguous.contains(name)) {
-                    result.add(device);
+                    if (ambiguous.contains(name) || sameSourceRepeat) {
+                        result.add(withNotice(device, "duplicate/ambiguous declaration in part '" + sourceName + "'"));
+                    } else {
+                        result.add(device);
+                    }
                     if (previousIndex == null) {
                         winners.put(name, result.size() - 1);
                         winnerSources.put(name, sourceName);
@@ -78,7 +82,7 @@ public final class PowertrainInputAssembler {
                     if (sameSourceRepeat) ambiguous.add(name);
                 } else if (sameSourceRepeat || sourceName.equals(winnerSources.get(name))) {
                     ambiguous.add(name);
-                    result.add(device);
+                    result.add(withNotice(device, "same-part duplicate declaration in part '" + sourceName + "'"));
                 } else {
                     BaselinePowertrainConfig.Device previous = result.set(previousIndex, null);
                     var notices = new ArrayList<>(previous.inputNotices());
@@ -99,6 +103,13 @@ public final class PowertrainInputAssembler {
 
     private static boolean hasErrorMarker(BaselinePowertrainConfig.Device device) {
         return device.parameters().keySet().stream().anyMatch(key -> key.startsWith("!"));
+    }
+
+    private static BaselinePowertrainConfig.Device withNotice(BaselinePowertrainConfig.Device device, String notice) {
+        var notices = new ArrayList<>(device.inputNotices());
+        notices.add(notice);
+        return new BaselinePowertrainConfig.Device(device.type(), device.name(), device.inputName(),
+                device.inputIndex(), device.parameters(), notices);
     }
 
     public static Map<String,Object> selectedDictionaries(List<Map<String,Object>> parts) {

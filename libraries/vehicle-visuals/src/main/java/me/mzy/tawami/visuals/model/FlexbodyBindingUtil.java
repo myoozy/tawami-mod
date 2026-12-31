@@ -100,6 +100,7 @@ public class FlexbodyBindingUtil {
 
         long allocStart = LoadTiming.start();
         flex.allocateSkinningBuffers(totalVerts);
+        flex.meshVertexStarts = new int[flex.meshCount];
         LoadTiming.log("[flex] buffer allocation (" + totalVerts + " verts)", allocStart);
         if (totalVerts == 0) {
             flex.isSkinningBound = true;
@@ -115,6 +116,7 @@ public class FlexbodyBindingUtil {
         double[] transformed = new double[3];
         long bindStart = LoadTiming.start();
         for (int m = 0; m < flex.meshCount; m++) {
+            flex.meshVertexStarts[m] = ptr;
             // Skip meshes cleared above.
             if (flex.meshName[m].isEmpty()) continue;
 
@@ -173,6 +175,9 @@ public class FlexbodyBindingUtil {
             // nodes. Those axis nodes are useful while attached, but become a destructive
             // locator when the wheel breaks away. Generated wheel/tire groups identify
             // genuinely rotating meshes, which must retain the full authored pool.
+            if (hasStructuralGroup && !hasGeneratedWheelGroup && !hasAxisOnlyGroup) {
+                primaryPool = panelAnchors(primaryPool, nodes, flex.partId[m], vehicle.beamGraph());
+            }
             List<Integer> bindingPool = hasAxisOnlyGroup && hasStructuralGroup && !hasGeneratedWheelGroup
                     ? structuralPool : primaryPool;
 
@@ -286,6 +291,69 @@ public class FlexbodyBindingUtil {
         LoadTiming.log("[flex] binding total", totalStart);
     }
 
+    /**
+     * A detachable panel can share its node group with the pins left on the body.
+     * Keep a single cohesive majority only when all other nodes are isolated
+     * break-group mounts. Filter the entire mesh, including center and fallback
+     * choices, so adjacent vertices cannot follow opposite sides of the break.
+     */
+    static List<Integer> panelAnchors(List<Integer> pool, NodeContainer nodes, int owner, BeamGraph graph) {
+        if (pool.size() < 4) return pool;
+        int seed = -1;
+        boolean mount = false;
+        for (int p : pool) {
+            if (nodes.partId[p] != owner) return pool;
+            boolean cohesive = false;
+            for (int q : pool) {
+                if (graph.cohesivelyConnected(p, q)) {
+                    cohesive = true;
+                    seed = p;
+                    break;
+                }
+            }
+            if (!cohesive) mount = true;
+        }
+        if (!mount || seed < 0) return pool;
+
+        boolean[] reached = new boolean[nodes.count];
+        int[] queue = new int[pool.size()];
+        int end = 1;
+        queue[0] = seed;
+        reached[seed] = true;
+        for (int i = 0; i < end; i++) {
+            for (int q : pool) {
+                if (reached[q] || !graph.cohesivelyConnected(queue[i], q)) continue;
+                reached[q] = true;
+                queue[end++] = q;
+            }
+        }
+        if (end < 3 || end * 2 <= pool.size()) return pool;
+        List<Integer> panel = new ArrayList<>(end);
+        for (int p : pool) {
+            if (reached[p]) {
+                panel.add(p);
+                continue;
+            }
+            boolean attached = false;
+            for (int q : pool) {
+                if (graph.cohesivelyConnected(p, q)) return pool;
+                if (reached[q] && graph.connectedOnlyAcrossBreakGroup(p, q)) attached = true;
+            }
+            if (!attached) return pool;
+        }
+        // A thin or collinear chain may need an authored pin for its rotation.
+        BasisSolution basis = new BasisSolution();
+        basis.reset();
+        int c = panel.getFirst();
+        for (int i = 1; i < panel.size(); i++) {
+            for (int j = i + 1; j < panel.size(); j++) {
+                if (considerBasis(nodes, c, panel.get(i), panel.get(j),
+                        nodes.baseX[c], nodes.baseY[c], nodes.baseZ[c], 0, basis)) return panel;
+            }
+        }
+        return pool;
+    }
+
     private static boolean[] collectWheelAxisNodes(WheelContainer wheels, int nodeCount) {
         boolean[] result = new boolean[nodeCount];
         for (int wheel = 0; wheel < wheels.count; wheel++) {
@@ -390,6 +458,20 @@ public class FlexbodyBindingUtil {
                 if (pairDistanceSquared > best.stabilityScore * (1.0 + Math.ulp(1.0f))) continue;
                 foundBasis |= considerBasis(nodes, centerNode, candidates[first], candidates[second],
                         vx, vy, vz, pairDistanceSquared, best);
+            }
+        }
+        // Dense rows can fill the shortlist before the first off-axis helper.
+        // Keep one local axis and search only this pool, never excluded mounts.
+        if (!foundBasis && pool.size() > candidateCount + 1) {
+            for (int helper : pool) {
+                if (helper == centerNode) continue;
+                double dx = vx - nodes.baseX[helper], dy = vy - nodes.baseY[helper], dz = vz - nodes.baseZ[helper];
+                double d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 < distances[candidateCount - 1]) continue;
+                for (int i = 0; i < candidateCount; i++) {
+                    foundBasis |= considerBasis(nodes, centerNode, candidates[i], helper,
+                            vx, vy, vz, distances[i] + d2, best);
+                }
             }
         }
         if (!foundBasis) return false;

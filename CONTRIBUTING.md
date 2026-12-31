@@ -50,6 +50,12 @@ Already mixed several features? Keep your original branch. Start a fresh branch 
 
 ## Sources and assets
 
+For new compatibility rules, model changes or external inputs, add a short
+[provenance note](SOURCE_PROVENANCE.md). Name the behavior, actual inputs,
+supporting links or tests and any uncertainty. For a pure move, the previous
+path or commit in the PR description suffices. No private audit access is
+needed. See [model assumptions](docs/MODELS.md) and [dependency notices](THIRD_PARTY_NOTICES.md).
+
 Read [Source provenance](SOURCE_PROVENANCE.md) and [repository instructions](AGENTS.md). Use original implementations, public documentation and black-box observations. Do not consult BeamNG implementation code or retired source-derived adaptations, including through AI tools. Identify external references and licenses for any reused code. Preserve notices. Keep third-party vehicle assets, caches and private data out of commits and issue attachments.
 
 Never copy BeamNG or third-party assets into either repository, even a single
@@ -75,6 +81,8 @@ Maintainer review time is limited. PRs that bundle too many changes, touch core 
 ---
 
 ## 中文指南
+
+新增兼容规则、修改物理模型或引入外部资料时，请在[来源记录](SOURCE_PROVENANCE.md)简述涉及的行为、实际依据、可核对的链接或测试，以及尚不确定的部分。纯搬移只需在 PR 里注明原路径或提交。无需访问私有审计仓库。模型假设写在[模型文档](docs/MODELS.md)，依赖许可写在[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 感谢你对 Tawami 的兴趣！这是早期实验项目，欢迎随时 fork 自己折腾。如果想把改动合入主仓库，请遵守以下几点：
 

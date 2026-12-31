@@ -42,13 +42,13 @@ public final class JBeamCameraParser {
         for (JsonElement element : cameras) {
             if (element.isJsonObject()) {
                 JsonObject modifier = element.getAsJsonObject();
-                nodeWeight = JBeamParser.getFloatSafe(modifier, "nodeWeight", nodeWeight, entry.variables);
+                nodeWeight = JBeamParser.getFloatSafe(modifier, "nodeWeight", nodeWeight, entry.expressionContext());
                 collision = JBeamParser.getBooleanSafe(modifier, "collision", collision);
                 selfCollision = JBeamParser.getBooleanSafe(modifier, "selfCollision", selfCollision);
-                spring = JBeamParser.getFloatSafe(modifier, "beamSpring", spring, entry.variables);
-                damp = JBeamParser.getFloatSafe(modifier, "beamDamp", damp, entry.variables);
-                deform = JBeamParser.getFloatSafe(modifier, "beamDeform", deform, entry.variables);
-                strength = JBeamParser.getFloatSafe(modifier, "beamStrength", strength, entry.variables);
+                spring = JBeamParser.getFloatSafe(modifier, "beamSpring", spring, entry.expressionContext());
+                damp = JBeamParser.getFloatSafe(modifier, "beamDamp", damp, entry.expressionContext());
+                deform = JBeamParser.getFloatSafe(modifier, "beamDeform", deform, entry.expressionContext());
+                strength = JBeamParser.getFloatSafe(modifier, "beamStrength", strength, entry.expressionContext());
                 continue;
             }
             if (!element.isJsonArray()) {
@@ -64,9 +64,9 @@ public final class JBeamCameraParser {
                 continue;
             }
 
-            Double rawX = JBeamParser.parseNodeCoordinate(row.get(1), entry.variables);
-            Double rawY = JBeamParser.parseNodeCoordinate(row.get(2), entry.variables);
-            Double rawZ = JBeamParser.parseNodeCoordinate(row.get(3), entry.variables);
+            Double rawX = JBeamParser.parseNodeCoordinate(row.get(1), entry.expressionContext());
+            Double rawY = JBeamParser.parseNodeCoordinate(row.get(2), entry.expressionContext());
+            Double rawZ = JBeamParser.parseNodeCoordinate(row.get(3), entry.expressionContext());
             if (rawX == null || rawY == null || rawZ == null) {
                 continue;
             }
@@ -80,13 +80,13 @@ public final class JBeamCameraParser {
             float inlineStrength = strength;
             if (row.get(row.size() - 1).isJsonObject()) {
                 JsonObject inline = row.get(row.size() - 1).getAsJsonObject();
-                inlineWeight = JBeamParser.getFloatSafe(inline, "nodeWeight", inlineWeight, entry.variables);
+                inlineWeight = JBeamParser.getFloatSafe(inline, "nodeWeight", inlineWeight, entry.expressionContext());
                 inlineCollision = JBeamParser.getBooleanSafe(inline, "collision", inlineCollision);
                 inlineSelfCollision = JBeamParser.getBooleanSafe(inline, "selfCollision", inlineSelfCollision);
-                inlineSpring = JBeamParser.getFloatSafe(inline, "beamSpring", inlineSpring, entry.variables);
-                inlineDamp = JBeamParser.getFloatSafe(inline, "beamDamp", inlineDamp, entry.variables);
-                inlineDeform = JBeamParser.getFloatSafe(inline, "beamDeform", inlineDeform, entry.variables);
-                inlineStrength = JBeamParser.getFloatSafe(inline, "beamStrength", inlineStrength, entry.variables);
+                inlineSpring = JBeamParser.getFloatSafe(inline, "beamSpring", inlineSpring, entry.expressionContext());
+                inlineDamp = JBeamParser.getFloatSafe(inline, "beamDamp", inlineDamp, entry.expressionContext());
+                inlineDeform = JBeamParser.getFloatSafe(inline, "beamDeform", inlineDeform, entry.expressionContext());
+                inlineStrength = JBeamParser.getFloatSafe(inline, "beamStrength", inlineStrength, entry.expressionContext());
             }
 
             double[] transformed = entry.transform.transformNode(rawX, rawY, rawZ);
@@ -159,15 +159,15 @@ public final class JBeamCameraParser {
     }
 
     private static VehicleCameraData.ExternalCamera parseExternal(JsonObject object, JBeamAssembler.PartEntry entry) {
-        float distance = JBeamParser.getFloatSafe(object, "distance", 5.0f, entry.variables);
+        float distance = JBeamParser.getFloatSafe(object, "distance", 5.0f, entry.expressionContext());
         float x = 0.0f;
         float y = 0.0f;
         float z = 0.0f;
         if (object.has("offset") && object.get("offset").isJsonObject()) {
             JsonObject offset = object.getAsJsonObject("offset");
-            x = JBeamParser.getFloatSafe(offset, "x", 0.0f, entry.variables);
-            float beamY = JBeamParser.getFloatSafe(offset, "y", 0.0f, entry.variables);
-            float beamZ = JBeamParser.getFloatSafe(offset, "z", 0.0f, entry.variables);
+            x = JBeamParser.getFloatSafe(offset, "x", 0.0f, entry.expressionContext());
+            float beamY = JBeamParser.getFloatSafe(offset, "y", 0.0f, entry.expressionContext());
+            float beamZ = JBeamParser.getFloatSafe(offset, "z", 0.0f, entry.expressionContext());
             y = beamZ;
             z = -beamY;
         }
@@ -184,7 +184,7 @@ public final class JBeamCameraParser {
     }
 
     private static float floatCell(JsonElement element, float fallback, JBeamAssembler.PartEntry entry) {
-        Double value = JBeamParser.parseNodeCoordinate(element, entry.variables);
+        Double value = JBeamParser.parseNodeCoordinate(element, entry.expressionContext());
         return value == null ? fallback : value.floatValue();
     }
 

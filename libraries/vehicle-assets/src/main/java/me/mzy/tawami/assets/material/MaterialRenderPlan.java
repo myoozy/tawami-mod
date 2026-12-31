@@ -59,8 +59,30 @@ public final class MaterialRenderPlan {
     private final String blendOp;
     private final FlatPaint flatPaint;
 
-    /** Two-layer diffuse approximation, using white instance paint until vehicle palettes are supported. */
-    public record FlatPaint(String maskPath, RgbaColor paintColor, RgbaColor textureFactor, boolean paintOnTop) {}
+    /** Two-layer diffuse approximation with optional 3-slot {@code colorPaletteMap} tinting. */
+    public record FlatPaint(
+            String maskPath,
+            String palettePath,
+            RgbaColor paintColor,
+            RgbaColor paintColor2,
+            RgbaColor paintColor3,
+            RgbaColor basePaintColor,
+            RgbaColor textureFactor,
+            boolean paintOnTop) {
+
+        public FlatPaint(String maskPath, RgbaColor paintColor, RgbaColor textureFactor, boolean paintOnTop) {
+            this(maskPath, null, paintColor, paintColor, paintColor, paintColor, textureFactor, paintOnTop);
+        }
+
+        /** True when a palette map should be sampled to mix per-channel paint slots. */
+        public boolean usesPaletteMap() {
+            if (palettePath == null || palettePath.isEmpty()) {
+                return false;
+            }
+            RgbaColor base = basePaintColor != null ? basePaintColor : RgbaColor.WHITE;
+            return !base.equals(paintColor) || !base.equals(paintColor2) || !base.equals(paintColor3);
+        }
+    }
 
     public FlatPaint flatPaint() {
         return flatPaint;

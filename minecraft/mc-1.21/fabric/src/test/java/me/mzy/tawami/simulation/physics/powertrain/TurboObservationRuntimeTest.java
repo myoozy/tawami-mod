@@ -156,8 +156,10 @@ class TurboObservationRuntimeTest {
                 assertTrue(Double.isFinite(signedQ)&&signedQ>=-3.5&&signedQ<=45,at+" raw signed Q curve domain");
                 assertEquals(Float.floatToRawIntBits((float)target),Float.floatToRawIntBits(p.observed.powertrain.debugTurboPressureTargetPSI()),at+" published target");
                 assertEquals(Float.floatToRawIntBits((float)signedQ),Float.floatToRawIntBits(p.observed.powertrain.debugTurboSignedCurvePSI()),at+" published signed Q curve");
-                assertTrue(Double.isNaN(p.plain.powertrain.turboObservedPressureTargetPSI(0)),at+" NA-only has no pressure target");
-                assertTrue(Double.isNaN(p.plain.powertrain.turboObservedSignedCurvePSI(0)),at+" NA-only has no signed Q curve");
+                assertTrue(p.observed.powertrain.debugTurboActive(),at+" published observer active");
+                assertFalse(p.plain.powertrain.debugTurboActive(),at+" NA-only has no active turbo");
+                assertEquals(0,p.plain.powertrain.turboObservedPressureTargetPSI(0),at+" NA-only has no pressure target");
+                assertEquals(0,p.plain.powertrain.turboObservedSignedCurvePSI(0),at+" NA-only has no signed Q curve");
                 assertEquals(Float.floatToRawIntBits((float)p.observed.powertrain.turboObservedAngularVelocity(0)),Float.floatToRawIntBits(p.observed.powertrain.debugTurboAngularVelocity()),at+" published observer axis");
                 integrateBoth(p);
                 if(evidence!=null)evidence.write(csvRow(frame+1,(frame+1)*(double)DT,p.observed));
@@ -172,9 +174,9 @@ class TurboObservationRuntimeTest {
     }
     @Test void malformedAdmissionLeavesOrdinaryNAAndForcesUnchanged() {
         List<Device> devices=ordinaryOpenDevices();SoftBodyVehicle plain=build(devices,false,false),bad=build(devices,true,true);
-        assertFalse(bad.powertrain.turboObservationActive(0));assertTrue(bad.powertrain.turboObservationDiagnostic(0).contains("INVALID_INPUT"));
-        assertTrue(Float.isNaN(bad.powertrain.debugTurboPressureTargetPSI()));
-        assertTrue(Float.isNaN(bad.powertrain.debugTurboSignedCurvePSI()));
+        assertFalse(bad.powertrain.turboObservationActive(0));assertFalse(bad.powertrain.debugTurboActive());assertTrue(bad.powertrain.turboObservationDiagnostic(0).contains("INVALID_INPUT"));
+        assertEquals(0,bad.powertrain.debugTurboPressureTargetPSI());
+        assertEquals(0,bad.powertrain.debugTurboSignedCurvePSI());
         for(SoftBodyVehicle v:List.of(plain,bad)){initialEngine(v);selectForwardTwo(v);v.powertrain.setControls(.7f,0);clearForces(v);}
         plain.powertrain.solve(DT);bad.powertrain.solve(DT);assertDynamicsEqual(plain,bad,"malformed admission fallback");assertEquals(0,bad.powertrain.turboObservedSteps(0));
     }
@@ -183,11 +185,11 @@ class TurboObservationRuntimeTest {
         if(externalDct){plain.powertrain.setDualClutchChannel(0,0,2,.6);plain.powertrain.setDualClutchChannel(0,1,3,.4);observed.powertrain.setDualClutchChannel(0,0,2,.6);observed.powertrain.setDualClutchChannel(0,1,3,.4);}else{selectForwardTwo(plain);selectForwardTwo(observed);}
         for(SoftBodyVehicle v:List.of(plain,observed)){v.powertrain.setControls(.7f,0);clearForces(v);}
         plain.powertrain.solve(dt);observed.powertrain.solve(dt);assertDynamicsEqual(plain,observed,label);
-        assertFalse(observed.powertrain.turboObservationActive(0),label+" disables only the observer");assertEquals(1,observed.powertrain.turboObservedSteps(0),label+" consumes one NA owner step");
-        assertTrue(Double.isNaN(observed.powertrain.turboObservedPressureTargetPSI(0)),label+" disabled target unavailable");
-        assertTrue(Double.isNaN(observed.powertrain.turboObservedSignedCurvePSI(0)),label+" disabled signed Q unavailable");
-        assertTrue(Float.isNaN(observed.powertrain.debugTurboPressureTargetPSI()),label+" published disabled target unavailable");
-        assertTrue(Float.isNaN(observed.powertrain.debugTurboSignedCurvePSI()),label+" published disabled signed Q unavailable");
+        assertFalse(observed.powertrain.turboObservationActive(0),label+" disables only the observer");assertFalse(observed.powertrain.debugTurboActive(),label+" published observer inactive");assertEquals(1,observed.powertrain.turboObservedSteps(0),label+" consumes one NA owner step");
+        assertEquals(0,observed.powertrain.turboObservedPressureTargetPSI(0),label+" disabled target defaults to zero");
+        assertEquals(0,observed.powertrain.turboObservedSignedCurvePSI(0),label+" disabled signed Q defaults to zero");
+        assertEquals(0,observed.powertrain.debugTurboPressureTargetPSI(),label+" published disabled target defaults to zero");
+        assertEquals(0,observed.powertrain.debugTurboSignedCurvePSI(),label+" published disabled signed Q defaults to zero");
     }
     @Test void unsupportedOwnerDurationAndExternalDctDisableOnlyObserver() {
         List<Device> open=ordinaryOpenDevices();Pair duration=pair(open);assertFallbackPair(duration.plain,duration.observed,.001f,1500,false,"oversize owner dt");
@@ -386,7 +388,7 @@ class TurboObservationRuntimeTest {
         var plain=build(ordinaryOpenDevices(),false,false);initialEngine(plain);
         plain.electrics.set(ElectricSignals.THROTTLE_INPUT,1);
         plain.powertrain.reset();plain.powertrain.solve(DT,plain.electrics.snapshot());assertEquals("REQUEST",plain.powertrain.debugTurboSupplyMode());
-        assertFalse(plain.powertrain.turboObservationActive(0));assertTrue(Double.isNaN(plain.powertrain.turboObservedSignedCurvePSI(0)));
+        assertFalse(plain.powertrain.turboObservationActive(0));assertFalse(plain.powertrain.debugTurboActive());assertEquals(0,plain.powertrain.turboObservedSignedCurvePSI(0));
     }
 
     @Test void resetClearRebuildAndLegacyAddSpecsHaveNoObserverLeakage() {
@@ -398,9 +400,10 @@ class TurboObservationRuntimeTest {
         assertEquals(0,v.powertrain.debugTurboPressureTargetPSI());
         assertEquals(-3.5f,v.powertrain.debugTurboSignedCurvePSI(),0,"reset publishes raw Q at zero shaft speed");
         v.powertrain.clear();assertEquals(0,v.powertrain.driveCount());assertEquals("no turbo observer",v.powertrain.debugTurboObservation());
-        assertTrue(Float.isNaN(v.powertrain.debugTurboPressureTargetPSI()));
-        assertTrue(Float.isNaN(v.powertrain.debugTurboSignedCurvePSI()));
-        assertTrue(Double.isNaN(v.powertrain.turboObservedSignedCurvePSI(0)),"empty powertrain reports no Q curve");
+        assertFalse(v.powertrain.debugTurboActive());
+        assertEquals(0,v.powertrain.debugTurboPressureTargetPSI());
+        assertEquals(0,v.powertrain.debugTurboSignedCurvePSI());
+        assertEquals(0,v.powertrain.turboObservedSignedCurvePSI(0),"empty powertrain reports zero Q curve");
         me.mzy.tawami.assets.vehicle.PowertrainVehicleAssembler.assembleInto(v.powertrain,selectedParts(devices,true,false),Map.of());v.powertrain.finalizeSetup();assertEquals(1,v.powertrain.driveCount());assertTrue(v.powertrain.turboObservationActive(0));assertEquals(0,v.powertrain.turboObservedSteps(0));assertEquals(0,v.powertrain.turboObservedAngularVelocity(0));
         assertEquals(-3.5f,v.powertrain.debugTurboSignedCurvePSI(),0,"rebuilt observer publishes zero-axis raw Q");
         SoftBodyVehicle legacy=SplitPowertrainRuntimeTest.body();legacy.powertrain.addSpecs(devices);legacy.powertrain.finalizeSetup();assertFalse(legacy.powertrain.turboObservationActive(0));legacy.powertrain.selectGear(0,2);legacy.powertrain.setControls(.7f,0);legacy.powertrain.solve(DT);assertEquals(0,legacy.powertrain.turboObservedSteps(0));assertEquals(0,legacy.powertrain.turboObservedAngularVelocity(0));

@@ -9,6 +9,56 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CollisionBufferedSolveTest {
+    @Test
+    @org.junit.jupiter.api.parallel.ResourceLock(org.junit.jupiter.api.parallel.Resources.SYSTEM_PROPERTIES)
+    void velocityLimitIsOptIn() {
+        String key = "tawami.contactVelocityLimit";
+        String saved = System.getProperty(key);
+        try {
+            System.clearProperty(key);
+            assertTrue(new PhysicsWorld().collisionPipeline.bufferedVelocityHook == null);
+            System.setProperty(key, "true");
+            assertTrue(new PhysicsWorld().collisionPipeline.bufferedVelocityHook instanceof ContactVelocityLimiter);
+        } finally {
+            if (saved == null) System.clearProperty(key);
+            else System.setProperty(key, saved);
+        }
+    }
+
+    @Test
+    void velocityLimitPreservesCombinedMomentumAndAllPositionCorrections() {
+        ContactVelocityLimiter limit = new ContactVelocityLimiter();
+        SolveResult unmodified = null;
+        for (int pass = 0; pass < 3; pass++) {
+            SoftBodyVehicle point = pointAt(.25f,.25f,.01f);
+            SoftBodyVehicle triangle = unitTriangle();
+            point.nodes.velZ[0] = -12;
+            SoftBodyCollisionManager manager = new SoftBodyCollisionManager();
+            for (int i = 0; i < 5; i++) manager.addContact(point,0,triangle,0,1,2);
+            Fixture fixture = new Fixture(List.of(point,triangle), manager);
+            CollisionPipeline pipeline = fixture.pipeline(CollisionPipeline.SoftContactMode.BUFFERED_PARALLEL_512);
+            if (pass > 0) pipeline.bufferedVelocityHook = limit;
+            long stats = pipeline.solveSoftBodyContacts(fixture.vehicles,.0005f);
+            SolveResult observed = fixture.result(stats);
+            double momentum = 0, twiceEnergy = 0;
+            for (float v : observed.velZ) {
+                momentum += v;
+                twiceEnergy += v*v;
+            }
+            assertEquals(-12,momentum,1e-4);
+            if (pass == 0) {
+                unmodified = observed;
+                assertTrue(twiceEnergy > 144);
+            } else {
+                assertEquals(pass,limit.adjustedGroups);
+                assertTrue(twiceEnergy < 144);
+                assertArrayEquals(unmodified.posX, observed.posX, 0, "position X");
+                assertArrayEquals(unmodified.posY, observed.posY, 0, "position Y");
+                assertArrayEquals(unmodified.posZ, observed.posZ, 0, "position Z");
+            }
+        }
+    }
+
     private static final CollisionPipeline.SoftContactMode[] MODES =
             CollisionPipeline.SoftContactMode.values();
 
@@ -58,19 +108,18 @@ class CollisionBufferedSolveTest {
     }
 
     @Test
-    void defaultUsesBuffered512AndExplicitBaselineStillUsesColoring() {
+    void defaultUsesBuffered512AndRejectsUnknownSolverMode() {
         String previous = System.getProperty("tawami.collisionSolver");
         try {
             System.clearProperty("tawami.collisionSolver");
             assertEquals(CollisionPipeline.SoftContactMode.BUFFERED_PARALLEL_512,
                     CollisionPipeline.SoftContactMode.configured());
             CollisionPipeline defaultPipeline = new CollisionPipeline(new VoxelSnapshot(), new SoftBodyCollisionManager());
-            assertTrue(!defaultPipeline.requiresContactColoring());
             assertEquals(0L, defaultPipeline.solveSoftBodyContacts(List.of(), 0.0005f));
 
-            System.setProperty("tawami.collisionSolver", "baseline");
-            CollisionPipeline baseline = new CollisionPipeline(new VoxelSnapshot(), new SoftBodyCollisionManager());
-            assertTrue(baseline.requiresContactColoring(), "explicit rollback must retain the colored solver");
+            System.setProperty("tawami.collisionSolver", "unknown");
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                    CollisionPipeline.SoftContactMode::configured);
         } finally {
             if (previous == null) System.clearProperty("tawami.collisionSolver");
             else System.setProperty("tawami.collisionSolver", previous);
@@ -78,19 +127,18 @@ class CollisionBufferedSolveTest {
     }
 
     @Test
-    void denseSharedNodeAndOverflowContactsMatchColoredSolve() {
+    void denseSharedNodeContactsMatchAcrossAllBufferedModes() {
         List<SolveResult> results = new ArrayList<>();
         for (CollisionPipeline.SoftContactMode mode : MODES) {
             Fixture fixture = sharedNodeFixture(64);
-            fixture.prepare(mode);
             long stats = fixture.pipeline(mode).solveSoftBodyContacts(fixture.vehicles, 0.0005f);
             results.add(fixture.result(stats));
         }
 
         assertAllModesMatch(results);
         assertEquals(64, results.get(0).contactSides.length);
-        assertTrue(results.get(0).contactSides[SoftBodyCollisionManager.OVERFLOW_BATCH_INDEX + 1] != 0,
-                "contacts beyond the color budget must still be resolved");
+        assertTrue(results.get(0).contactSides[16] != 0,
+                "shared-node contacts must be resolved across all modes");
     }
 
     @Test
@@ -109,25 +157,15 @@ class CollisionBufferedSolveTest {
     }
 
     @Test
-    void mixedConflictGraphAndTangentialFrictionMatchColoredSolve() {
+    void mixedConflictGraphAndTangentialFrictionMatchAcrossModes() {
         List<SolveResult> results = new ArrayList<>();
         for (CollisionPipeline.SoftContactMode mode : MODES) {
             Fixture fixture = mixedConflictFixture();
-            fixture.prepare(mode);
-            if (mode == CollisionPipeline.SoftContactMode.COLORED) {
-                assertEquals(2, fixture.manager.activeBatchCount);
-                assertEquals(0, fixture.manager.batches[0][0]);
-                assertEquals(2, fixture.manager.batches[0][1]);
-                assertEquals(1, fixture.manager.batches[1][0]);
-            }
             long stats = fixture.pipeline(mode).solveSoftBodyContacts(fixture.vehicles, 0.0005f);
             results.add(fixture.result(stats));
         }
 
-        // The colored scheduler visits contacts in color order (0, 2, 1 for
-        // this conflict path), while buffered modes accumulate in contact order.
-        // A few float additions can therefore differ at this roughly metre scale.
-        assertAllModesMatch(results, 2.0e-5f);
+        assertAllModesMatch(results);
         assertTrue(Math.abs(results.get(0).velX[0]) > 0.0f || Math.abs(results.get(0).velY[0]) > 0.0f,
                 "the fixture must exercise tangential friction response");
     }
@@ -359,7 +397,6 @@ class CollisionBufferedSolveTest {
         }
 
         private void prepare(CollisionPipeline.SoftContactMode mode) {
-            if (mode == CollisionPipeline.SoftContactMode.COLORED) manager.buildAndColorBatches();
         }
 
         private CollisionPipeline pipeline(CollisionPipeline.SoftContactMode mode) {

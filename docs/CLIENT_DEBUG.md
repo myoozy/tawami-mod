@@ -12,6 +12,16 @@ Normal beams are green, permanently deformed beams yellow, and broken beams red
 (kept visible to locate failures). Damage colors are captured at the joined tick
 barrier; precompression and actuator motion alone do not count as deformation.
 
+Permanent length changes follow the vehicle's `deformLimit` and
+`deformLimitExpansion`. The latter inherits the former when omitted.
+Tawami interprets a shared factor r ≥ 1 as a range from L/r to L×r around
+the current precompression reference L. A positive compression factor below
+one directly specifies the minimum fraction of L. This compression convention
+is an approximation. Elastic motion can temporarily exceed these bounds.
+Only accepted plastic motion hardens the beam, subject to `deformLimitStress`.
+
+## Configuration
+
 Optional settings in `config/tawami.json` (restart the client after editing):
 
 ```json
@@ -49,6 +59,34 @@ The initial snapshot is part of preparation.
 Press the recording key again to save the capture in
 `tawami-traces/`. Detailed timings belong in diagnostics/captures, not the HUD.
 
+Manual F8 recordings also write four local diagnostic CSVs. Keep captures
+private and outside version control. They contain vehicle geometry and identifiers.
+Start shortly before impact and stop after the spike. Recording scans nodes
+and axial beams three times per substep, so total timings include probe cost.
+Idle play and automatic inter-vehicle traces skip these scans.
+
+* `-impact` lists the fastest node relative to mass-weighted vehicle velocity,
+  largest position correction since the preceding stage, and largest intact
+  axial length divided by its measured length at the first sample. Start
+  before deformation. The beams CSV retains the authored base ratio.
+  Stages follow integration (after
+  velocity limiting), soft contacts and terrain. Compare kinetic energy and
+  normal-beam spring energy across stages. These exclude other potential
+  energies and do not establish conservation. Each vehicle keeps 2,000
+  substeps, freezing 500 substeps after the first relative speed over 180 m/s
+  or length ratio over 2. Without a trigger the window keeps rolling.
+* `-nodes` and `-beams` contain the first threshold crossing (if any), peak
+  relative speed and peak intact stretch over the entire recording. Match
+  vehicle, peak, sequence and stage. Node positions are vehicle-local. Beam
+  indices are per family (normal, support, bounded and anisotropic). Broken
+  rows show endpoint separation only. Support separation contributes to the
+  geometric stretch peak even though supports cannot transmit tension.
+  Spring and damping are base coefficients.
+* `-vertices` estimates the deforming vertex farthest from its center node
+  per mesh at each snapshot. It uses CPU reconstruction on physics positions,
+  without render interpolation or GPU readback. Unbound meshes and rigid
+  props produce no rows. Large offsets are candidates for inspection.
+
 For intermittent overruns, start the development client with
 `gradlew.bat --offline runClient -PphysicsSpikeRecording`. The client keeps a
 rolling JFR recording (15 minutes, up to 128 MB) and saves it to
@@ -56,3 +94,14 @@ rolling JFR recording (15 minutes, up to 128 MB) and saves it to
 a spike. The `tawami.PhysicsStep` events cover preparation and worker completion
 and include barrier wait, publication, stage times, and contact counts.
 Compare the slow step and its neighbors with JVM pauses in that recording.
+
+## Experimental soft-contact velocity limiter
+
+Run `gradlew.bat --offline runClient -PcontactVelocityLimit` for one development
+session, or pass `-Dtawami.contactVelocityLimit=true` to the game JVM. Omit the
+flag to restore the default. Requires the ordinary buffered solver with delayed
+contacts disabled. The limiter scales accumulated velocity impulses together
+within each connected contact group, including vehicle-to-vehicle contacts.
+It minimizes kinetic energy along the proposed change, retaining the existing
+position correction and terrain response. This can change rebound, subsequent
+penetration and contact counts. It does not bound spring energy or node speed.

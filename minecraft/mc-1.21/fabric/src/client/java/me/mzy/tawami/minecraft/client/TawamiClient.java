@@ -50,11 +50,6 @@ public class TawamiClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 
-		if (PHYSICS_WORLD.delayedContactsEnabled()) {
-			Tawami.LOGGER.warn("Rejected delayed soft-contact stage enabled; both the original implementation and "
-					+ "geometry repairs failed in-game acceptance. Optimization stopped; use only for reproduction.");
-		}
-
 		// 加载配置文件，确定资产根列表并确保目录存在
 		TawamiConfig config = TawamiConfigManager.initialize(
 				FabricLoader.getInstance().getConfigDir(), GAME_DIR);
@@ -81,9 +76,9 @@ public class TawamiClient implements ClientModInitializer {
 			if (tintIndex != 0) {
 				return 0xFFFFFFFF;
 			}
-			RgbaColor paint = VehiclePaintColor.parse(VehicleSpawnerItem.getPaintColor(stack));
+			RgbaColor paint = VehiclePaintColor.parsePalette(VehicleSpawnerItem.getPaintColor(stack)).primary();
 			if (paint == null) {
-				return 0xFFD63A34;
+				return 0xFFFFFFFF;
 			}
 			int r = Math.max(0, Math.min(255, Math.round(paint.r() * 255.0f)));
 			int g = Math.max(0, Math.min(255, Math.round(paint.g() * 255.0f)));

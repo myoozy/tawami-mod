@@ -6,6 +6,7 @@
 		"CreativeVehicleTabMixin",
 		"SurvivalVehicleTabMixin",
 		"VehicleCameraMixin",
+		"VehicleExperienceHudMixin",
 		"VehicleKeyboardInputMixin",
 		"VehicleRiderRenderMixin",
 		"VehicleUseMixin"

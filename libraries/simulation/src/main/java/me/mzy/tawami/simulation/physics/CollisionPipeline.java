@@ -36,12 +36,17 @@ public final class CollisionPipeline {
     private final SoftContactResults contactResults;
     private final boolean honorAttachedCouplers;
     private SoftContactDiagnostics contactDiagnostics;
+    /** Optional headless experiment after buffered reduction, before velocity and position commit. */
+    interface BufferedVelocityHook {
+        void adjust(SoftBodyCollisionManager contacts, SoftContactResults results, int count);
+    }
+    BufferedVelocityHook bufferedVelocityHook;
     private boolean observeInterVehicleResponses;
     private int observedInterVehicleResponses;
     private boolean observedParallelDetection;
 
     enum SoftContactMode {
-        COLORED(0), BUFFERED_SERIAL(0), BUFFERED_PARALLEL_512(512), BUFFERED_PARALLEL_1024(1024);
+        BUFFERED_SERIAL(0), BUFFERED_PARALLEL_512(512), BUFFERED_PARALLEL_1024(1024);
 
         final int blockSize;
 
@@ -51,7 +56,6 @@ public final class CollisionPipeline {
 
         static SoftContactMode configured() {
             return switch (System.getProperty("tawami.collisionSolver", "parallel512")) {
-                case "baseline" -> COLORED;
                 case "serial" -> BUFFERED_SERIAL;
                 case "parallel512" -> BUFFERED_PARALLEL_512;
                 case "parallel1024" -> BUFFERED_PARALLEL_1024;
@@ -77,16 +81,16 @@ public final class CollisionPipeline {
         this.collisionManager = collisionManager;
         this.softContactMode = softContactMode;
         this.honorAttachedCouplers = honorAttachedCouplers;
-        this.contactResults = softContactMode == SoftContactMode.COLORED ? null : new SoftContactResults();
-    }
-
-    boolean requiresContactColoring() {
-        return softContactMode == SoftContactMode.COLORED;
+        this.contactResults = new SoftContactResults();
     }
 
     /** Configure only at a quiescent stage boundary; disabled in ordinary play. */
     void setContactDiagnostics(SoftContactDiagnostics diagnostics) {
         contactDiagnostics = diagnostics;
+    }
+
+    boolean hasContactDiagnostics() {
+        return contactDiagnostics != null;
     }
 
     void observeInterVehicleResponses(boolean enabled) {
@@ -97,44 +101,16 @@ public final class CollisionPipeline {
     boolean observedParallelDetection() { return observedParallelDetection; }
 
     /**
-     * Evaluate cached soft-body contacts batch by batch, then commit the
-     * accumulated node deltas once so every contact observes the same state.
+     * Evaluate cached soft-body contacts into per-contact slots, then reduce
+     * and commit the accumulated node deltas once so every contact observes
+     * the same start-of-substep state.
      */
     public long solveSoftBodyContacts(List<SoftBodyVehicle> activeVehicles, float dt) {
         if (honorAttachedCouplers) {
             for (SoftBodyVehicle vehicle : activeVehicles) vehicle.couplers.prepareSelfCollisionMask();
         }
         if (contactDiagnostics != null) contactDiagnostics.beginStep(collisionManager.contactCount.get());
-        if (!requiresContactColoring()) return solveBufferedContacts(activeVehicles, dt);
-        final int PARALLEL_THRESHOLD = 1024;
-        long narrowStats = 0L;
-
-        for (SoftBodyVehicle vehicle : activeVehicles) {
-            vehicle.nodes.clearCollisionDeltas();
-        }
-
-        for (int b = 0; b < collisionManager.activeBatchCount; b++) {
-            int currentBatchSize = collisionManager.batchSize[b];
-            if (currentBatchSize == 0) continue;
-
-            final int batchIndex = b;
-
-            if (!canSolveBatchInParallel(b, currentBatchSize, PARALLEL_THRESHOLD)) {
-                for (int idx = 0; idx < currentBatchSize; idx++) {
-                    int contactId = collisionManager.batches[batchIndex][idx];
-                    narrowStats += packNarrowResult(resolveSingleContact(contactId, dt));
-                }
-            } else {
-                narrowStats += IntStream.range(0, currentBatchSize).parallel().mapToLong(idx -> {
-                    int contactId = collisionManager.batches[batchIndex][idx];
-                    return packNarrowResult(resolveSingleContact(contactId, dt));
-                }).sum();
-            }
-        }
-        for (SoftBodyVehicle vehicle : activeVehicles) {
-            vehicle.nodes.applyCollisionDeltas();
-        }
-        return narrowStats;
+        return solveBufferedContacts(activeVehicles, dt);
     }
 
     private long solveBufferedContacts(List<SoftBodyVehicle> activeVehicles, float dt) {
@@ -167,6 +143,9 @@ public final class CollisionPipeline {
             if (contactResults.swept[id]) swept++;
         }
         collisionManager.sweptResolvedCount.addAndGet(swept);
+        if (bufferedVelocityHook != null && ((stats >>> NARROW_STAT_BITS) & NARROW_STAT_MASK) > 0) {
+            bufferedVelocityHook.adjust(collisionManager, contactResults, count);
+        }
         for (SoftBodyVehicle vehicle : activeVehicles) vehicle.nodes.applyCollisionDeltas();
         return stats;
     }
@@ -181,164 +160,6 @@ public final class CollisionPipeline {
         return stats;
     }
 
-    static boolean canSolveBatchInParallel(int batchIndex, int batchSize, int parallelThreshold) {
-        return batchIndex != SoftBodyCollisionManager.OVERFLOW_BATCH_INDEX
-                && batchSize >= parallelThreshold;
-    }
-
-    /** Detect only the completed historical segment. The worker owns contact state and batch slots. */
-    long prepareDelayedContacts(CollisionGeometrySnapshot snapshot, DelayedContactBatch batch,
-                                 float dt, long step) {
-        if (requiresContactColoring()) throw new IllegalStateException("Delayed prototype requires buffered mode");
-        int count = collisionManager.contactCount.get();
-        batch.beginStep(count, step);
-        batch.candidateGeneration = collisionManager.delayedCandidateGeneration;
-        if (count < 2048) return prepareDelayedRange(0, count, snapshot, batch, dt);
-        int tasks = (count + 511) / 512;
-        return IntStream.range(0, tasks).parallel().mapToLong(task -> prepareDelayedRange(
-                task * 512, Math.min(count, (task + 1) * 512), snapshot, batch, dt)).sum();
-    }
-
-    private long prepareDelayedRange(int start, int end, CollisionGeometrySnapshot snapshot,
-                                      DelayedContactBatch batch, float dt) {
-        long stats = 0;
-        for (int id = start; id < end; id++) stats += packNarrowResult(
-                resolveSingleContact(id, dt, null, snapshot, batch));
-        return stats;
-    }
-
-    /** Only previously discovered contacts are visited; there is no live all-candidate detection pass. */
-    long applyDelayedContacts(List<SoftBodyVehicle> vehicles, DelayedContactBatch batch,
-                               float dt, long step) {
-        if (requiresContactColoring()) throw new IllegalStateException("Delayed prototype requires buffered mode");
-        if (!batch.consume(step)) return 0L;
-        if (batch.candidateGeneration != collisionManager.delayedCandidateGeneration
-                || batch.count != collisionManager.contactCount.get()) {
-            throw new IllegalStateException("Candidates changed between historical detection and application");
-        }
-        collisionManager.sweptResolvedCount.set(0);
-        for (SoftBodyVehicle vehicle : vehicles) {
-            vehicle.couplers.prepareSelfCollisionMask();
-            vehicle.nodes.clearCollisionDeltas();
-        }
-        long stats = 0;
-        int swept = 0;
-        for (int id = 0; id < batch.count; id++) {
-            if (!batch.active[id]) continue;
-            SoftBodyVehicle point = collisionManager.contactNodeVeh[id], triangle = collisionManager.contactTriVeh[id];
-            int p = collisionManager.contactNodeId[id];
-            int a = collisionManager.contactTriA[id], b = collisionManager.contactTriB[id], c = collisionManager.contactTriC[id];
-            if (point.collisionResetRevision != batch.pointRevision[id]
-                    || triangle.collisionResetRevision != batch.triangleRevision[id]
-                    || p >= point.nodes.count || a >= triangle.nodes.count || b >= triangle.nodes.count || c >= triangle.nodes.count
-                    || (honorAttachedCouplers && point == triangle && point.couplers.suppressesSelfCollision(p))) {
-                batch.invalidCount++;
-                batch.active[id] = false;
-                collisionManager.clearContactState(id);
-                continue;
-            }
-            NodeContainer tn = triangle.nodes;
-            float bx = tn.posX[b] - tn.posX[a], by = tn.posY[b] - tn.posY[a], bz = tn.posZ[b] - tn.posZ[a];
-            float cx = tn.posX[c] - tn.posX[a], cy = tn.posY[c] - tn.posY[a], cz = tn.posZ[c] - tn.posZ[a];
-            float nx = by * cz - bz * cy, ny = bz * cx - bx * cz, nz = bx * cy - by * cx;
-            float lengthSq = nx * nx + ny * ny + nz * nz;
-            if (!(lengthSq >= PhysicsWorld.KINDA_SMALL_NUMBER) || !Float.isFinite(lengthSq)) {
-                batch.invalidCount++; batch.active[id] = false; collisionManager.clearContactState(id); continue;
-            }
-            float scale = batch.side[id] / (float) Math.sqrt(lengthSq);
-            nx *= scale; ny *= scale; nz *= scale;
-            // A severely turned/folded face cannot safely reuse its historical side.
-            // Drop this one active constraint; do not trigger a global live search.
-            if (nx * batch.nx[id] + ny * batch.ny[id] + nz * batch.nz[id] < 0.0f) {
-                batch.invalidCount++; batch.active[id] = false; collisionManager.clearContactState(id); continue;
-            }
-            batch.nx[id] = nx; batch.ny[id] = ny; batch.nz[id] = nz;
-
-            // Preparation found a contact on the historical segment. Internal
-            // integration and earlier contact projections can move its point
-            // tangentially, so ordinary contacts must qualify on the current
-            // finite face and impulses must act at its current projected point.
-            NodeContainer pn = point.nodes;
-            float px = (float) (point.entityX - triangle.entityX) + pn.posX[p] - tn.posX[a];
-            float py = (float) (point.entityY - triangle.entityY) + pn.posY[p] - tn.posY[a];
-            float pz = (float) (point.entityZ - triangle.entityZ) + pn.posZ[p] - tn.posZ[a];
-            float d00 = bx * bx + by * by + bz * bz;
-            float d01 = bx * cx + by * cy + bz * cz;
-            float d11 = cx * cx + cy * cy + cz * cz;
-            float denom = d00 * d11 - d01 * d01;
-            if (!(denom >= PhysicsWorld.KINDA_SMALL_NUMBER) || !Float.isFinite(denom)) {
-                batch.invalidCount++; batch.active[id] = false; collisionManager.clearContactState(id); continue;
-            }
-            // Dot products with the edges already remove the normal component.
-            float d20 = px * bx + py * by + pz * bz;
-            float d21 = px * cx + py * cy + pz * cz;
-            float invDenom = 1.0f / denom;
-            float wB = (d11 * d20 - d01 * d21) * invDenom;
-            float wC = (d00 * d21 - d01 * d20) * invDenom;
-            float wA = 1.0f - wB - wC;
-            if (!Float.isFinite(wA) || !Float.isFinite(wB) || !Float.isFinite(wC)) {
-                batch.invalidCount++; batch.active[id] = false; collisionManager.clearContactState(id); continue;
-            }
-            float tolerance = -SOFT_CONTACT_BARYCENTRIC_TOLERANCE;
-            if (wA >= tolerance && wB >= tolerance && wC >= tolerance) {
-                batch.weightA[id] = wA; batch.weightB[id] = wB; batch.weightC[id] = wC;
-            } else if (!batch.swept[id]) {
-                batch.invalidCount++; batch.active[id] = false; collisionManager.clearContactState(id); continue;
-            }
-            // A historical swept hit can leave the finite face before apply.
-            // Preserve its TOI weights as the existing CCD fallback: rejecting
-            // it would lose a proven crossing. This fallback still has the
-            // historical lever-arm limitation; do not extrapolate negative
-            // material/mass weights beyond the current triangle instead.
-            float penetration = delayedPenetration(id, batch);
-            if (!Float.isFinite(penetration)) {
-                batch.invalidCount++;
-                batch.active[id] = false;
-                collisionManager.clearContactState(id);
-                continue;
-            }
-            if (penetration <= 0.0f) { contactResults.result[id] = 1; continue; }
-            int result = resolveContactResponse(id, dt, contactResults, batch.nx[id], batch.ny[id], batch.nz[id],
-                    batch.side[id], penetration, batch.weightA[id], batch.weightB[id], batch.weightC[id], batch.swept[id]);
-            contactResults.result[id] = (byte) result;
-            stats += packNarrowResult(result);
-            if (result == 2) {
-                batch.appliedCount++;
-                if (batch.swept[id]) swept++;
-                batch.maxPush = Math.max(batch.maxPush, batch.swept[id] ? penetration : Math.min(penetration, 0.17f));
-                // Only the active contact is projected. Later contacts observe these
-                // updated positions/velocities instead of summing stale full pushes.
-                contactResults.accumulate(id, collisionManager);
-                point.nodes.applyCollisionDelta(p);
-                triangle.nodes.applyCollisionDelta(a);
-                triangle.nodes.applyCollisionDelta(b);
-                triangle.nodes.applyCollisionDelta(c);
-            }
-        }
-        collisionManager.sweptResolvedCount.addAndGet(swept);
-        if (batch.collectMetrics) {
-            for (int id = 0; id < batch.count; id++) if (batch.active[id]) {
-                batch.maxResidual = Math.max(batch.maxResidual, Math.max(0.0f, delayedPenetration(id, batch)));
-            }
-        }
-        return stats;
-    }
-
-    private float delayedPenetration(int id, DelayedContactBatch batch) {
-        SoftBodyVehicle point = collisionManager.contactNodeVeh[id], triangle = collisionManager.contactTriVeh[id];
-        int p = collisionManager.contactNodeId[id];
-        int a = collisionManager.contactTriA[id], b = collisionManager.contactTriB[id], c = collisionManager.contactTriC[id];
-        NodeContainer pn = point.nodes, tn = triangle.nodes;
-        float px = (float) (point.entityX - triangle.entityX) + pn.posX[p] - tn.posX[a]
-                - batch.weightB[id] * (tn.posX[b] - tn.posX[a]) - batch.weightC[id] * (tn.posX[c] - tn.posX[a]);
-        float py = (float) (point.entityY - triangle.entityY) + pn.posY[p] - tn.posY[a]
-                - batch.weightB[id] * (tn.posY[b] - tn.posY[a]) - batch.weightC[id] * (tn.posY[c] - tn.posY[a]);
-        float pz = (float) (point.entityZ - triangle.entityZ) + pn.posZ[p] - tn.posZ[a]
-                - batch.weightB[id] * (tn.posZ[b] - tn.posZ[a]) - batch.weightC[id] * (tn.posZ[c] - tn.posZ[a]);
-        float thickness = batch.swept[id] ? SOFT_CONTACT_THICKNESS : collisionManager.contactThickness[id];
-        return thickness - (px * batch.nx[id] + py * batch.ny[id] + pz * batch.nz[id]);
-    }
-
     private static long packNarrowResult(int result) {
         long aabbPassed = result == 1 || result == 2 ? 1L : 0L;
         long resolved = result == 2 ? 1L : 0L;
@@ -351,22 +172,12 @@ public final class CollisionPipeline {
     /**
      * Resolve one node-vs-triangle soft-body contact in triangle-local coordinates.
      */
-    private int resolveSingleContact(int contactId, float dt) {
-        return resolveSingleContact(contactId, dt, null);
-    }
-
     private int resolveSingleContact(int contactId, float dt, SoftContactResults output) {
-        return resolveSingleContact(contactId, dt, output, null, null);
-    }
-
-    private int resolveSingleContact(int contactId, float dt, SoftContactResults output,
-                                      CollisionGeometrySnapshot snapshot, DelayedContactBatch delayed) {
         SoftBodyVehicle nVeh = collisionManager.contactNodeVeh[contactId];
         int nHit = collisionManager.contactNodeId[contactId];
 
         SoftBodyVehicle tVeh = collisionManager.contactTriVeh[contactId];
-        if (honorAttachedCouplers && nVeh == tVeh && (snapshot == null
-                ? nVeh.couplers.suppressesSelfCollision(nHit) : snapshot.suppressesSelfCollision(nVeh, nHit))) {
+        if (honorAttachedCouplers && nVeh == tVeh && nVeh.couplers.suppressesSelfCollision(nHit)) {
             collisionManager.clearContactState(contactId);
             return 0;
         }
@@ -374,14 +185,11 @@ public final class CollisionPipeline {
         int nB = collisionManager.contactTriB[contactId];
         int nC = collisionManager.contactTriC[contactId];
 
-        NodeContainer nNodes = snapshot == null ? nVeh.nodes : snapshot.nodes(nVeh);
-        NodeContainer tNodes = snapshot == null ? tVeh.nodes : snapshot.nodes(tVeh);
-        float entityDeltaX = (float) (snapshot == null ? nVeh.entityX - tVeh.entityX
-                : snapshot.entityX(nVeh) - snapshot.entityX(tVeh));
-        float entityDeltaY = (float) (snapshot == null ? nVeh.entityY - tVeh.entityY
-                : snapshot.entityY(nVeh) - snapshot.entityY(tVeh));
-        float entityDeltaZ = (float) (snapshot == null ? nVeh.entityZ - tVeh.entityZ
-                : snapshot.entityZ(nVeh) - snapshot.entityZ(tVeh));
+        NodeContainer nNodes = nVeh.nodes;
+        NodeContainer tNodes = tVeh.nodes;
+        float entityDeltaX = (float) (nVeh.entityX - tVeh.entityX);
+        float entityDeltaY = (float) (nVeh.entityY - tVeh.entityY);
+        float entityDeltaZ = (float) (nVeh.entityZ - tVeh.entityZ);
 
         float ax = tNodes.posX[nA], ay = tNodes.posY[nA], az = tNodes.posZ[nA];
         float bx = tNodes.posX[nB], by = tNodes.posY[nB], bz = tNodes.posZ[nB];
@@ -395,17 +203,7 @@ public final class CollisionPipeline {
         float bax = bx - ax, bay = by - ay, baz = bz - az;
         float cax = cx - ax, cay = cy - ay, caz = cz - az;
         if (collisionManager.separationCertificateStillValid(contactId,
-                pax, pay, paz, bax, bay, baz, cax, cay, caz)
-                && (snapshot == null || collisionManager.separationCertificateStillValid(contactId,
-                entityDeltaX + nNodes.prevPosX[nHit] - tNodes.prevPosX[nA],
-                entityDeltaY + nNodes.prevPosY[nHit] - tNodes.prevPosY[nA],
-                entityDeltaZ + nNodes.prevPosZ[nHit] - tNodes.prevPosZ[nA],
-                tNodes.prevPosX[nB] - tNodes.prevPosX[nA],
-                tNodes.prevPosY[nB] - tNodes.prevPosY[nA],
-                tNodes.prevPosZ[nB] - tNodes.prevPosZ[nA],
-                tNodes.prevPosX[nC] - tNodes.prevPosX[nA],
-                tNodes.prevPosY[nC] - tNodes.prevPosY[nA],
-                tNodes.prevPosZ[nC] - tNodes.prevPosZ[nA]))) {
+                pax, pay, paz, bax, bay, baz, cax, cay, caz)) {
             return 3;
         }
 
@@ -436,8 +234,7 @@ public final class CollisionPipeline {
         float prevApz = entityDeltaZ + nNodes.prevPosZ[nHit] - prevAz;
         float prevSignedVolume = prevApx * prevNx + prevApy * prevNy + prevApz * prevNz;
         float currentSignedVolume = pax * nx + pay * ny + paz * nz;
-        float storedSide = snapshot == null ? collisionManager.contactSide(contactId)
-                : collisionManager.contactSide(contactId, snapshot.resetRevision(nVeh), snapshot.resetRevision(tVeh));
+        float storedSide = collisionManager.contactSide(contactId);
         float pushDir = storedSide != 0.0f
                 ? storedSide
                 : (prevSignedVolume != 0.0f
@@ -446,7 +243,7 @@ public final class CollisionPipeline {
         boolean crossedChosenSide = prevSignedVolume * pushDir > 0.0f
                 && currentSignedVolume * pushDir <= 0.0f;
 
-        float queryThickness = delayed == null ? SOFT_CONTACT_THICKNESS : SOFT_CONTACT_THICKNESS + 0.005f;
+        float queryThickness = SOFT_CONTACT_THICKNESS;
         float minX = Math.min(ax, Math.min(bx, cx)) - queryThickness;
         float maxX = Math.max(ax, Math.max(bx, cx)) + queryThickness;
         float minY = Math.min(ay, Math.min(by, cy)) - queryThickness;
@@ -485,7 +282,7 @@ public final class CollisionPipeline {
         // A proven crossing still returns the point to the full clearance on its original side.
         float thickness = sweptHitTime >= 0.0f ? SOFT_CONTACT_THICKNESS : collisionManager.contactThickness[contactId];
         float penetration = thickness - signedDist;
-        if (penetration <= 0.0f && (delayed == null || signedDist > thickness + 0.005f)) {
+        if (penetration <= 0.0f) {
             recordGeometricSeparation(contactId, apx, apy, apz, abx, aby, abz, acx, acy, acz);
             return 1;
         }
@@ -549,15 +346,6 @@ public final class CollisionPipeline {
             return 1;
         }
 
-        if (delayed != null) {
-            delayed.record(contactId, nx * pushDir, ny * pushDir, nz * pushDir,
-                    wA, wB, wC, pushDir, sweptHitTime >= 0.0f,
-                    snapshot.resetRevision(nVeh), snapshot.resetRevision(tVeh));
-            collisionManager.rememberContactSide(contactId, pushDir,
-                    snapshot.resetRevision(nVeh), snapshot.resetRevision(tVeh));
-            collisionManager.invalidateSeparationCertificate(contactId);
-            return 2;
-        }
         collisionManager.rememberContactSide(contactId, pushDir);
 
         float effNx = nx * pushDir, effNy = ny * pushDir, effNz = nz * pushDir;
@@ -687,28 +475,9 @@ public final class CollisionPipeline {
                     approachSpeed, jn, equivalentJn, dpX, dpY, dpZ, dvX, dvY, dvZ,
                     wA, wB, wC, swept);
         }
-        if (output != null) {
-            output.store(contactId, dpX, dpY, dpZ, dvX, dvY, dvZ,
-                    wA, wB, wC, swept);
-        } else {
-            nVeh.nodes.accumulateCollisionDelta(nHit,
-                    dpX / massNode, dpY / massNode, dpZ / massNode,
-                    dvX / massNode, dvY / massNode, dvZ / massNode);
-
-            tVeh.nodes.accumulateCollisionDelta(nA,
-                    -dpX * (wA / massA), -dpY * (wA / massA), -dpZ * (wA / massA),
-                    -dvX * (wA / massA), -dvY * (wA / massA), -dvZ * (wA / massA));
-
-            tVeh.nodes.accumulateCollisionDelta(nB,
-                    -dpX * (wB / massB), -dpY * (wB / massB), -dpZ * (wB / massB),
-                    -dvX * (wB / massB), -dvY * (wB / massB), -dvZ * (wB / massB));
-
-            tVeh.nodes.accumulateCollisionDelta(nC,
-                    -dpX * (wC / massC), -dpY * (wC / massC), -dpZ * (wC / massC),
-                    -dvX * (wC / massC), -dvY * (wC / massC), -dvZ * (wC / massC));
-        }
+        output.store(contactId, dpX, dpY, dpZ, dvX, dvY, dvZ,
+                wA, wB, wC, swept);
         collisionManager.invalidateSeparationCertificate(contactId);
-        if (output == null && swept) collisionManager.sweptResolvedCount.incrementAndGet();
         return 2;
     }
 
@@ -1045,105 +814,70 @@ public final class CollisionPipeline {
                     }
 
                     if (hitY) {
-                        // J = m * |v| * (1 + e) + m * |g| * dt
-                        double jn = nodes.mass[i] * Math.abs(nodes.velY[i]) * (1.0 + reboundCoef) + gravityImpulse;
-
-                        nodes.velY[i] *= -reboundCoef;
-                        nodes.posY[i] = oldLocalY;
-
-                        double vx = nodes.velX[i], vz = nodes.velZ[i];
-                        double vtLen = Math.sqrt(vx*vx + vz*vz);
-                        double jtReq = vtLen * nodes.mass[i];
-
-                        double velKeepRatio = 0.0;
-                        if (jtReq > 1e-8) {
-                            if (jtReq <= mu_s * jn) {
-                                nodes.velX[i] = 0.0f; nodes.velZ[i] = 0.0f;
-                            } else {
-                                double frictionImpulse = mu_k * jn;
-                                velKeepRatio = Math.max(0.0, 1.0 - (frictionImpulse / jtReq));
-                                nodes.velX[i] *= velKeepRatio;
-                                nodes.velZ[i] *= velKeepRatio;
-                            }
-                        }
-
-                        double creepX = nodes.posX[i] - oldLocalX, creepZ = nodes.posZ[i] - oldLocalZ;
-                        double creepLen = Math.sqrt(creepX*creepX + creepZ*creepZ);
-                        double posForceReq = (creepLen * nodes.mass[i]) * (invDt * invDt);
-
-                        if (posForceReq <= mu_s * (jn * invDt)) {
-                            nodes.posX[i] = oldLocalX; nodes.posZ[i] = oldLocalZ;
-                        } else {
-                            nodes.posX[i] = (float) (oldLocalX + creepX * velKeepRatio);
-                            nodes.posZ[i] = (float) (oldLocalZ + creepZ * velKeepRatio);
-                        }
+                        resolveEnvironmentAxisHit(i, nodes.mass[i],
+                                nodes.posY, nodes.velY, oldLocalY,
+                                nodes.posX, nodes.velX, oldLocalX,
+                                nodes.posZ, nodes.velZ, oldLocalZ,
+                                reboundCoef, gravityImpulse, mu_s, mu_k, invDt);
                     }
-
                     if (hitX) {
-                        double jn = nodes.mass[i] * Math.abs(nodes.velX[i]) * (1.0 + reboundCoef) + gravityImpulse;
-                        nodes.velX[i] *= -reboundCoef;
-                        nodes.posX[i] = oldLocalX;
-
-                        double vy = nodes.velY[i], vz = nodes.velZ[i];
-                        double vtLen = Math.sqrt(vy*vy + vz*vz);
-                        double jtReq = vtLen * nodes.mass[i];
-
-                        double velKeepRatio = 0.0;
-                        if (jtReq > 1e-8) {
-                            if (jtReq <= mu_s * jn) {
-                                nodes.velY[i] = 0.0f; nodes.velZ[i] = 0.0f;
-                            } else {
-                                velKeepRatio = Math.max(0.0, 1.0 - ((mu_k * jn) / jtReq));
-                                nodes.velY[i] *= velKeepRatio;
-                                nodes.velZ[i] *= velKeepRatio;
-                            }
-                        }
-
-                        double creepY = nodes.posY[i] - oldLocalY, creepZ = nodes.posZ[i] - oldLocalZ;
-                        double creepLen = Math.sqrt(creepY*creepY + creepZ*creepZ);
-                        double posForceReq = (creepLen * nodes.mass[i]) * (invDt * invDt);
-
-                        if (posForceReq <= mu_s * (jn * invDt)) {
-                            nodes.posY[i] = oldLocalY; nodes.posZ[i] = oldLocalZ;
-                        } else {
-                            nodes.posY[i] = (float) (oldLocalY + creepY * velKeepRatio);
-                            nodes.posZ[i] = (float) (oldLocalZ + creepZ * velKeepRatio);
-                        }
+                        resolveEnvironmentAxisHit(i, nodes.mass[i],
+                                nodes.posX, nodes.velX, oldLocalX,
+                                nodes.posY, nodes.velY, oldLocalY,
+                                nodes.posZ, nodes.velZ, oldLocalZ,
+                                reboundCoef, gravityImpulse, mu_s, mu_k, invDt);
                     }
-
                     if (hitZ) {
-                        double jn = nodes.mass[i] * Math.abs(nodes.velZ[i]) * (1.0 + reboundCoef) + gravityImpulse;
-                        nodes.velZ[i] *= -reboundCoef;
-                        nodes.posZ[i] = oldLocalZ;
-
-                        double vx = nodes.velX[i], vy = nodes.velY[i];
-                        double vtLen = Math.sqrt(vx*vx + vy*vy);
-                        double jtReq = vtLen * nodes.mass[i];
-
-                        double velKeepRatio = 0.0;
-                        if (jtReq > 1e-8) {
-                            if (jtReq <= mu_s * jn) {
-                                nodes.velX[i] = 0.0f; nodes.velY[i] = 0.0f;
-                            } else {
-                                velKeepRatio = Math.max(0.0, 1.0 - ((mu_k * jn) / jtReq));
-                                nodes.velX[i] *= velKeepRatio;
-                                nodes.velY[i] *= velKeepRatio;
-                            }
-                        }
-
-                        double creepX = nodes.posX[i] - oldLocalX, creepY = nodes.posY[i] - oldLocalY;
-                        double creepLen = Math.sqrt(creepX*creepX + creepY*creepY);
-                        double posForceReq = (creepLen * nodes.mass[i]) * (invDt * invDt);
-
-                        if (posForceReq <= mu_s * (jn * invDt)) {
-                            nodes.posX[i] = oldLocalX; nodes.posY[i] = oldLocalY;
-                        } else {
-                            nodes.posX[i] = (float) (oldLocalX + creepX * velKeepRatio);
-                            nodes.posY[i] = (float) (oldLocalY + creepY * velKeepRatio);
-                        }
+                        resolveEnvironmentAxisHit(i, nodes.mass[i],
+                                nodes.posZ, nodes.velZ, oldLocalZ,
+                                nodes.posX, nodes.velX, oldLocalX,
+                                nodes.posY, nodes.velY, oldLocalY,
+                                reboundCoef, gravityImpulse, mu_s, mu_k, invDt);
                     }
                 }
             }
+        }
+    }
+
+    private static void resolveEnvironmentAxisHit(
+            int node, float mass,
+            float[] normalPos, float[] normalVel, float oldNormalPos,
+            float[] tangentPos1, float[] tangentVel1, float oldTangentPos1,
+            float[] tangentPos2, float[] tangentVel2, float oldTangentPos2,
+            double reboundCoef, double gravityImpulse,
+            double muS, double muK, double invDt) {
+        // J = m * |v| * (1 + e) + m * |g| * dt
+        double jn = mass * Math.abs(normalVel[node]) * (1.0 + reboundCoef) + gravityImpulse;
+        normalVel[node] *= -reboundCoef;
+        normalPos[node] = oldNormalPos;
+
+        double vt1 = tangentVel1[node], vt2 = tangentVel2[node];
+        double vtLen = Math.sqrt(vt1 * vt1 + vt2 * vt2);
+        double jtReq = vtLen * mass;
+
+        double velKeepRatio = 0.0;
+        if (jtReq > 1e-8) {
+            if (jtReq <= muS * jn) {
+                tangentVel1[node] = 0.0f;
+                tangentVel2[node] = 0.0f;
+            } else {
+                velKeepRatio = Math.max(0.0, 1.0 - ((muK * jn) / jtReq));
+                tangentVel1[node] *= velKeepRatio;
+                tangentVel2[node] *= velKeepRatio;
+            }
+        }
+
+        double creep1 = tangentPos1[node] - oldTangentPos1;
+        double creep2 = tangentPos2[node] - oldTangentPos2;
+        double creepLen = Math.sqrt(creep1 * creep1 + creep2 * creep2);
+        double posForceReq = (creepLen * mass) * (invDt * invDt);
+
+        if (posForceReq <= muS * (jn * invDt)) {
+            tangentPos1[node] = oldTangentPos1;
+            tangentPos2[node] = oldTangentPos2;
+        } else {
+            tangentPos1[node] = (float) (oldTangentPos1 + creep1 * velKeepRatio);
+            tangentPos2[node] = (float) (oldTangentPos2 + creep2 * velKeepRatio);
         }
     }
 }

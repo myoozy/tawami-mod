@@ -14,6 +14,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class PhysicsEventTraceTest {
     @Test
+    void headlessHookVisitsJoinedStagesInOrderWithoutEnablingTrace() {
+        PhysicsWorld world = new PhysicsWorld();
+        var stages = new java.util.ArrayList<Integer>();
+        world.stageHook = (vehicles, stage) -> stages.add(stage);
+        runStep(world);
+        world.stageHook = null;
+        runStep(world);
+        assertEquals(java.util.List.of(0, 1, 2), stages);
+        assertTrue(!world.detailedTimingsEnabled());
+    }
+
+    @Test
     void manualCaptureRunsUntilStoppedAndRetainsNewestSamples() {
         PhysicsEventTrace trace = new PhysicsEventTrace(4);
         trace.configure(true);

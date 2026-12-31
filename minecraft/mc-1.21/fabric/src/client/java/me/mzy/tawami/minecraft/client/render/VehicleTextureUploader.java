@@ -86,14 +86,16 @@ public final class VehicleTextureUploader {
     private static final class ComposedKey {
         final TextureResource diffuse;
         final TextureResource opacity;
+        final TextureResource palette;
         /** Part of the key: the same pair composes differently for a premultiplied blend. */
         final boolean premultiplied;
         final MaterialRenderPlan.FlatPaint paint;
 
-        ComposedKey(TextureResource diffuse, TextureResource opacity, boolean premultiplied,
-                    MaterialRenderPlan.FlatPaint paint) {
+        ComposedKey(TextureResource diffuse, TextureResource opacity, TextureResource palette,
+                    boolean premultiplied, MaterialRenderPlan.FlatPaint paint) {
             this.diffuse = diffuse;
             this.opacity = opacity;
+            this.palette = palette;
             this.premultiplied = premultiplied;
             this.paint = paint;
         }
@@ -109,12 +111,13 @@ public final class VehicleTextureUploader {
             return premultiplied == that.premultiplied
                     && java.util.Objects.equals(paint, that.paint)
                     && java.util.Objects.equals(diffuse, that.diffuse)
-                    && java.util.Objects.equals(opacity, that.opacity);
+                    && java.util.Objects.equals(opacity, that.opacity)
+                    && java.util.Objects.equals(palette, that.palette);
         }
 
         @Override
         public int hashCode() {
-            return java.util.Objects.hash(diffuse, opacity, premultiplied, paint);
+            return java.util.Objects.hash(diffuse, opacity, palette, premultiplied, paint);
         }
     }
 
@@ -251,21 +254,26 @@ public final class VehicleTextureUploader {
      */
     public int getOrUploadComposed(TextureResource diffuse, TextureResource opacity, String namespace,
                                    boolean premultiplied) {
-        return getOrUploadComposed(diffuse, opacity, namespace, premultiplied, null);
+        return getOrUploadComposed(diffuse, opacity, null, namespace, premultiplied, null);
     }
 
     public int getOrUploadPaint(TextureResource diffuse, TextureResource mask, String namespace,
                                 MaterialRenderPlan.FlatPaint paint) {
-        return getOrUploadComposed(diffuse, mask, namespace, false, paint);
+        return getOrUploadPaint(diffuse, mask, null, namespace, paint);
     }
 
-    private int getOrUploadComposed(TextureResource diffuse, TextureResource opacity, String namespace,
-                                    boolean premultiplied, MaterialRenderPlan.FlatPaint paint) {
+    public int getOrUploadPaint(TextureResource diffuse, TextureResource mask, TextureResource palette,
+                                String namespace, MaterialRenderPlan.FlatPaint paint) {
+        return getOrUploadComposed(diffuse, mask, palette, namespace, false, paint);
+    }
+
+    private int getOrUploadComposed(TextureResource diffuse, TextureResource opacity, TextureResource palette,
+                                    String namespace, boolean premultiplied, MaterialRenderPlan.FlatPaint paint) {
         RenderSystem.assertOnRenderThread();
         if (opacity == null) {
             return diffuse == null ? getWhiteTexture() : getOrUpload(diffuse, namespace);
         }
-        ComposedKey key = new ComposedKey(diffuse, opacity, premultiplied, paint);
+        ComposedKey key = new ComposedKey(diffuse, opacity, palette, premultiplied, paint);
         Entry entry = composedTextures.get(key);
         if (entry != null) {
             return entry.textureId;
@@ -276,7 +284,7 @@ public final class VehicleTextureUploader {
         try {
             long decodeStart = LoadTiming.start();
             DecodedImage image = paint != null
-                    ? MaterialLibrary.composeFlatPaint(diffuse, opacity, namespace, paint)
+                    ? MaterialLibrary.composeFlatPaint(diffuse, opacity, palette, namespace, paint)
                     : diffuse == null
                     ? MaterialLibrary.composeWhiteWithOpacity(opacity, namespace, premultiplied)
                     : MaterialLibrary.composeDiffuseAndOpacity(diffuse, opacity, namespace, premultiplied);
@@ -290,7 +298,8 @@ public final class VehicleTextureUploader {
                     + (diffuse == null ? opacity.describe() : diffuse.describe()), uploadStart);
             String diffOwn = MaterialLibrary.resolveTextureOwnership(diffuse, namespace);
             String opOwn = MaterialLibrary.resolveTextureOwnership(opacity, namespace);
-            String ownership = diffOwn != null ? diffOwn : opOwn;
+            String palOwn = MaterialLibrary.resolveTextureOwnership(palette, namespace);
+            String ownership = diffOwn != null ? diffOwn : (opOwn != null ? opOwn : palOwn);
             composedTextures.put(key, new Entry(textureId, ownership));
             if (ownership != null) {
                 byComposedNamespace.computeIfAbsent(ownership, k -> new HashSet<>()).add(key);
@@ -555,7 +564,9 @@ public final class VehicleTextureUploader {
         failedComposedTextures.add(key);
         String diffuseOwnership = MaterialLibrary.resolveTextureOwnership(key.diffuse, namespace);
         String opacityOwnership = MaterialLibrary.resolveTextureOwnership(key.opacity, namespace);
-        String ownership = diffuseOwnership != null ? diffuseOwnership : opacityOwnership;
+        String paletteOwnership = MaterialLibrary.resolveTextureOwnership(key.palette, namespace);
+        String ownership = diffuseOwnership != null ? diffuseOwnership
+                : (opacityOwnership != null ? opacityOwnership : paletteOwnership);
         if (ownership != null) {
             failedComposedByNamespace.computeIfAbsent(ownership, ignored -> new HashSet<>()).add(key);
         }

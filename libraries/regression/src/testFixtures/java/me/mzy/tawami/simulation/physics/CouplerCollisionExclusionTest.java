@@ -61,7 +61,6 @@ class CouplerCollisionExclusionTest {
             set(other.nodes, 2, 0, 1, 0, 1000);
             s.manager.clearContacts();
             s.manager.addContact(s.vehicle, 0, other, 0, 1, 2);
-            if (mode == CollisionPipeline.SoftContactMode.COLORED) s.manager.buildAndColorBatches();
             assertResolved(s.pipeline.solveSoftBodyContacts(List.of(s.vehicle, other), DT));
             assertTrue(s.vehicle.nodes.posZ[0] > 0.01f);
         }
@@ -89,7 +88,6 @@ class CouplerCollisionExclusionTest {
             assertEquals(CouplerContainer.ATTACHED, couplers.state[1]);
             s.manager.addContact(vehicle, 1, vehicle, 2, 3, 4);
             s.manager.addContact(vehicle, 5, vehicle, 2, 3, 4);
-            if (mode == CollisionPipeline.SoftContactMode.COLORED) s.manager.buildAndColorBatches();
             assertEquals(0L, s.pipeline.solveSoftBodyContacts(List.of(vehicle), DT));
 
             assertTrue(couplers.toggleLatchGroup("second"));
@@ -118,7 +116,6 @@ class CouplerCollisionExclusionTest {
                 if (i % 2 == 0) s.manager.addContact(s.vehicle, 0, s.vehicle, 2, 3, 4);
                 else s.manager.addContact(s.vehicle, 0, other, 0, 1, 2);
             }
-            if (mode == CollisionPipeline.SoftContactMode.COLORED) s.manager.buildAndColorBatches();
             long stats = s.pipeline.solveSoftBodyContacts(List.of(s.vehicle, other), DT);
             assertEquals(1050L, (stats >>> CollisionPipeline.NARROW_STAT_BITS) & CollisionPipeline.NARROW_STAT_MASK);
             assertEquals(0.0f, s.manager.contactSide(0));
@@ -140,7 +137,6 @@ class CouplerCollisionExclusionTest {
         assertEquals(CouplerContainer.ATTACHED, v.couplers.state[0]);
         SoftBodyCollisionManager manager = new SoftBodyCollisionManager();
         manager.addContact(v, point, v, 2, 3, 4);
-        if (mode == CollisionPipeline.SoftContactMode.COLORED) manager.buildAndColorBatches();
         return new Scene(v, manager, new CollisionPipeline(new VoxelSnapshot(), manager, mode));
     }
 
