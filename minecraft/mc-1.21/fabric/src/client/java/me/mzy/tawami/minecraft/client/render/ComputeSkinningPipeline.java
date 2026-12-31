@@ -1,5 +1,6 @@
 package me.mzy.tawami.minecraft.client.render;
 
+import me.mzy.tawami.visuals.render.SkinningVertexLayout;
 import me.mzy.tawami.visuals.render.TransformFeedbackShaderLoader;
 import com.mojang.blaze3d.systems.RenderSystem;
 import me.mzy.tawami.minecraft.Tawami;
@@ -180,8 +181,6 @@ public class ComputeSkinningPipeline {
         return viewPos.z;
     }
 
-    private static final int RIG_VERTEX_STRIDE_BYTES = 13 * Float.BYTES;
-    private static final int DIRECT_RIG_VERTEX_STRIDE_BYTES = 15 * Float.BYTES;
     private static final int TEXTURE_UNIT_NODES = 0;
     static final int DIRECT_NODE_TEXTURE_WIDTH = 256;
     private static final int DIRECT_UNIT_DIFFUSE = 0;
@@ -191,6 +190,7 @@ public class ComputeSkinningPipeline {
     private VertexBuffer mcVbo;
     private int customPosNormVbo = -1;
     private int rigVbo = -1;
+    private int staticUvVbo = -1;
 
     private int nodeBuffer = -1;
     private int nodeTexture = -1;
@@ -314,13 +314,14 @@ public class ComputeSkinningPipeline {
 
     private void initTransformFeedbackPath(FlexbodyContainer flex) throws IOException {
         validateCapabilities();
-        Math.multiplyExact(totalVertices, RIG_VERTEX_STRIDE_BYTES);
+        SkinningVertexLayout.RIG_INPUT.bufferSizeBytesExact(totalVertices);
+        SkinningVertexLayout.TRANSFORM_OUTPUT.bufferSizeBytesExact(totalVertices);
         Math.multiplyExact(maxNodeCount, 16);
         transformProgramId = TransformFeedbackShaderLoader.compile(
                 loadShaderSource("/assets/tawami/shaders/softbody_transform.vsh"));
         configureSamplerUnits();
         transformVao = GL30.glGenVertexArrays();
-        createRigVertexBuffer(flex);
+        createRigVertexBuffer(flex, transformVao, transformProgramId);
         createNodeStream();
         createMinecraftVertexBuffer(flex);
         createOutputBufferAndConfigureVertexArray();
@@ -328,7 +329,8 @@ public class ComputeSkinningPipeline {
 
     private void initDirectDrawPath(FlexbodyContainer flex) throws IOException {
         validateDirectCapabilities();
-        Math.multiplyExact(totalVertices, DIRECT_RIG_VERTEX_STRIDE_BYTES);
+        SkinningVertexLayout.RIG_INPUT.bufferSizeBytesExact(totalVertices);
+        SkinningVertexLayout.STATIC_UV.bufferSizeBytesExact(totalVertices);
         int rows = directNodeTextureHeight(maxNodeCount);
         Math.multiplyExact(Math.multiplyExact(DIRECT_NODE_TEXTURE_WIDTH, rows), 16);
 
@@ -346,7 +348,9 @@ public class ComputeSkinningPipeline {
         indexSizeBytes = indexType.size;
 
         directVao = GL30.glGenVertexArrays();
-        createDirectRigAndIndexBuffers(flex, indices);
+        createRigVertexBuffer(flex, directVao, directProgramId);
+        createStaticUvBuffer(flex);
+        createDirectBuffersOnVao(indices);
         createNodeTexture2D(rows);
     }
 
@@ -482,14 +486,6 @@ public class ComputeSkinningPipeline {
         return location;
     }
 
-    private int requireAttribLocation(int programId, String name) {
-        int location = GL20.glGetAttribLocation(programId, name);
-        if (location < 0) {
-            throw new IllegalStateException("Missing GPU skinning vertex attribute " + name);
-        }
-        return location;
-    }
-
     private void configureSamplerUnits() {
         int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         try {
@@ -508,10 +504,6 @@ public class ComputeSkinningPipeline {
         GL20.glUniform1i(location, textureUnit);
     }
 
-    private int requireAttribLocation(String name) {
-        return requireAttribLocation(transformProgramId, name);
-    }
-
     private void requireNode(int index) {
         // Shader converts float indices with int(value + 0.5).
         if (index < 0 || index >= maxNodeCount || index >= (1 << 23)) {
@@ -520,15 +512,10 @@ public class ComputeSkinningPipeline {
         requiredNodes = Math.max(requiredNodes, index + 1);
     }
 
-    private void createRigVertexBuffer(FlexbodyContainer flex) {
-        int weightsLocation = requireAttribLocation("aRigWeights");
-        int normalsLocation = requireAttribLocation("aRigNormals");
-        int offsetsLocation = requireAttribLocation("aRigOffsets");
-        int vzLocation = requireAttribLocation("aRigVz");
-
+    private void createRigVertexBuffer(FlexbodyContainer flex, int targetVao, int programId) {
         ByteBuffer rigData = null;
         try {
-            rigData = MemoryUtil.memAlloc(Math.multiplyExact(totalVertices, RIG_VERTEX_STRIDE_BYTES));
+            rigData = MemoryUtil.memAlloc(SkinningVertexLayout.RIG_INPUT.bufferSizeBytesExact(totalVertices));
             for (int i = 0; i < totalVertices; i++) {
                 boolean usesDeformBasis = flex.vUseCrossZ[i] || flex.vVzNode[i] >= 0;
                 requireNode(flex.vCenterNode[i]);
@@ -557,23 +544,34 @@ public class ComputeSkinningPipeline {
             rigData.flip();
 
             rigVbo = GL15.glGenBuffers();
-            GL30.glBindVertexArray(transformVao);
+            GL30.glBindVertexArray(targetVao);
             GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, rigVbo);
             GL15.glBufferData(GL15.GL_ARRAY_BUFFER, rigData, GL15.GL_STATIC_DRAW);
-
-            GL20.glEnableVertexAttribArray(weightsLocation);
-            GL20.glVertexAttribPointer(weightsLocation, 4, GL11.GL_FLOAT, false, RIG_VERTEX_STRIDE_BYTES, 0L);
-            GL20.glEnableVertexAttribArray(normalsLocation);
-            GL20.glVertexAttribPointer(normalsLocation, 4, GL11.GL_FLOAT, false, RIG_VERTEX_STRIDE_BYTES, 16L);
-            GL20.glEnableVertexAttribArray(offsetsLocation);
-            GL20.glVertexAttribPointer(offsetsLocation, 4, GL11.GL_FLOAT, false, RIG_VERTEX_STRIDE_BYTES, 32L);
-            GL20.glEnableVertexAttribArray(vzLocation);
-            GL20.glVertexAttribPointer(vzLocation, 1, GL11.GL_FLOAT, false, RIG_VERTEX_STRIDE_BYTES, 48L);
+            SkinningVertexLayout.RIG_INPUT.bindAllToProgram(programId);
 
             GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
             GL30.glBindVertexArray(0);
         } finally {
             MemoryUtil.memFree(rigData);
+        }
+    }
+
+    private void createStaticUvBuffer(FlexbodyContainer flex) {
+        ByteBuffer uvData = null;
+        try {
+            uvData = MemoryUtil.memAlloc(SkinningVertexLayout.STATIC_UV.bufferSizeBytesExact(totalVertices));
+            for (int i = 0; i < totalVertices; i++) {
+                uvData.putFloat(flex.uvU[i]);
+                uvData.putFloat(flex.uvV[i]);
+            }
+            uvData.flip();
+
+            staticUvVbo = GL15.glGenBuffers();
+            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, staticUvVbo);
+            GL15.glBufferData(GL15.GL_ARRAY_BUFFER, uvData, GL15.GL_STATIC_DRAW);
+            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+        } finally {
+            MemoryUtil.memFree(uvData);
         }
     }
 
@@ -592,46 +590,9 @@ public class ComputeSkinningPipeline {
         GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, 0);
     }
 
-    private void createDirectRigAndIndexBuffers(FlexbodyContainer flex, int[] indices) {
-        int weightsLocation = requireAttribLocation(directProgramId, "aRigWeights");
-        int normalsLocation = requireAttribLocation(directProgramId, "aRigNormals");
-        int offsetsLocation = requireAttribLocation(directProgramId, "aRigOffsets");
-        int vzLocation = requireAttribLocation(directProgramId, "aRigVz");
-        int uvLocation = requireAttribLocation(directProgramId, "aUv0");
-
-        ByteBuffer rigData = null;
+    private void createDirectBuffersOnVao(int[] indices) {
         ByteBuffer indexData = null;
         try {
-            rigData = MemoryUtil.memAlloc(Math.multiplyExact(totalVertices, DIRECT_RIG_VERTEX_STRIDE_BYTES));
-            for (int i = 0; i < totalVertices; i++) {
-                boolean usesDeformBasis = flex.vUseCrossZ[i] || flex.vVzNode[i] >= 0;
-                requireNode(flex.vCenterNode[i]);
-                if (usesDeformBasis) {
-                    requireNode(flex.vVxNode[i]);
-                    requireNode(flex.vVyNode[i]);
-                    if (flex.vVzNode[i] >= 0) requireNode(flex.vVzNode[i]);
-                }
-                rigData.putFloat(flex.vWeightX[i]);
-                rigData.putFloat(flex.vWeightY[i]);
-                rigData.putFloat(flex.vWeightZ[i]);
-                rigData.putFloat(flex.vCenterNode[i]);
-
-                rigData.putFloat(flex.vNormWeightX[i]);
-                rigData.putFloat(flex.vNormWeightY[i]);
-                rigData.putFloat(flex.vNormWeightZ[i]);
-                rigData.putFloat(usesDeformBasis ? flex.vVxNode[i] : -1.0f);
-
-                rigData.putFloat(usesDeformBasis ? flex.vRestCrossLength[i] : flex.skinnedPosX[i]);
-                rigData.putFloat(usesDeformBasis ? 0.0f : flex.skinnedPosY[i]);
-                rigData.putFloat(usesDeformBasis ? 0.0f : flex.skinnedPosZ[i]);
-                rigData.putFloat(usesDeformBasis ? flex.vVyNode[i] : -1.0f);
-
-                rigData.putFloat(flex.vVzNode[i]);
-                rigData.putFloat(flex.uvU[i]);
-                rigData.putFloat(flex.uvV[i]);
-            }
-            rigData.flip();
-
             int bytesPerIndex = indexType == VertexFormat.IndexType.SHORT ? Short.BYTES : Integer.BYTES;
             indexData = MemoryUtil.memAlloc(Math.multiplyExact(indices.length, bytesPerIndex));
             if (indexType == VertexFormat.IndexType.SHORT) {
@@ -645,23 +606,11 @@ public class ComputeSkinningPipeline {
             }
             indexData.flip();
 
-            rigVbo = GL15.glGenBuffers();
             directEbo = GL15.glGenBuffers();
             skinEbo = directEbo;
             GL30.glBindVertexArray(directVao);
-            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, rigVbo);
-            GL15.glBufferData(GL15.GL_ARRAY_BUFFER, rigData, GL15.GL_STATIC_DRAW);
-
-            GL20.glEnableVertexAttribArray(weightsLocation);
-            GL20.glVertexAttribPointer(weightsLocation, 4, GL11.GL_FLOAT, false, DIRECT_RIG_VERTEX_STRIDE_BYTES, 0L);
-            GL20.glEnableVertexAttribArray(normalsLocation);
-            GL20.glVertexAttribPointer(normalsLocation, 4, GL11.GL_FLOAT, false, DIRECT_RIG_VERTEX_STRIDE_BYTES, 16L);
-            GL20.glEnableVertexAttribArray(offsetsLocation);
-            GL20.glVertexAttribPointer(offsetsLocation, 4, GL11.GL_FLOAT, false, DIRECT_RIG_VERTEX_STRIDE_BYTES, 32L);
-            GL20.glEnableVertexAttribArray(vzLocation);
-            GL20.glVertexAttribPointer(vzLocation, 1, GL11.GL_FLOAT, false, DIRECT_RIG_VERTEX_STRIDE_BYTES, 48L);
-            GL20.glEnableVertexAttribArray(uvLocation);
-            GL20.glVertexAttribPointer(uvLocation, 2, GL11.GL_FLOAT, false, DIRECT_RIG_VERTEX_STRIDE_BYTES, 52L);
+            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, staticUvVbo);
+            SkinningVertexLayout.STATIC_UV.bindAllToProgram(directProgramId);
 
             GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, directEbo);
             GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, indexData, GL15.GL_STATIC_DRAW);
@@ -670,7 +619,6 @@ public class ComputeSkinningPipeline {
             GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
             GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, 0);
         } finally {
-            MemoryUtil.memFree(rigData);
             MemoryUtil.memFree(indexData);
         }
     }
@@ -856,7 +804,11 @@ public class ComputeSkinningPipeline {
     private void createOutputBufferAndConfigureVertexArray() {
         customPosNormVbo = GL15.glGenBuffers();
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, customPosNormVbo);
-        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, (long) totalVertices * 6 * Float.BYTES, GL15.GL_STREAM_DRAW);
+        GL15.glBufferData(
+                GL15.GL_ARRAY_BUFFER,
+                SkinningVertexLayout.TRANSFORM_OUTPUT.bufferSizeBytesLong(totalVertices),
+                GL15.GL_STREAM_DRAW
+        );
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
 
         VertexFormat format = VertexFormats.POSITION_COLOR_TEXTURE_OVERLAY_LIGHT_NORMAL;
@@ -868,10 +820,8 @@ public class ComputeSkinningPipeline {
         // installed once rather than mutating and restoring them on every draw.
         mcVbo.bind();
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, customPosNormVbo);
-        GL20.glEnableVertexAttribArray(positionIndex);
-        GL20.glVertexAttribPointer(positionIndex, 3, GL11.GL_FLOAT, false, 24, 0L);
-        GL20.glEnableVertexAttribArray(normalIndex);
-        GL20.glVertexAttribPointer(normalIndex, 3, GL11.GL_FLOAT, false, 24, 12L);
+        SkinningVertexLayout.TRANSFORM_OUTPUT.bindAttribute(positionIndex, SkinningVertexLayout.VARYING_POSITION);
+        SkinningVertexLayout.TRANSFORM_OUTPUT.bindAttribute(normalIndex, SkinningVertexLayout.VARYING_NORMAL);
         GL20.glDisableVertexAttribArray(lightAttributeIndex);
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
         VertexBuffer.unbind();
@@ -1341,6 +1291,10 @@ public class ComputeSkinningPipeline {
         if (rigVbo != -1) {
             GL15.glDeleteBuffers(rigVbo);
             rigVbo = -1;
+        }
+        if (staticUvVbo != -1) {
+            GL15.glDeleteBuffers(staticUvVbo);
+            staticUvVbo = -1;
         }
 
         if (nodeTexture != -1) {
