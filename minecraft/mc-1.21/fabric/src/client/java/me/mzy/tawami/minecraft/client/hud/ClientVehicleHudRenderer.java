@@ -1,5 +1,6 @@
 package me.mzy.tawami.minecraft.client.hud;
 
+import java.util.Locale;
 import me.mzy.tawami.minecraft.client.ClientVehicleManager;
 import me.mzy.tawami.simulation.physics.SoftBodyVehicle;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
@@ -9,13 +10,13 @@ import net.minecraft.text.Text;
 
 /**
  * Minimal vehicle HUD replacing the vanilla experience bar with a symmetrical
- * inward-converging RPM shift-light strip, a bracketed gear indicator above,
- * and wheel-speed km/h inside the center cutout.
+ * inward-converging RPM shift-light strip, an inline bracketed gear indicator in
+ * the center cutout, and centered speed (plus optional boost pressure) above.
  */
 public final class ClientVehicleHudRenderer {
     private static final int BAR_WIDTH = 182;
     private static final int BAR_HEIGHT = 5;
-    private static final int CENTER_GAP = 28;
+    private static final int CENTER_GAP = 24;
     private static final int WING_WIDTH = (BAR_WIDTH - CENTER_GAP) / 2;
     private static final int SEGMENTS_PER_WING = 15;
     private static final int SEGMENT_STEP = 5;
@@ -33,12 +34,16 @@ public final class ClientVehicleHudRenderer {
     private static final int TEXT_WHITE = 0xFFFFFFFF;
     private static final int TEXT_AMBER = 0xFFF2C94C;
     private static final int TEXT_RED = 0xFFFF5555;
+    private static final int TEXT_MUTED = 0xFFAAAAAA;
+    private static final int TEXT_BOOST = 0xFF7CE8FF;
 
     private static final double RPM_SMOOTH_RATE = 18.0;
     private static final float MPS_TO_KMH = 3.6f;
+    private static final float PSI_TO_BAR = 0.0689476f;
 
     private record HudState(int vehicleId, float engineRpm, float maxRpm, float wheelSpeedMps,
-                            boolean limiting, String gear, String shiftMode, int fallbackCount) {}
+                            boolean limiting, String gear, String shiftMode,
+                            boolean boostActive, float boostPsi, int fallbackCount) {}
 
     private static volatile HudState state;
     private static double physicsTotalMs;
@@ -71,6 +76,11 @@ public final class ClientVehicleHudRenderer {
             state = null;
             return;
         }
+        boolean turboActive = vehicle.powertrain.debugTurboActive();
+        boolean scActive = vehicle.powertrain.debugSuperchargerActive();
+        boolean boostActive = turboActive || scActive;
+        float boostPsi = turboActive ? vehicle.powertrain.debugTurboPressurePSI()
+                : (scActive ? vehicle.powertrain.debugSuperchargerPressurePSI() : 0.0f);
         state = new HudState(vehicleId,
                 vehicle.powertrain.debugEngineRPM(),
                 vehicle.powertrain.debugMaxRPM(),
@@ -78,6 +88,8 @@ public final class ClientVehicleHudRenderer {
                 vehicle.powertrain.debugEngineLimiting(),
                 vehicle.powertrain.debugCurrentGearName(),
                 vehicle.powertrain.drivingShiftDisplay(),
+                boostActive,
+                boostPsi,
                 vehicle.powertrain.fallbackCount());
     }
 
@@ -148,29 +160,54 @@ public final class ClientVehicleHudRenderer {
             float fraction = (i + 1) / (float) SEGMENTS_PER_WING;
             int color = i < litSegments ? segmentColor(fraction, flash) : SEGMENT_OFF_COLOR;
 
-            // Converge inward: index 0 is on the outer edge, index N-1 is next to the speed bezel.
-            int leftSegX = barX + 1 + i * SEGMENT_STEP;
-            int rightSegX = barX + BAR_WIDTH - 1 - i * SEGMENT_STEP - SEGMENT_LIT_WIDTH;
+            // Converge inward: index 0 is on the outer edge, index N-1 is next to the gear bezel.
+            int leftSegX = barX + 2 + i * SEGMENT_STEP;
+            int rightSegX = barX + BAR_WIDTH - 2 - i * SEGMENT_STEP - SEGMENT_LIT_WIDTH;
             ctx.fill(leftSegX, barY + 1, leftSegX + SEGMENT_LIT_WIDTH, barY + BAR_HEIGHT - 1, color);
             ctx.fill(rightSegX, barY + 1, rightSegX + SEGMENT_LIT_WIDTH, barY + BAR_HEIGHT - 1, color);
         }
 
-        // Center speed bezel inside the cutout between both wings.
-        ctx.fill(leftWingEnd - 1, barY - 2, rightWingStart + 1, barY + BAR_HEIGHT + 1, BEZEL_BORDER_COLOR);
-        ctx.fill(leftWingEnd, barY - 1, rightWingStart, barY + BAR_HEIGHT, BEZEL_FILL_COLOR);
-        String speedText = Integer.toString(Math.round(Math.abs(snapshot.wheelSpeedMps()) * MPS_TO_KMH));
-        int speedWidth = client.textRenderer.getWidth(speedText);
-        ctx.drawTextWithShadow(client.textRenderer, speedText,
-                centerX - speedWidth / 2, barY - 1, TEXT_WHITE);
-
-        // Bracketed gear indicator directly above the center cutout (in the hearts/hunger gap).
+        // Inline bracketed gear bezel inside the center cutout between both RPM wings.
         String gearLabel = "[" + (snapshot.gear() == null || snapshot.gear().isEmpty() ? "N" : snapshot.gear()) + "]";
         int gearWidth = client.textRenderer.getWidth(gearLabel);
-        int gearX = centerX - gearWidth / 2;
-        int gearY = barY - 12;
         int gearColor = flash ? TEXT_RED : (rpmRatio >= 0.82f ? TEXT_AMBER : TEXT_WHITE);
-        ctx.fill(gearX - 2, gearY - 1, gearX + gearWidth + 2, gearY + 9, BEZEL_FILL_COLOR);
-        ctx.drawTextWithShadow(client.textRenderer, gearLabel, gearX, gearY, gearColor);
+        ctx.fill(leftWingEnd - 1, barY - 2, rightWingStart + 1, barY + BAR_HEIGHT + 1, BEZEL_BORDER_COLOR);
+        ctx.fill(leftWingEnd, barY - 1, rightWingStart, barY + BAR_HEIGHT, BEZEL_FILL_COLOR);
+        ctx.drawTextWithShadow(client.textRenderer, gearLabel,
+                centerX - gearWidth / 2, barY - 1, gearColor);
+
+        // Centered speed (and boost pressure if equipped/active) above the status bars.
+        int infoY = resolveInfoY(client, barY);
+        String speedText = Math.round(Math.abs(snapshot.wheelSpeedMps()) * MPS_TO_KMH) + " km/h";
+        int speedWidth = client.textRenderer.getWidth(speedText);
+        if (snapshot.boostActive()) {
+            float boostBar = snapshot.boostPsi() * PSI_TO_BAR;
+            String sep = "  |  ";
+            String boostText = String.format(Locale.ROOT, "%+.1f bar", boostBar);
+            int sepWidth = client.textRenderer.getWidth(sep);
+            int boostWidth = client.textRenderer.getWidth(boostText);
+            int totalWidth = speedWidth + sepWidth + boostWidth;
+            int startX = centerX - totalWidth / 2;
+
+            ctx.fill(startX - 4, infoY - 2, startX + totalWidth + 4, infoY + 9, BEZEL_FILL_COLOR);
+            ctx.drawTextWithShadow(client.textRenderer, speedText, startX, infoY, TEXT_WHITE);
+            ctx.drawTextWithShadow(client.textRenderer, sep, startX + speedWidth, infoY, TEXT_MUTED);
+            ctx.drawTextWithShadow(client.textRenderer, boostText,
+                    startX + speedWidth + sepWidth, infoY, boostBar >= 0.0f ? TEXT_BOOST : TEXT_MUTED);
+        } else {
+            int startX = centerX - speedWidth / 2;
+            ctx.fill(startX - 4, infoY - 2, startX + speedWidth + 4, infoY + 9, BEZEL_FILL_COLOR);
+            ctx.drawTextWithShadow(client.textRenderer, speedText, startX, infoY, TEXT_WHITE);
+        }
+    }
+
+    private static int resolveInfoY(MinecraftClient client, int barY) {
+        if (client.interactionManager == null || !client.interactionManager.hasStatusBars()) {
+            return barY - 13;
+        }
+        boolean hasExtraRow = client.player != null
+                && (client.player.getArmor() > 0 || client.player.getAir() < client.player.getMaxAir());
+        return hasExtraRow ? barY - 32 : barY - 22;
     }
 
     private static void drawWingFrame(DrawContext ctx, int x, int y, int width, int height) {
