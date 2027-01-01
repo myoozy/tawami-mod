@@ -253,14 +253,9 @@ public final class MaterialDefinition {
                 tint = readColor(stage.get("emissiveFactor"));
             }
         }
-        if (tint == null) {
-            for (int i = emissiveStage; i >= 0 && tint == null; i--) {
-                if (array.get(i) instanceof JsonObject stage) {
-                    tint = parseColorFactor(stage);
-                }
-            }
-        }
-        if (tint == null) tint = RgbaColor.WHITE;
+        // Without an explicit emissiveFactor, a stale legacy "emissive": true flag on
+        // chrome/trim/textured materials must not turn the surface into a solid glow.
+        if (tint == null) return null;
         if (!Float.isFinite(tint.r()) || !Float.isFinite(tint.g()) || !Float.isFinite(tint.b())
                 || !Float.isFinite(tint.a())) {
             return null;

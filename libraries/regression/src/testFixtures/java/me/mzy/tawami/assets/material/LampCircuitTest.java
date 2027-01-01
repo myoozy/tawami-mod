@@ -163,6 +163,16 @@ class LampCircuitTest {
                 {"Stages":[{"emissive":true,"emissiveFactor":[12,12,12],"emissiveIntensityNits":0}]}
                 """).getAsJsonObject();
         assertNull(MaterialDefinition.fromJson("muted_lamp", disabled, "synthetic").emission);
+
+        var staleTrimFlag = JsonParser.parseString("""
+                {"version":1.5,"Stages":[{"baseColorFactor":[1,1,1,1],"emissive":true,"metallicFactor":1}]}
+                """).getAsJsonObject();
+        assertNull(MaterialDefinition.fromJson("chrome_badge", staleTrimFlag, "synthetic").emission);
+
+        var legacyTextured = JsonParser.parseString("""
+                {"Stages":[{"colorMap":"screen.png","emissive":true,"glow":true}]}
+                """).getAsJsonObject();
+        assertNull(MaterialDefinition.fromJson("dash_panel", legacyTextured, "synthetic").emission);
     }
 
     @Test

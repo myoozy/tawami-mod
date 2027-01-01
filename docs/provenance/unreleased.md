@@ -24,6 +24,8 @@ See the [source overview and versioned records](../../SOURCE_PROVENANCE.md).
 - **Textureless `emissive` / `emissiveFactor` fallback.** Informed by public
   [Materials 1.5](https://documentation.beamng.com/modding/materials/materials_1.5/)
   property names and black-box observations of lamp glow materials authored
-  without `emissiveMap`; HDR peak normalization and the textureless additive
-  renderer path are Tawami designs. Synthetic tests cover the material plan and
-  tint, while in-game rendering remains unverified by those tests.
+  without `emissiveMap`; requiring an explicit positive `emissiveFactor`
+  (ignoring bare legacy `emissive: true` flags on trim/textured materials),
+  HDR peak normalization and the textureless additive renderer path are Tawami
+  designs. Synthetic tests cover the material plan and tint, while in-game
+  rendering remains unverified by those tests.
