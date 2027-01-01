@@ -62,12 +62,14 @@ public final class LowBeamDecal {
     /** Eyes layer lacks VIEW_OFFSET_Z_LAYERING, so use a slightly wider normal bias to prevent Z-fighting. */
     private static final float EYES_SURFACE_BIAS = 0.01f;
 
-    /** Low-resolution projection-space depth buffer (48x24 = 4.5 KiB, fits in L1 cache). */
-    private static final int OCC_W = 48;
-    private static final int OCC_H = 24;
+    /** Low-resolution projection-space depth buffer (32x16 = 2 KiB, fits in L1 cache). */
+    private static final int OCC_W = 32;
+    private static final int OCC_H = 16;
     /** Depth bias (blocks) beyond an occluder's far corner to avoid self-occlusion. */
     private static final float OCC_BIAS = 0.65f;
     private static final float OCC_FADE_SPAN = 0.75f;
+    /** Visibility spread across a quad that triggers 2x2 boundary subdivision to avoid 1-block triangle creases. */
+    private static final float OCC_SUBDIV_THRESHOLD = 0.20f;
     /** Only faces steeper than ~22 deg to the beam (walls/barriers, not grazing road) write occluders. */
     private static final float OCC_MIN_INCIDENCE = 0.38f;
 
@@ -86,6 +88,8 @@ public final class LowBeamDecal {
     private final Vector3f p = new Vector3f(), lo = new Vector3f(), hi = new Vector3f();
     private final float[] refSample = new float[3], backSample = new float[3], leftSample = new float[3];
     private final float[] occDepth = new float[OCC_W * OCC_H];
+    private final float[] subX = new float[9], subY = new float[9], subZ = new float[9];
+    private final float[] subU = new float[9], subV = new float[9], subC = new float[9];
     private byte[] visFace = new byte[256];
     private float[] visX = new float[256 * 4], visY = new float[256 * 4], visZ = new float[256 * 4];
     private float[] visU = new float[256 * 4], visV = new float[256 * 4];
@@ -396,28 +400,40 @@ public final class LowBeamDecal {
             return 0;
         }
 
-        // Pass 2: bilinear PCF lookup on the occlusion mask (when enabled) and emit surviving quads.
+        // Pass 2: C1 3x3 B-spline occlusion lookup with adaptive 2x2 boundary subdivision.
         VertexConsumer buffer = null;
         int emitted = 0;
         float invFadeSpan = 1f / OCC_FADE_SPAN;
         for (int q = 0; q < visCount; q++) {
             int base = q << 2;
+            Direction face = FACES[visFace[q]];
             if (useOcclusion) {
-                boolean anyLit = false;
-                for (int i = 0; i < 4; i++) {
-                    int vi = base + i;
-                    float intensity = visIntensity[vi];
-                    if (intensity <= 0.002f) {
-                        continue;
+                float c0 = visIntensity[base];
+                float c1 = visIntensity[base + 1];
+                float c2 = visIntensity[base + 2];
+                float c3 = visIntensity[base + 3];
+                float v0 = sampleOcclusionBSpline(visU[base], visV[base], visDepth[base], invFadeSpan);
+                float v1 = sampleOcclusionBSpline(visU[base + 1], visV[base + 1], visDepth[base + 1], invFadeSpan);
+                float v2 = sampleOcclusionBSpline(visU[base + 2], visV[base + 2], visDepth[base + 2], invFadeSpan);
+                float v3 = sampleOcclusionBSpline(visU[base + 3], visV[base + 3], visDepth[base + 3], invFadeSpan);
+                float minVis = Math.min(Math.min(v0, v1), Math.min(v2, v3));
+                float maxVis = Math.max(Math.max(v0, v1), Math.max(v2, v3));
+
+                if (maxVis - minVis >= OCC_SUBDIV_THRESHOLD) {
+                    if (buffer == null) {
+                        buffer = bufferSupplier.get();
                     }
-                    float vis = sampleOcclusionPcf(visU[vi], visV[vi], visDepth[vi], invFadeSpan);
-                    intensity *= vis;
-                    visIntensity[vi] = intensity;
-                    if (intensity > 0.002f) {
-                        anyLit = true;
-                    }
+                    emitted += emitSubdividedQuad(buffer, matrix, base, face, additive, invFadeSpan,
+                            c0 * v0, c1 * v1, c2 * v2, c3 * v3);
+                    continue;
                 }
-                if (!anyLit) {
+
+                c0 *= v0; c1 *= v1; c2 *= v2; c3 *= v3;
+                visIntensity[base] = c0;
+                visIntensity[base + 1] = c1;
+                visIntensity[base + 2] = c2;
+                visIntensity[base + 3] = c3;
+                if (c0 <= 0.002f && c1 <= 0.002f && c2 <= 0.002f && c3 <= 0.002f) {
                     continue;
                 }
             }
@@ -425,47 +441,151 @@ public final class LowBeamDecal {
             if (buffer == null) {
                 buffer = bufferSupplier.get();
             }
-            Direction face = FACES[visFace[q]];
-            if (additive) {
-                for (int i = 0; i < 4; i++) {
-                    int vi = base + i;
-                    float c = visIntensity[vi];
-                    UnderbodyShadowRenderer.emitDecalVertex(buffer, matrix, visX[vi], visY[vi], visZ[vi],
-                            visU[vi], visV[vi], c, c, c, c, face);
-                }
-            } else {
-                for (int i = 0; i < 4; i++) {
-                    int vi = base + i;
-                    UnderbodyShadowRenderer.emitDecalVertex(buffer, matrix, visX[vi], visY[vi], visZ[vi],
-                            visU[vi], visV[vi], visIntensity[vi], face);
-                }
-            }
+            emitQuad(buffer, matrix, base, face, additive);
             emitted++;
         }
         return emitted;
     }
 
-    /** 2x2 bilinear PCF visibility in [0, 1] to soften shadow edges across cell boundaries. */
-    private float sampleOcclusionPcf(float u, float v, float depth, float invFadeSpan) {
+    private void emitQuad(VertexConsumer buffer, Matrix4f matrix, int base, Direction face, boolean additive) {
+        if (additive) {
+            for (int i = 0; i < 4; i++) {
+                int vi = base + i;
+                float c = visIntensity[vi];
+                UnderbodyShadowRenderer.emitDecalVertex(buffer, matrix, visX[vi], visY[vi], visZ[vi],
+                        visU[vi], visV[vi], c, c, c, c, face);
+            }
+        } else {
+            for (int i = 0; i < 4; i++) {
+                int vi = base + i;
+                UnderbodyShadowRenderer.emitDecalVertex(buffer, matrix, visX[vi], visY[vi], visZ[vi],
+                        visU[vi], visV[vi], visIntensity[vi], face);
+            }
+        }
+    }
+
+    /**
+     * Splits a shadow-boundary quad into 2x2 sub-quads (3x3 grid of points) so
+     * hardware triangle diagonals cannot cut harsh notches across 1-block faces.
+     * Quad corners follow order: 0=(0,0), 1=(1,0), 2=(1,1), 3=(0,1).
+     */
+    private int emitSubdividedQuad(VertexConsumer buffer, Matrix4f matrix, int base, Direction face,
+                                   boolean additive, float invFadeSpan,
+                                   float c00, float c20, float c22, float c02) {
+        int i0 = base, i1 = base + 1, i2 = base + 2, i3 = base + 3;
+        setSubCorner(0, i0, c00);
+        setSubCorner(2, i1, c20);
+        setSubCorner(8, i2, c22);
+        setSubCorner(6, i3, c02);
+        setSubMid(1, i0, i1, invFadeSpan);
+        setSubMid(5, i1, i2, invFadeSpan);
+        setSubMid(7, i3, i2, invFadeSpan);
+        setSubMid(3, i0, i3, invFadeSpan);
+        setSubCenter(4, i0, i1, i2, i3, invFadeSpan);
+
+        int emitted = 0;
+        emitted += emitSubCell(buffer, matrix, face, additive, 0, 1, 4, 3);
+        emitted += emitSubCell(buffer, matrix, face, additive, 1, 2, 5, 4);
+        emitted += emitSubCell(buffer, matrix, face, additive, 3, 4, 7, 6);
+        emitted += emitSubCell(buffer, matrix, face, additive, 4, 5, 8, 7);
+        return emitted;
+    }
+
+    private void setSubCorner(int dst, int src, float c) {
+        subX[dst] = visX[src];
+        subY[dst] = visY[src];
+        subZ[dst] = visZ[src];
+        subU[dst] = visU[src];
+        subV[dst] = visV[src];
+        subC[dst] = c;
+    }
+
+    private void setSubMid(int dst, int a, int b, float invFadeSpan) {
+        subX[dst] = 0.5f * (visX[a] + visX[b]);
+        subY[dst] = 0.5f * (visY[a] + visY[b]);
+        subZ[dst] = 0.5f * (visZ[a] + visZ[b]);
+        float u = 0.5f * (visU[a] + visU[b]);
+        float v = 0.5f * (visV[a] + visV[b]);
+        float d = 0.5f * (visDepth[a] + visDepth[b]);
+        float baseC = 0.5f * (visIntensity[a] + visIntensity[b]);
+        subU[dst] = u;
+        subV[dst] = v;
+        subC[dst] = baseC * sampleOcclusionBSpline(u, v, d, invFadeSpan);
+    }
+
+    private void setSubCenter(int dst, int i0, int i1, int i2, int i3, float invFadeSpan) {
+        subX[dst] = 0.25f * (visX[i0] + visX[i1] + visX[i2] + visX[i3]);
+        subY[dst] = 0.25f * (visY[i0] + visY[i1] + visY[i2] + visY[i3]);
+        subZ[dst] = 0.25f * (visZ[i0] + visZ[i1] + visZ[i2] + visZ[i3]);
+        float u = 0.25f * (visU[i0] + visU[i1] + visU[i2] + visU[i3]);
+        float v = 0.25f * (visV[i0] + visV[i1] + visV[i2] + visV[i3]);
+        float d = 0.25f * (visDepth[i0] + visDepth[i1] + visDepth[i2] + visDepth[i3]);
+        float baseC = 0.25f * (visIntensity[i0] + visIntensity[i1] + visIntensity[i2] + visIntensity[i3]);
+        subU[dst] = u;
+        subV[dst] = v;
+        subC[dst] = baseC * sampleOcclusionBSpline(u, v, d, invFadeSpan);
+    }
+
+    private int emitSubCell(VertexConsumer buffer, Matrix4f matrix, Direction face, boolean additive,
+                            int a, int b, int c, int d) {
+        if (subC[a] <= 0.002f && subC[b] <= 0.002f && subC[c] <= 0.002f && subC[d] <= 0.002f) {
+            return 0;
+        }
+        emitSubVertex(buffer, matrix, face, additive, a);
+        emitSubVertex(buffer, matrix, face, additive, b);
+        emitSubVertex(buffer, matrix, face, additive, c);
+        emitSubVertex(buffer, matrix, face, additive, d);
+        return 1;
+    }
+
+    private void emitSubVertex(VertexConsumer buffer, Matrix4f matrix, Direction face, boolean additive, int idx) {
+        float c = subC[idx];
+        if (additive) {
+            UnderbodyShadowRenderer.emitDecalVertex(buffer, matrix, subX[idx], subY[idx], subZ[idx],
+                    subU[idx], subV[idx], c, c, c, c, face);
+        } else {
+            UnderbodyShadowRenderer.emitDecalVertex(buffer, matrix, subX[idx], subY[idx], subZ[idx],
+                    subU[idx], subV[idx], c, face);
+        }
+    }
+
+    /**
+     * C1-continuous 3x3 quadratic B-spline PCF over the 32x16 occlusion grid.
+     * The three weights per axis sum identically to 1.0 with zero divisions.
+     */
+    private float sampleOcclusionBSpline(float u, float v, float depth, float invFadeSpan) {
         float fx = u * OCC_W - 0.5f;
         float fy = v * OCC_H - 0.5f;
-        int x0 = MathHelper.floor(fx);
-        int y0 = MathHelper.floor(fy);
-        float tx = fx - x0;
-        float ty = fy - y0;
-        int cx0 = MathHelper.clamp(x0, 0, OCC_W - 1);
-        int cx1 = MathHelper.clamp(x0 + 1, 0, OCC_W - 1);
-        int cy0 = MathHelper.clamp(y0, 0, OCC_H - 1);
-        int cy1 = MathHelper.clamp(y0 + 1, 0, OCC_H - 1);
-        int row0 = cy0 * OCC_W;
-        int row1 = cy1 * OCC_W;
-        float v00 = cellVisibility(depth, occDepth[row0 + cx0], invFadeSpan);
-        float v10 = cellVisibility(depth, occDepth[row0 + cx1], invFadeSpan);
-        float v01 = cellVisibility(depth, occDepth[row1 + cx0], invFadeSpan);
-        float v11 = cellVisibility(depth, occDepth[row1 + cx1], invFadeSpan);
-        float top = v00 + (v10 - v00) * tx;
-        float bot = v01 + (v11 - v01) * tx;
-        return top + (bot - top) * ty;
+        int cx = Math.round(fx);
+        int cy = Math.round(fy);
+        float sx = fx - cx;
+        float sy = fy - cy;
+
+        float wx0 = 0.5f * (0.5f - sx) * (0.5f - sx);
+        float wx1 = 0.75f - sx * sx;
+        float wx2 = 0.5f * (0.5f + sx) * (0.5f + sx);
+
+        float wy0 = 0.5f * (0.5f - sy) * (0.5f - sy);
+        float wy1 = 0.75f - sy * sy;
+        float wy2 = 0.5f * (0.5f + sy) * (0.5f + sy);
+
+        int x0 = MathHelper.clamp(cx - 1, 0, OCC_W - 1);
+        int x1 = MathHelper.clamp(cx, 0, OCC_W - 1);
+        int x2 = MathHelper.clamp(cx + 1, 0, OCC_W - 1);
+        int r0 = MathHelper.clamp(cy - 1, 0, OCC_H - 1) * OCC_W;
+        int r1 = MathHelper.clamp(cy, 0, OCC_H - 1) * OCC_W;
+        int r2 = MathHelper.clamp(cy + 1, 0, OCC_H - 1) * OCC_W;
+
+        float row0 = wx0 * cellVisibility(depth, occDepth[r0 + x0], invFadeSpan)
+                + wx1 * cellVisibility(depth, occDepth[r0 + x1], invFadeSpan)
+                + wx2 * cellVisibility(depth, occDepth[r0 + x2], invFadeSpan);
+        float row1 = wx0 * cellVisibility(depth, occDepth[r1 + x0], invFadeSpan)
+                + wx1 * cellVisibility(depth, occDepth[r1 + x1], invFadeSpan)
+                + wx2 * cellVisibility(depth, occDepth[r1 + x2], invFadeSpan);
+        float row2 = wx0 * cellVisibility(depth, occDepth[r2 + x0], invFadeSpan)
+                + wx1 * cellVisibility(depth, occDepth[r2 + x1], invFadeSpan)
+                + wx2 * cellVisibility(depth, occDepth[r2 + x2], invFadeSpan);
+        return wy0 * row0 + wy1 * row1 + wy2 * row2;
     }
 
     private static float cellVisibility(float depth, float occ, float invFadeSpan) {
