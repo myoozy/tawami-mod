@@ -68,6 +68,7 @@ public class SoftBodyVehicle {
     public final LampCircuit lamps = new LampCircuit();
     public final FlexbodyContainer flexbodies = new FlexbodyContainer();
     public final PropContainer props = new PropContainer();
+    public final VehicleLightContainer lights = new VehicleLightContainer();
     public final VehicleCameraData cameras = new VehicleCameraData();
     public final PhysicsRenderTimeline renderTimeline = new PhysicsRenderTimeline();
     /** Invalidates persistent contact sides when this vehicle's geometry is restored. */
@@ -591,6 +592,7 @@ public class SoftBodyVehicle {
         lamps.clear();
         flexbodies.clear();
         props.clear();
+        lights.clear();
         cameras.clear();
         renderTimeline.clear();
         breakGroupMap.clear();

@@ -1360,11 +1360,11 @@ public class JBeamParser {
 
             String function = propString(row, columns, "func", 0, "nop", expressionContext);
             String meshName = propString(row, columns, "mesh", 1, null, expressionContext);
-            if (meshName == null || meshName.isEmpty()
-                    || "SPOTLIGHT".equalsIgnoreCase(meshName)
-                    || "POINTLIGHT".equalsIgnoreCase(meshName)) {
+            if (meshName == null || meshName.isEmpty()) {
                 continue;
             }
+            boolean isSpotlight = "SPOTLIGHT".equalsIgnoreCase(meshName);
+            boolean isPointLight = "POINTLIGHT".equalsIgnoreCase(meshName);
 
             String refName = propString(row, columns, "idref", 2, null, expressionContext);
             String xName = propString(row, columns, "idx", 3, null, expressionContext);
@@ -1384,6 +1384,21 @@ public class JBeamParser {
             PhysicsSpecs.Vec3 baseRotation = propVector(
                     row, columns, "baserotation", 5, properties, "baseRotation",
                     expressionContext, entry.expressionContext(), PhysicsSpecs.Vec3.ZERO);
+            float[] localTranslation = vectorValue(properties.get("baseTranslation"),
+                    expressionContext, entry.expressionContext(), 0.0f);
+            float[] globalRotation = vectorValue(properties.get("baseRotationGlobal"),
+                    expressionContext, entry.expressionContext(), 0.0f);
+            JsonElement globalTranslationElement = firstPresent(properties,
+                    "baseTranslationGlobal", "baseTranslationGlobalElastic", "baseTranslationGlobalRigid");
+            float[] globalTranslation = vectorValue(globalTranslationElement,
+                    expressionContext, entry.expressionContext(), 0.0f);
+
+            if (isSpotlight || isPointLight) {
+                registerLightProp(vehicle, entry, properties, isPointLight, function,
+                        refNode, xNode, yNode, baseRotation, globalRotation, localTranslation, globalTranslation);
+                continue;
+            }
+
             PhysicsSpecs.Vec3 rotation = propVector(
                     row, columns, "rotation", 6, properties, "rotation",
                     expressionContext, entry.expressionContext(), PhysicsSpecs.Vec3.ZERO);
@@ -1399,15 +1414,6 @@ public class JBeamParser {
                     getFloatSafe(properties, "offset", 0.0f, entry.expressionContext()), entry.expressionContext());
             float multiplier = propFloat(row, columns, "multiplier", 11,
                     getFloatSafe(properties, "multiplier", 1.0f, entry.expressionContext()), entry.expressionContext());
-
-            float[] localTranslation = vectorValue(properties.get("baseTranslation"),
-                    expressionContext, entry.expressionContext(), 0.0f);
-            float[] globalRotation = vectorValue(properties.get("baseRotationGlobal"),
-                    expressionContext, entry.expressionContext(), 0.0f);
-            JsonElement globalTranslationElement = firstPresent(properties,
-                    "baseTranslationGlobal", "baseTranslationGlobalElastic", "baseTranslationGlobalRigid");
-            float[] globalTranslation = vectorValue(globalTranslationElement,
-                    expressionContext, entry.expressionContext(), 0.0f);
             PhysicsSpecs.PropSpec spec = new PhysicsSpecs.PropSpec(
                     function == null ? "nop" : function,
                     meshName,
@@ -1424,6 +1430,66 @@ public class JBeamParser {
                     meshName, rootPartName, entry.partId, entry.transform, propIndex);
             vehicle.props.register(spec, meshIndex);
         }
+    }
+
+    private static void registerLightProp(SoftBodyVehicle vehicle, JBeamAssembler.PartEntry entry,
+                                          JsonObject properties, boolean isPointLight, String function,
+                                          int refNode, int xNode, int yNode,
+                                          PhysicsSpecs.Vec3 baseRotation, float[] globalRotation,
+                                          float[] localTranslation, float[] globalTranslation) {
+        String deformGroup = getStringSafe(properties, "deformGroup", null);
+        if (deformGroup != null && deformGroup.isEmpty()) {
+            deformGroup = null;
+        }
+        float r = 1.0f, g = 0.93f, b = 0.80f;
+        JsonElement colorEl = properties.get("lightColor");
+        if (colorEl != null && colorEl.isJsonObject()) {
+            JsonObject c = colorEl.getAsJsonObject();
+            r = Math.max(0.0f, Math.min(1.0f, getFloatSafe(c, "r", 255.0f, entry.expressionContext()) / 255.0f));
+            g = Math.max(0.0f, Math.min(1.0f, getFloatSafe(c, "g", 255.0f, entry.expressionContext()) / 255.0f));
+            b = Math.max(0.0f, Math.min(1.0f, getFloatSafe(c, "b", 255.0f, entry.expressionContext()) / 255.0f));
+        }
+        float lightRange = getFloatSafe(properties, "lightRange", isPointLight ? 6.0f : 24.0f, entry.expressionContext());
+        if (!Float.isFinite(lightRange) || lightRange <= 0.0f) {
+            lightRange = isPointLight ? 6.0f : 24.0f;
+        }
+        float lightBrightness = getFloatSafe(properties, "lightBrightness", 0.7f, entry.expressionContext());
+        if (!Float.isFinite(lightBrightness) || lightBrightness <= 0.0f) {
+            lightBrightness = 0.7f;
+        }
+        float innerAngle = getFloatSafe(properties, "lightInnerAngle", 25.0f, entry.expressionContext());
+        float outerAngle = getFloatSafe(properties, "lightOuterAngle", 65.0f, entry.expressionContext());
+        if (!Float.isFinite(outerAngle) || outerAngle <= 5.0f) {
+            outerAngle = 65.0f;
+        }
+        if (!Float.isFinite(innerAngle) || innerAngle < 0.0f) {
+            innerAngle = 0.0f;
+        }
+        boolean castShadows = getBooleanSafe(properties, "lightCastShadows", !isPointLight && lightRange > 7.0f);
+        vehicle.lights.register(
+                isPointLight,
+                function == null ? "nop" : function,
+                deformGroup,
+                refNode, xNode, yNode,
+                baseRotation.x(), baseRotation.y(), baseRotation.z(),
+                globalRotation != null ? globalRotation[0] : 0.0f,
+                globalRotation != null ? globalRotation[1] : 0.0f,
+                globalRotation != null ? globalRotation[2] : 0.0f,
+                globalRotation != null,
+                localTranslation != null ? localTranslation[0] : 0.0f,
+                localTranslation != null ? localTranslation[1] : 0.0f,
+                localTranslation != null ? localTranslation[2] : 0.0f,
+                localTranslation != null,
+                globalTranslation != null ? globalTranslation[0] : 0.0f,
+                globalTranslation != null ? globalTranslation[1] : 0.0f,
+                globalTranslation != null ? globalTranslation[2] : 0.0f,
+                globalTranslation != null,
+                r, g, b,
+                lightRange, lightBrightness,
+                innerAngle, outerAngle,
+                castShadows,
+                entry.transform
+        );
     }
 
     private static Map<String, Integer> propColumns(JsonArray header) {

@@ -1,6 +1,8 @@
 package me.mzy.tawami.simulation.physics;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -18,6 +20,13 @@ public final class LampCircuit {
     public record Output(String material, float strength) {}
 
     private static final double FLASHES_PER_SECOND = 90.0 / 60;
+    private static final Map<String, Signal> SIGNAL_BY_NAME = new HashMap<>();
+
+    static {
+        for (Signal s : Signal.values()) {
+            SIGNAL_BY_NAME.put(s.name().toLowerCase(Locale.ROOT), s);
+        }
+    }
     private static final class Channel {
         final String off, on, intense;
         final double maximum;
@@ -63,6 +72,17 @@ public final class LampCircuit {
         return channel == null ? null : channel.output;
     }
 
+    /** Returns the current numeric signal value (0 when unknown or off). */
+    public double signalValue(String name) {
+        if (name == null || name.isEmpty()) return 0.0;
+        Signal signal = SIGNAL_BY_NAME.get(name.trim().toLowerCase(Locale.ROOT));
+        return signal == null ? 0.0 : values[signal.ordinal()];
+    }
+
+    public boolean hasChannels() {
+        return !channels.isEmpty();
+    }
+
     public void press(Control action) {
         switch (action) {
             case HEADLAMPS -> beams = (beams + 1) % 3;
@@ -76,7 +96,6 @@ public final class LampCircuit {
     }
 
     public void advance(double seconds, double pedal, boolean reverse, boolean running) {
-        if (channels.isEmpty()) return;
         if (direction != null && seconds > 0 && Double.isFinite(seconds)) {
             phase += seconds * FLASHES_PER_SECOND;
             phase -= Math.floor(phase);
