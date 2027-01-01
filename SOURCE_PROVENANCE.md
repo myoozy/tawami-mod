@@ -17,43 +17,6 @@ established.
 
 ## Current records
 
-Occupant camera slot transforms follow the public
-[Slots documentation](https://documentation.beamng.com/modding/vehicle/sections/slots/)
-and [Occupant Slots documentation](https://documentation.beamng.com/modding/vehicle/sections/occupantslots/).
-The numbered operations are interpreted as intrinsic frames, with matching
-child operations replacing parent operations. Synthetic tests cover replacement
-and operation ordering. Read-only local vehicle assembly was used to compare
-the resulting eye positions across standard and competition configurations.
-This checks rest-pose placement only and does not establish exact runtime
-equivalence with the original camera system.
-
-Derived lamp signals (`electrics.customValues`, including under
-`components.electrics`) follow the public
-[Electrics documentation](https://documentation.beamng.com/modding/vehicle/vehicle_system/electrics/)
-and [Glow Maps documentation](https://documentation.beamng.com/modding/vehicle/sections/glowmaps/).
-`GlowMapCompiler` and `LampCircuit` independently implement a restricted,
-side-effect-free arithmetic expression subset (`+`, `-`, `*`, `/`, parentheses,
-and `min`/`max`/`abs`/`clamp`) over `electrics.<name>` references; unsupported
-syntax falls back to `electricsDefault` without executing vehicle scripts, and
-`smoothers` are not executed. Because Tawami has no battery or voltage-sag
-model, `electricalLoadCoef` is approximated as `1.0`. Synthetic unit tests in
-`LampCircuitTest` verify expression evaluation, fallback behavior, and glow-map
-switching; this does not establish exact runtime equivalence with upstream
-electrics or smoothers.
-
-Vehicle decal lighting (`VehicleLightContainer`, `VehicleLightClusterer`,
-`LowBeamDecal`) parses JBeam `SPOTLIGHT` and `POINTLIGHT` entries in `props`
-and bare `"$var"` slot string variables following the public
-[Props documentation](https://documentation.beamng.com/modding/vehicle/sections/props/),
-existing `PropRuntime` conventions in this repository, and black-box in-game
-observations (local `+Y` spotlight emission axis and `baseTranslation` scaling).
-The projected decal pipeline, surface cache, 32x16 B-spline occlusion, lamp
-clustering, unified range mapping, and synthetic stacked cookie profiles are
-original project designs and approximations. Synthetic tests in
-`VehicleLightClustererTest`, `LowBeamFrameTest`, and `LowBeamDecalTest` verify
-clustering, deformation shutoff, occlusion, and CPU budget; this does not
-establish exact runtime or visual equivalence with upstream lighting.
-
 The project records public format documentation, mathematical models,
 project choices and selected black-box observations as inputs. Reported inputs
 do not establish the origin of every historical decision. Model assumptions and
@@ -75,14 +38,19 @@ measurement archives. Optional tests can read separately supplied local assets.
 Test fixtures may include format identifiers and vehicle names. Earlier inputs
 may remain in development history or previously built artifacts.
 
-## Detailed records
+## Records by version
 
-- [Initial provenance and public references](docs/provenance/initial-release.md)
-- [0.1.0 through 0.3.1, including merged contributions](docs/provenance/0.1.0-to-0.3.1.md)
-- [0.4.0 development snapshot review](docs/provenance/0.4.0.md)
-- [Vehicle decal lighting (`exp/low-beam-decal`)](docs/provenance/low-beam-decal.md)
+- [Unreleased](docs/provenance/unreleased.md)
+- [v0.4.2](docs/provenance/0.4.2.md) — development snapshot with decal lighting and derived lamp signals
+- [v0.4.1](docs/provenance/0.4.1.md) — dashboard, occupant camera and review through `f858130`
+- [v0.4.0](docs/provenance/0.4.0.md) — powertrain, paint, slide nodes and component extraction
+- [v0.3.1](docs/provenance/0.3.1.md) — static review from v0.1.0 through v0.3.1
+- [v0.3.0](docs/provenance/0.3.0.md) — vehicle lamps and local asset tests
+- [v0.2.0](docs/provenance/0.2.0.md) — paint attribution and spawner icons
+- [v0.1.3](docs/provenance/0.1.3.md) — coupler defaults, COLLADA loaders and native packaging
+- [v0.1.0](docs/provenance/0.1.0.md) — historical background and initial references
 
-These links refer to the source tree. The detailed records are also available
-in the [public source repository](https://github.com/myoozy/tawami-mod/tree/dev/miao/docs/provenance).
-The review describes a development snapshot. Additional author reports and Git
-checks are recorded there. Some design inputs and assumptions remain open.
+Tagged feature notes follow the first tag containing the change. Static
+reviews retain their original scope, which can span several versions. For
+packaged builds, see the matching revision of the
+[source repository](https://github.com/myoozy/tawami-mod).

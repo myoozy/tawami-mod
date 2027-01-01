@@ -1,5 +1,7 @@
 package me.mzy.tawami.simulation.physics;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -14,10 +16,60 @@ public final class LampCircuit {
         LOWHIGHBEAM_SIGNAL_L, LOWHIGHBEAM_SIGNAL_R,
         SIGNAL_LEFT_INPUT, SIGNAL_RIGHT_INPUT, SIGNAL_L, SIGNAL_R,
         BRAKE, BRAKELIGHTS, REVERSE, RUNNING, DRL, IGNITION,
-        BRAKELIGHT_SIGNAL_L, BRAKELIGHT_SIGNAL_R
+        BRAKELIGHT_SIGNAL_L, BRAKELIGHT_SIGNAL_R,
+        ELECTRICAL_LOAD_COEF
     }
     public record Term(Signal signal, double weight) {}
+    public record SlotTerm(int slot, double weight) {}
     public record Output(String material, float strength) {}
+
+    /** Side-effect-free arithmetic expression over resolved signal slots. */
+    public sealed interface Expr permits Expr.Const, Expr.Slot, Expr.Neg, Expr.Binary, Expr.UnaryFn, Expr.Clamp {
+        double eval(double[] values);
+
+        record Const(double value) implements Expr {
+            @Override public double eval(double[] values) { return value; }
+        }
+
+        record Slot(int index) implements Expr {
+            @Override public double eval(double[] values) {
+                return index >= 0 && index < values.length ? values[index] : 0;
+            }
+        }
+
+        record Neg(Expr operand) implements Expr {
+            @Override public double eval(double[] values) { return -operand.eval(values); }
+        }
+
+        enum Op { ADD, SUB, MUL, DIV, MIN, MAX }
+
+        record Binary(Op op, Expr left, Expr right) implements Expr {
+            @Override public double eval(double[] values) {
+                double a = left.eval(values);
+                double b = right.eval(values);
+                return switch (op) {
+                    case ADD -> a + b;
+                    case SUB -> a - b;
+                    case MUL -> a * b;
+                    case DIV -> b == 0 ? 0 : a / b;
+                    case MIN -> Math.min(a, b);
+                    case MAX -> Math.max(a, b);
+                };
+            }
+        }
+
+        record UnaryFn(Expr operand) implements Expr {
+            @Override public double eval(double[] values) { return Math.abs(operand.eval(values)); }
+        }
+
+        record Clamp(Expr value, Expr min, Expr max) implements Expr {
+            @Override public double eval(double[] values) {
+                double lo = min.eval(values);
+                double hi = max.eval(values);
+                return lo <= hi ? Math.clamp(value.eval(values), lo, hi) : lo;
+            }
+        }
+    }
 
     private static final double FLASHES_PER_SECOND = 90.0 / 60;
     private static final Map<String, Signal> SIGNAL_BY_NAME = new HashMap<>();
@@ -36,25 +88,50 @@ public final class LampCircuit {
         SIGNAL_BY_NAME.put("brakelight", Signal.BRAKELIGHTS);
         SIGNAL_BY_NAME.put("taillight", Signal.LOWHIGHBEAM);
         SIGNAL_BY_NAME.put("taillights", Signal.LOWHIGHBEAM);
+        SIGNAL_BY_NAME.put("electricalloadcoef", Signal.ELECTRICAL_LOAD_COEF);
     }
+
+    private static final class CustomSignal {
+        final int slot;
+        Expr expr;
+        double defaultValue;
+
+        CustomSignal(int slot, Expr expr, double defaultValue) {
+            this.slot = slot;
+            this.expr = expr;
+            this.defaultValue = defaultValue;
+        }
+    }
+
     private static final class Channel {
         final String off, on, intense;
         final double maximum;
-        final Term[] terms;
+        final int[] termSlots;
+        final double[] termWeights;
         Output output;
 
-        Channel(String off, String on, String intense, double maximum, List<Term> terms) {
+        Channel(String off, String on, String intense, double maximum, List<SlotTerm> terms) {
             this.off = off;
             this.on = on;
             this.intense = intense;
             this.maximum = maximum;
-            this.terms = terms.toArray(Term[]::new);
+            this.termSlots = new int[terms.size()];
+            this.termWeights = new double[terms.size()];
+            for (int i = 0; i < terms.size(); i++) {
+                this.termSlots[i] = terms.get(i).slot();
+                this.termWeights[i] = terms.get(i).weight();
+            }
             output = new Output(off, 0);
         }
 
         void evaluate(double[] values) {
             double sum = 0;
-            for (Term term : terms) sum += values[term.signal.ordinal()] * term.weight;
+            for (int i = 0; i < termSlots.length; i++) {
+                int slot = termSlots[i];
+                if (slot >= 0 && slot < values.length) {
+                    sum += values[slot] * termWeights[i];
+                }
+            }
             boolean lit = Double.isFinite(sum) && sum > 0.0001;
             String target = !lit ? off : sum >= 0.5 && intense != null ? intense : on;
             float strength = !lit || target == null ? 0
@@ -65,15 +142,64 @@ public final class LampCircuit {
         }
     }
 
+    private static final int BUILTIN_COUNT = Signal.values().length;
+
     private final Map<String, Channel> channels = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-    private final double[] values = new double[Signal.values().length];
+    private final List<CustomSignal> customSignals = new ArrayList<>();
+    private final Map<String, Integer> customSlotByName = new HashMap<>();
+    private double[] values = new double[BUILTIN_COUNT];
     private int beams;
     private boolean fog;
     private Control direction;
     private double phase;
 
     public void bind(String name, String off, String on, String intense, double maximum, List<Term> terms) {
+        List<SlotTerm> slots = new ArrayList<>(terms.size());
+        for (Term term : terms) {
+            slots.add(new SlotTerm(term.signal().ordinal(), term.weight()));
+        }
+        bindTerms(name, off, on, intense, maximum, slots);
+    }
+
+    public void bindTerms(String name, String off, String on, String intense, double maximum, List<SlotTerm> terms) {
         channels.put(name, new Channel(off, on, intense, maximum, terms));
+    }
+
+    /** Resolves a built-in or registered custom electrics name to its value slot, or -1 if unknown. */
+    public int resolveSignalSlot(String name) {
+        if (name == null) return -1;
+        String key = name.trim().toLowerCase(Locale.ROOT);
+        if (key.isEmpty()) return -1;
+        Signal builtin = SIGNAL_BY_NAME.get(key);
+        if (builtin != null) return builtin.ordinal();
+        Integer custom = customSlotByName.get(key);
+        return custom == null ? -1 : custom;
+    }
+
+    /**
+     * Defines or updates a derived electrics signal evaluated after built-in signals.
+     * Built-in signal names cannot be overridden and return -1.
+     */
+    public int defineCustomSignal(String name, Expr expr, double defaultValue) {
+        if (name == null || expr == null) return -1;
+        String key = name.trim().toLowerCase(Locale.ROOT);
+        if (key.isEmpty() || SIGNAL_BY_NAME.containsKey(key)) return -1;
+        double safeDefault = Double.isFinite(defaultValue) ? defaultValue : 0;
+        Integer existing = customSlotByName.get(key);
+        if (existing != null) {
+            CustomSignal signal = customSignals.get(existing - BUILTIN_COUNT);
+            signal.expr = expr;
+            signal.defaultValue = safeDefault;
+            return existing;
+        }
+        int slot = BUILTIN_COUNT + customSignals.size();
+        customSignals.add(new CustomSignal(slot, expr, safeDefault));
+        customSlotByName.put(key, slot);
+        if (values.length <= slot) {
+            values = Arrays.copyOf(values, slot + 1);
+        }
+        values[slot] = safeDefault;
+        return slot;
     }
 
     public Output lookup(String name) {
@@ -84,9 +210,8 @@ public final class LampCircuit {
 
     /** Returns the current numeric signal value (0 when unknown or off). */
     public double signalValue(String name) {
-        if (name == null || name.isEmpty()) return 0.0;
-        Signal signal = SIGNAL_BY_NAME.get(name.trim().toLowerCase(Locale.ROOT));
-        return signal == null ? 0.0 : values[signal.ordinal()];
+        int slot = resolveSignalSlot(name);
+        return slot < 0 || slot >= values.length ? 0.0 : values[slot];
     }
 
     public boolean hasChannels() {
@@ -146,6 +271,11 @@ public final class LampCircuit {
         set(Signal.BRAKELIGHT_SIGNAL_R, braking || (right && pulse));
         set(Signal.LOWHIGHBEAM_SIGNAL_L, beams != 0 || (left && pulse));
         set(Signal.LOWHIGHBEAM_SIGNAL_R, beams != 0 || (right && pulse));
+        values[Signal.ELECTRICAL_LOAD_COEF.ordinal()] = 1.0;
+        for (CustomSignal custom : customSignals) {
+            double evaluated = custom.expr.eval(values);
+            values[custom.slot] = Double.isFinite(evaluated) ? evaluated : custom.defaultValue;
+        }
         for (Channel channel : channels.values()) channel.evaluate(values);
     }
 
@@ -162,7 +292,10 @@ public final class LampCircuit {
     }
 
     public void clear() {
-        reset();
         channels.clear();
+        customSignals.clear();
+        customSlotByName.clear();
+        values = new double[BUILTIN_COUNT];
+        reset();
     }
 }

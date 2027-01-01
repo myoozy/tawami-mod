@@ -3,7 +3,7 @@
 Tawami is an experimental Minecraft mod exploring node-and-beam soft-body
 vehicle simulation.
 
-[Report a bug or propose a feature](https://github.com/myoozy/tawami-mod/issues/new/choose) · [Contributing / 贡献指南](CONTRIBUTING.md) · [Agent guidelines](AGENTS.md) · [Source reviews / 来源复核](docs/provenance/0.4.0.md)
+[Report a bug or propose a feature](https://github.com/myoozy/tawami-mod/issues/new/choose) · [Contributing / 贡献指南](CONTRIBUTING.md) · [Agent guidelines](AGENTS.md) · [Source reviews / 来源复核](SOURCE_PROVENANCE.md#records-by-version)
 
 For development and research, start with the [documentation index](docs/README.md).
 Build layout, independent Java-library builds and old-data migration are described
