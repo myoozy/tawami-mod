@@ -3,6 +3,7 @@ package me.mzy.tawami.simulation.physics;
 // 引入 Minecraft 内置的 Fastutil 库
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import java.util.Arrays;
 
 public class VoxelSnapshot {
     public static final byte TYPE_AIR = 0;
@@ -20,12 +21,19 @@ public class VoxelSnapshot {
 
     // 使用无装箱的基本类型 Map
     private final Long2ObjectMap<VoxelCell> cache = new Long2ObjectOpenHashMap<>();
+    // 16x16x16 modulo bitset (512 bytes in L1) for O(1) air rejection without hash lookup.
+    private final long[] solidBits = new long[64];
+    private int solidMinY = Integer.MAX_VALUE;
+    private int solidMaxY = Integer.MIN_VALUE;
 
     private static final VoxelCell CELL_AIR = new VoxelCell(TYPE_AIR, null);
     private static final VoxelCell CELL_FULL = new VoxelCell(TYPE_FULL, null);
 
     public void clear() {
         cache.clear();
+        Arrays.fill(solidBits, 0L);
+        solidMinY = Integer.MAX_VALUE;
+        solidMaxY = Integer.MIN_VALUE;
     }
 
     public boolean hasCache(long posLong) {
@@ -35,18 +43,46 @@ public class VoxelSnapshot {
     public void cacheBlock(long posLong, byte type, float[] complexAabbs) {
         if (type == TYPE_AIR) {
             cache.put(posLong, CELL_AIR);
-        } else if (type == TYPE_FULL) {
-            cache.put(posLong, CELL_FULL);
         } else {
-            cache.put(posLong, new VoxelCell(TYPE_COMPLEX, complexAabbs));
+            markSolid(posLong);
+            if (type == TYPE_FULL) {
+                cache.put(posLong, CELL_FULL);
+            } else {
+                cache.put(posLong, new VoxelCell(TYPE_COMPLEX, complexAabbs));
+            }
         }
     }
 
+    private void markSolid(long posLong) {
+        int bx = (int) (posLong >> 38);
+        int bz = (int) ((posLong << 26) >> 38);
+        int by = (int) ((posLong << 52) >> 52);
+        int idx = (bx & 15) | ((by & 15) << 4) | ((bz & 15) << 8);
+        solidBits[idx >>> 6] |= 1L << idx;
+        if (by < solidMinY) solidMinY = by;
+        if (by > solidMaxY) solidMaxY = by;
+    }
+
+    boolean mayBeSolid(int bx, int by, int bz) {
+        int idx = (bx & 15) | ((by & 15) << 4) | ((bz & 15) << 8);
+        return (solidBits[idx >>> 6] & (1L << idx)) != 0L;
+    }
+
+    public int solidMinY() {
+        return solidMinY;
+    }
+
+    public int solidMaxY() {
+        return solidMaxY;
+    }
+
     public VoxelCell cellAt(int bx, int by, int bz) {
+        if (!mayBeSolid(bx, by, bz)) return null;
         return cache.get(asLong(bx, by, bz));
     }
 
     public boolean isFullBlock(int bx, int by, int bz) {
+        if (!mayBeSolid(bx, by, bz)) return false;
         VoxelCell cell = cache.get(asLong(bx, by, bz));
         return cell != null && cell.type == TYPE_FULL;
     }
@@ -55,6 +91,7 @@ public class VoxelSnapshot {
         int bx = (int) Math.floor(worldX);
         int by = (int) Math.floor(worldY);
         int bz = (int) Math.floor(worldZ);
+        if (!mayBeSolid(bx, by, bz)) return false;
 
         long posLong = asLong(bx, by, bz);
 
