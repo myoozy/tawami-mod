@@ -3,122 +3,190 @@ package me.mzy.tawami.simulation.physics;
 import java.util.Arrays;
 import java.util.List;
 
-/** Inter-vehicle interior edge contacts, projected serially after the buffered point solve. */
+/**
+ * Inter-vehicle interior edge-edge contacts, projected serially after the
+ * buffered point-triangle solve.
+ */
 final class EdgeContacts {
     static final boolean ENABLED = !Boolean.getBoolean("tawami.disableEdgeContacts");
-    private SoftBodyVehicle[] left = new SoftBodyVehicle[128], right = new SoftBodyVehicle[128];
-    private int[] ids = new int[128 * 6];
-    int count, dropped, resolved;
+    private static final int INITIAL_CAPACITY = 128;
+    private static final int STRIDE = 6;
+    private static final double PARALLEL_EPSILON = 1e-8;
+
+    private SoftBodyVehicle[] vehicleA = new SoftBodyVehicle[INITIAL_CAPACITY];
+    private SoftBodyVehicle[] vehicleB = new SoftBodyVehicle[INITIAL_CAPACITY];
+    // Packed per candidate: [nodeA0, nodeA1, nodeB0, nodeB1, ownerTriA, ownerTriB].
+    private int[] indices = new int[INITIAL_CAPACITY * STRIDE];
+    int count;
+    int dropped;
+    int resolved;
 
     void clear() {
-        Arrays.fill(left, 0, count, null);
-        Arrays.fill(right, 0, count, null);
-        count = dropped = resolved = 0;
+        Arrays.fill(vehicleA, 0, count, null);
+        Arrays.fill(vehicleB, 0, count, null);
+        count = 0;
+        dropped = 0;
+        resolved = 0;
     }
 
     void generate(List<SoftBodyVehicle> vehicles) {
         if (!ENABLED) return;
-        for (int i = 0; i < vehicles.size(); i++) {
-            for (int j = i + 1; j < vehicles.size(); j++) {
-                SoftBodyVehicle a = vehicles.get(i), b = vehicles.get(j);
-                if (a != b) a.collisionChunks.appendEdges(b.collisionChunks, this);
+        int size = vehicles.size();
+        for (int i = 0; i < size; i++) {
+            SoftBodyVehicle first = vehicles.get(i);
+            for (int j = i + 1; j < size; j++) {
+                SoftBodyVehicle second = vehicles.get(j);
+                if (first != second) {
+                    first.collisionChunks.appendEdges(second.collisionChunks, this);
+                }
             }
         }
     }
 
-    void add(SoftBodyVehicle x, int a, int b, int f, SoftBodyVehicle y, int c, int d, int g) {
+    void add(SoftBodyVehicle vehA, int a0, int a1, int ownerTriA,
+             SoftBodyVehicle vehB, int b0, int b1, int ownerTriB) {
         if (count == SoftBodyCollisionManager.MAX_CONTACTS) {
             dropped++;
             return;
         }
-        if (count == left.length) {
-            left = Arrays.copyOf(left, 2 * count);
-            right = Arrays.copyOf(right, 2 * count);
-            ids = Arrays.copyOf(ids, 12 * count);
+        if (count == vehicleA.length) {
+            int nextCapacity = count << 1;
+            vehicleA = Arrays.copyOf(vehicleA, nextCapacity);
+            vehicleB = Arrays.copyOf(vehicleB, nextCapacity);
+            indices = Arrays.copyOf(indices, nextCapacity * STRIDE);
         }
-        left[count] = x;
-        right[count] = y;
-        int k = 6 * count++;
-        ids[k] = a;
-        ids[k + 1] = b;
-        ids[k + 2] = c;
-        ids[k + 3] = d;
-        ids[k + 4] = f;
-        ids[k + 5] = g;
+        vehicleA[count] = vehA;
+        vehicleB[count] = vehB;
+        int base = count++ * STRIDE;
+        indices[base] = a0;
+        indices[base + 1] = a1;
+        indices[base + 2] = b0;
+        indices[base + 3] = b1;
+        indices[base + 4] = ownerTriA;
+        indices[base + 5] = ownerTriB;
     }
 
     int solve() {
         resolved = 0;
-        for (int i = 0, k = 0; i < count; i++, k += 6) {
-            SoftBodyVehicle x = left[i], y = right[i];
-            if (x.triangles.broken[ids[k + 4]] || y.triangles.broken[ids[k + 5]]) continue;
-            if (project(x, ids[k], ids[k + 1], y, ids[k + 2], ids[k + 3])) resolved++;
+        for (int i = 0, base = 0; i < count; i++, base += STRIDE) {
+            SoftBodyVehicle vehA = vehicleA[i];
+            SoftBodyVehicle vehB = vehicleB[i];
+            if (vehA.triangles.broken[indices[base + 4]] || vehB.triangles.broken[indices[base + 5]]) {
+                continue;
+            }
+            if (project(vehA, indices[base], indices[base + 1],
+                    vehB, indices[base + 2], indices[base + 3])) {
+                resolved++;
+            }
         }
         return resolved;
     }
 
-    private static boolean project(SoftBodyVehicle x, int a, int b, SoftBodyVehicle y, int c, int d) {
-        NodeContainer p = x.nodes, q = y.nodes;
-        double ux = p.posX[b] - p.posX[a], uy = p.posY[b] - p.posY[a], uz = p.posZ[b] - p.posZ[a];
-        double vx = q.posX[d] - q.posX[c], vy = q.posY[d] - q.posY[c], vz = q.posZ[d] - q.posZ[c];
-        double dx = x.entityX - y.entityX + p.posX[a] - q.posX[c];
-        double dy = x.entityY - y.entityY + p.posY[a] - q.posY[c];
-        double dz = x.entityZ - y.entityZ + p.posZ[a] - q.posZ[c];
-        double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-        double n2 = nx * nx + ny * ny + nz * nz;
+    private static boolean project(SoftBodyVehicle vehA, int a0, int a1,
+                                   SoftBodyVehicle vehB, int b0, int b1) {
+        NodeContainer nodesA = vehA.nodes;
+        NodeContainer nodesB = vehB.nodes;
         double radius = CollisionPipeline.SOFT_CONTACT_THICKNESS;
+
+        // Per-axis current-position AABB reject: any interior closest pair within
+        // `radius` must overlap within `radius` on all three axes.
+        double a0x = nodesA.posX[a0], a1x = nodesA.posX[a1];
+        double b0x = nodesB.posX[b0], b1x = nodesB.posX[b1];
+        double ox = vehA.entityX - vehB.entityX;
+        double aMinX = Math.min(a0x, a1x) + ox, aMaxX = Math.max(a0x, a1x) + ox;
+        if (aMaxX + radius < Math.min(b0x, b1x) || Math.max(b0x, b1x) + radius < aMinX) return false;
+
+        double a0y = nodesA.posY[a0], a1y = nodesA.posY[a1];
+        double b0y = nodesB.posY[b0], b1y = nodesB.posY[b1];
+        double oy = vehA.entityY - vehB.entityY;
+        double aMinY = Math.min(a0y, a1y) + oy, aMaxY = Math.max(a0y, a1y) + oy;
+        if (aMaxY + radius < Math.min(b0y, b1y) || Math.max(b0y, b1y) + radius < aMinY) return false;
+
+        double a0z = nodesA.posZ[a0], a1z = nodesA.posZ[a1];
+        double b0z = nodesB.posZ[b0], b1z = nodesB.posZ[b1];
+        double oz = vehA.entityZ - vehB.entityZ;
+        double aMinZ = Math.min(a0z, a1z) + oz, aMaxZ = Math.max(a0z, a1z) + oz;
+        if (aMaxZ + radius < Math.min(b0z, b1z) || Math.max(b0z, b1z) + radius < aMinZ) return false;
+
+        double ux = a1x - a0x, uy = a1y - a0y, uz = a1z - a0z;
+        double vx = b1x - b0x, vy = b1y - b0y, vz = b1z - b0z;
+        double dx = ox + a0x - b0x, dy = oy + a0y - b0y, dz = oz + a0z - b0z;
+
+        double nx = uy * vz - uz * vy;
+        double ny = uz * vx - ux * vz;
+        double nz = ux * vy - uy * vx;
+        double n2 = nx * nx + ny * ny + nz * nz;
         double gap = dx * nx + dy * ny + dz * nz;
         if (gap * gap >= radius * radius * n2) return false;
-        double uu = ux * ux + uy * uy + uz * uz, vv = vx * vx + vy * vy + vz * vz;
-        if (n2 <= 1e-8 * uu * vv) return false;
+
+        double uu = ux * ux + uy * uy + uz * uz;
+        double vv = vx * vx + vy * vy + vz * vz;
+        if (n2 <= PARALLEL_EPSILON * uu * vv) return false;
+
+        // Defer division until both closest-point parameters are confirmed strictly interior.
         double uv = ux * vx + uy * vy + uz * vz;
-        double du = dx * ux + dy * uy + dz * uz, dv = dx * vx + dy * vy + dz * vz;
-        double s = (uv * dv - vv * du) / n2, t = (uu * dv - uv * du) / n2;
-        if (!(s > 0 && s < 1 && t > 0 && t < 1)) return false;
+        double du = dx * ux + dy * uy + dz * uz;
+        double dv = dx * vx + dy * vy + dz * vz;
+        double sNum = uv * dv - vv * du;
+        if (!(sNum > 0.0 && sNum < n2)) return false;
+        double tNum = uu * dv - uv * du;
+        if (!(tNum > 0.0 && tNum < n2)) return false;
+
+        double invN2 = 1.0 / n2;
+        double s = sNum * invN2;
+        double t = tNum * invN2;
 
         // Orient from the previous material points, including a small overshoot within the envelope.
-        double old = gap + nx * motion(p.prevPosX, p.posX, a, b, s, q.prevPosX, q.posX, c, d, t)
-                + ny * motion(p.prevPosY, p.posY, a, b, s, q.prevPosY, q.posY, c, d, t)
-                + nz * motion(p.prevPosZ, p.posZ, a, b, s, q.prevPosZ, q.posZ, c, d, t);
-        double scale = Math.copySign(1 / Math.sqrt(n2), old == 0 ? gap : old);
+        double prevGap = gap
+                + nx * motion(nodesA.prevPosX, nodesA.posX, a0, a1, s, nodesB.prevPosX, nodesB.posX, b0, b1, t)
+                + ny * motion(nodesA.prevPosY, nodesA.posY, a0, a1, s, nodesB.prevPosY, nodesB.posY, b0, b1, t)
+                + nz * motion(nodesA.prevPosZ, nodesA.posZ, a0, a1, s, nodesB.prevPosZ, nodesB.posZ, b0, b1, t);
+        double scale = Math.copySign(1.0 / Math.sqrt(n2), prevGap == 0.0 ? gap : prevGap);
         nx *= scale;
         ny *= scale;
         nz *= scale;
-        double speed = nx * relative(p.velX, a, b, s, q.velX, c, d, t)
-                + ny * relative(p.velY, a, b, s, q.velY, c, d, t)
-                + nz * relative(p.velZ, a, b, s, q.velZ, c, d, t);
-        double wa = weight(1 - s, p.mass[a]), wb = weight(s, p.mass[b]);
-        double wc = weight(1 - t, q.mass[c]), wd = weight(t, q.mass[d]);
-        double inv = (1 - s) * wa + s * wb + (1 - t) * wc + t * wd;
-        if (!(inv > 0)) return false;
-        double push = (radius - gap * scale) / inv, impulse = -Math.min(0, speed) / inv;
-        apply(p, a, wa, nx, ny, nz, push, impulse);
-        apply(p, b, wb, nx, ny, nz, push, impulse);
-        apply(q, c, -wc, nx, ny, nz, push, impulse);
-        apply(q, d, -wd, nx, ny, nz, push, impulse);
+
+        double relSpeed = nx * relative(nodesA.velX, a0, a1, s, nodesB.velX, b0, b1, t)
+                + ny * relative(nodesA.velY, a0, a1, s, nodesB.velY, b0, b1, t)
+                + nz * relative(nodesA.velZ, a0, a1, s, nodesB.velZ, b0, b1, t);
+        double wa = weight(1.0 - s, nodesA.mass[a0]);
+        double wb = weight(s, nodesA.mass[a1]);
+        double wc = weight(1.0 - t, nodesB.mass[b0]);
+        double wd = weight(t, nodesB.mass[b1]);
+        double invMassSum = (1.0 - s) * wa + s * wb + (1.0 - t) * wc + t * wd;
+        if (!(invMassSum > 0.0)) return false;
+
+        double push = (radius - gap * scale) / invMassSum;
+        double impulse = -Math.min(0.0, relSpeed) / invMassSum;
+        apply(nodesA, a0, wa, nx, ny, nz, push, impulse);
+        apply(nodesA, a1, wb, nx, ny, nz, push, impulse);
+        apply(nodesB, b0, -wc, nx, ny, nz, push, impulse);
+        apply(nodesB, b1, -wd, nx, ny, nz, push, impulse);
         return true;
     }
 
-    private static double weight(double w, float mass) {
-        return mass > 0 ? w / mass : 0;
+    private static double weight(double barycentric, float mass) {
+        return mass > 0.0f ? barycentric / mass : 0.0;
     }
 
-    private static double motion(float[] prev, float[] now, int a, int b, double s,
-                                 float[] prevQ, float[] nowQ, int c, int d, double t) {
-        return relative(prev, a, b, s, prevQ, c, d, t) - relative(now, a, b, s, nowQ, c, d, t);
+    private static double motion(float[] prevA, float[] nowA, int a0, int a1, double s,
+                                 float[] prevB, float[] nowB, int b0, int b1, double t) {
+        return relative(prevA, a0, a1, s, prevB, b0, b1, t)
+                - relative(nowA, a0, a1, s, nowB, b0, b1, t);
     }
 
-    private static double relative(float[] p, int a, int b, double s, float[] q, int c, int d, double t) {
-        return (1 - s) * p[a] + s * p[b] - (1 - t) * q[c] - t * q[d];
+    private static double relative(float[] arrA, int a0, int a1, double s,
+                                   float[] arrB, int b0, int b1, double t) {
+        return (1.0 - s) * arrA[a0] + s * arrA[a1] - (1.0 - t) * arrB[b0] - t * arrB[b1];
     }
 
-    private static void apply(NodeContainer n, int i, double w, double x, double y, double z,
-                              double push, double impulse) {
-        n.posX[i] += (float) (x * w * push);
-        n.posY[i] += (float) (y * w * push);
-        n.posZ[i] += (float) (z * w * push);
-        n.velX[i] += (float) (x * w * impulse);
-        n.velY[i] += (float) (y * w * impulse);
-        n.velZ[i] += (float) (z * w * impulse);
+    private static void apply(NodeContainer nodes, int index, double w,
+                              double nx, double ny, double nz, double push, double impulse) {
+        nodes.posX[index] += (float) (nx * w * push);
+        nodes.posY[index] += (float) (ny * w * push);
+        nodes.posZ[index] += (float) (nz * w * push);
+        nodes.velX[index] += (float) (nx * w * impulse);
+        nodes.velY[index] += (float) (ny * w * impulse);
+        nodes.velZ[index] += (float) (nz * w * impulse);
     }
 }

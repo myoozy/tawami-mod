@@ -167,7 +167,7 @@ final class VehicleIslandStepper {
                 if (dsuFind(i) == dsuFind(j)) continue;
                 CollisionChunkIndex cj = activeVehicles.get(j).collisionChunks;
                 if (ci.hasAnyChunkOverlap(cj) || cj.hasAnyChunkOverlap(ci)
-                        || (EdgeContacts.ENABLED && ci.appendEdges(cj, null))) {
+                        || (EdgeContacts.ENABLED && ci.hasAnyMeshletOverlap(cj))) {
                     dsuUnion(i, j);
                 }
             }

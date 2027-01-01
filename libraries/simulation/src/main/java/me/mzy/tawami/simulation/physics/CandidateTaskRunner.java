@@ -53,7 +53,6 @@ final class CandidateTaskRunner {
                            boolean singleVehicleSerial,
                            boolean detailedTimings) {
         long started = detailedTimings ? System.nanoTime() : 0L;
-        collisionManager.edges.generate(targetVehicles);
         if (singleVehicleSerial && targetVehicles.size() == 1) {
             SoftBodyVehicle vehicle = targetVehicles.get(0);
             CollisionPipeline.clearCandidateStats(vehicle);
@@ -72,10 +71,21 @@ final class CandidateTaskRunner {
         }
 
         int taskCount = configure(targetVehicles);
-        IntStream.range(0, taskCount).parallel().forEach(task ->
+        boolean runEdges = EdgeContacts.ENABLED && targetVehicles.size() > 1;
+        int totalTasks = runEdges ? taskCount + 1 : taskCount;
+        // Edge candidate generation touches disjoint state (EdgeIndex + EdgeContacts),
+        // so it can overlap with the parallel point-triangle candidate wave while still
+        // producing its edge list deterministically in a single task.
+        IntStream.range(0, totalTasks).parallel().forEach(task -> {
+            if (runEdges && task == 0) {
+                collisionManager.edges.generate(targetVehicles);
+            } else {
+                int ptTask = runEdges ? task - 1 : task;
                 pipeline.generateChunkCollisionCandidates(
-                        vehicles[task], targetVehicles,
-                        meshletStarts[task], meshletEnds[task], buffers[task]));
+                        vehicles[ptTask], targetVehicles,
+                        meshletStarts[ptTask], meshletEnds[ptTask], buffers[ptTask]);
+            }
+        });
         long parallelFinished = detailedTimings ? System.nanoTime() : 0L;
         for (int task = 0; task < taskCount; task++) {
             CollisionCandidateBuffer buffer = buffers[task];
