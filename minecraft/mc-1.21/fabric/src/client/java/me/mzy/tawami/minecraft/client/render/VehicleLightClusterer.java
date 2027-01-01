@@ -204,8 +204,7 @@ final class VehicleLightClusterer {
             out.heightTan = heightTan;
             out.focusRatio = MathHelper.clamp(lights.innerAngleDeg[i] / Math.max(1f, lights.outerAngleDeg[i]), 0.1f, 0.9f);
             out.hasCutoff = isLow;
-            // Enable low-cost 32x16 occlusion for all long-range spotlights regardless of legacy GPU shadow-map flag.
-            out.castShadows = !point && effRange > 8.5f;
+            out.castShadows = !point && lights.castShadows[i];
             out.isPointLight = point;
             activeCount++;
         }
@@ -222,7 +221,7 @@ final class VehicleLightClusterer {
                 Cluster cand = clusterPool[c];
                 if (cand.memberCount >= MAX_MEMBERS_PER_CLUSTER) continue;
                 if (cand.isPointLight != light.isPointLight) continue;
-                if (cand.castShadows != light.castShadows) continue;
+                if ((cand.frame.range > 8.5f) != (light.range > 8.5f)) continue;
                 if (cand.frame.lamp.distanceSquared(light.pos) > CLUSTER_MAX_DIST_SQ) continue;
                 if (cand.frame.forward.dot(light.fwd) < CLUSTER_MIN_COS) continue;
                 target = cand;
@@ -237,6 +236,9 @@ final class VehicleLightClusterer {
                 target.frame.lamp.set(light.pos);
                 target.frame.forward.set(light.fwd);
                 target.frame.up.set(light.up);
+                target.frame.range = light.range;
+            } else {
+                target.castShadows |= light.castShadows;
             }
             target.members[target.memberCount++] = light;
         }
