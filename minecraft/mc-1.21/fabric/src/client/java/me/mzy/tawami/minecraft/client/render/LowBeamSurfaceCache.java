@@ -14,10 +14,6 @@ import org.joml.Vector3f;
 
 import java.util.Arrays;
 
-import static me.mzy.tawami.minecraft.client.render.LowBeamFrame.HEIGHT;
-import static me.mzy.tawami.minecraft.client.render.LowBeamFrame.RANGE;
-import static me.mzy.tawami.minecraft.client.render.LowBeamFrame.WIDTH;
-
 /**
  * Per-vehicle flat-array cache of exposed receiving block faces inside an
  * expanded headlight cone. Projection still runs every render frame using the
@@ -31,9 +27,6 @@ final class LowBeamSurfaceCache {
     /** Refresh parked vehicles every 0.5 s (10 ticks) to pick up nearby block edits. */
     static final long REFRESH_TICKS = 10L;
 
-    static final float EXPANDED_RANGE = RANGE + MOVE_THRESHOLD + 0.5f;
-    static final float EXPANDED_WIDTH = WIDTH + 0.32f;
-    static final float EXPANDED_HEIGHT = HEIGHT + 0.25f;
     static final float EXPANDED_LAT_MARGIN = MOVE_THRESHOLD + 1.1f;
     static final float EXPANDED_VERT_MARGIN = MOVE_THRESHOLD + 1.0f;
 
@@ -65,6 +58,7 @@ final class LowBeamSurfaceCache {
     long cachedWorldTime = Long.MIN_VALUE;
     int baseX, baseY, baseZ;
     double cachedLampX, cachedLampY, cachedLampZ;
+    float cachedRange, cachedWidth, cachedHeight;
     final Vector3f cachedForward = new Vector3f();
     final Vector3f cachedUp = new Vector3f();
 
@@ -91,6 +85,11 @@ final class LowBeamSurfaceCache {
         if (dx * dx + dy * dy + dz * dz > MOVE_THRESHOLD_SQ) {
             return false;
         }
+        if (frame.range > cachedRange + 0.25f
+                || frame.width > cachedWidth + 0.05f
+                || frame.height > cachedHeight + 0.05f) {
+            return false;
+        }
         return frame.forward.dot(cachedForward) >= ANGLE_COS_THRESHOLD
                 && frame.up.dot(cachedUp) >= ANGLE_COS_THRESHOLD;
     }
@@ -105,6 +104,9 @@ final class LowBeamSurfaceCache {
         this.cachedLampX = lampWorldX;
         this.cachedLampY = lampWorldY;
         this.cachedLampZ = lampWorldZ;
+        this.cachedRange = frame.range;
+        this.cachedWidth = frame.width;
+        this.cachedHeight = frame.height;
         this.cachedForward.set(frame.forward);
         this.cachedUp.set(frame.up);
         this.count = 0;
@@ -150,14 +152,18 @@ final class LowBeamSurfaceCache {
         float lampRelY = (float) (lampWorldY - baseY);
         float lampRelZ = (float) (lampWorldZ - baseZ);
 
+        float expandedRange = f.range + MOVE_THRESHOLD + 0.5f;
+        float expandedWidth = f.width + 0.32f;
+        float expandedHeight = f.height + 0.25f;
+
         float loX = lampRelX - MOVE_THRESHOLD, hiX = lampRelX + MOVE_THRESHOLD;
         float loY = lampRelY - MOVE_THRESHOLD, hiY = lampRelY + MOVE_THRESHOLD;
         float loZ = lampRelZ - MOVE_THRESHOLD, hiZ = lampRelZ + MOVE_THRESHOLD;
         for (int i = 0; i < 4; i++) {
             tmp.set(lampRelX, lampRelY, lampRelZ)
-                    .fma(EXPANDED_RANGE, f.forward)
-                    .fma((i % 2 == 0 ? EXPANDED_WIDTH : -EXPANDED_WIDTH) * EXPANDED_RANGE, f.side)
-                    .fma((i < 2 ? EXPANDED_HEIGHT : -EXPANDED_HEIGHT) * EXPANDED_RANGE, f.up);
+                    .fma(expandedRange, f.forward)
+                    .fma((i % 2 == 0 ? expandedWidth : -expandedWidth) * expandedRange, f.side)
+                    .fma((i < 2 ? expandedHeight : -expandedHeight) * expandedRange, f.up);
             if (tmp.x - 1f < loX) loX = tmp.x - 1f;
             if (tmp.y - 1f < loY) loY = tmp.y - 1f;
             if (tmp.z - 1f < loZ) loZ = tmp.z - 1f;
@@ -219,14 +225,14 @@ final class LowBeamSurfaceCache {
                             for (int bx = bx0; bx <= bx1; bx++) {
                                 float dx = (bx - baseX) + 0.5f - lampRelX;
                                 float d = dx * fx + dy * fy + dz * fz;
-                                if (d < -(MOVE_THRESHOLD + 0.87f) || d > EXPANDED_RANGE + 0.87f) {
+                                if (d < -(MOVE_THRESHOLD + 0.87f) || d > expandedRange + 0.87f) {
                                     continue;
                                 }
                                 float dPos = d > 0f ? d : 0f;
-                                if (Math.abs(dx * sx + dy * sy + dz * sz) > EXPANDED_WIDTH * dPos + EXPANDED_LAT_MARGIN) {
+                                if (Math.abs(dx * sx + dy * sy + dz * sz) > expandedWidth * dPos + EXPANDED_LAT_MARGIN) {
                                     continue;
                                 }
-                                if (Math.abs(dx * ux + dy * uy + dz * uz) > EXPANDED_HEIGHT * dPos + EXPANDED_VERT_MARGIN) {
+                                if (Math.abs(dx * ux + dy * uy + dz * uz) > expandedHeight * dPos + EXPANDED_VERT_MARGIN) {
                                     continue;
                                 }
 

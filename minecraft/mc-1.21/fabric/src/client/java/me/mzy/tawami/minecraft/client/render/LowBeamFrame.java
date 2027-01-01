@@ -7,12 +7,13 @@ import org.joml.Vector3f;
 /** All coordinates relative to the interpolated entity origin. */
 final class LowBeamFrame {
     static final float RANGE = 16, WIDTH = 0.58f, HEIGHT = 0.30f;
+    float range = RANGE, width = WIDTH, height = HEIGHT;
     private float handedness;
     final Vector3f lamp = new Vector3f(), forward = new Vector3f(), up = new Vector3f(), side = new Vector3f();
     private final Vector3f tmp = new Vector3f();
     private NodeContainer mounted;
     private RefNodes refs;
-    private float front, lateral, height;
+    private float front, lateral, mountHeight;
 
     boolean update(NodeContainer nodes, RefNodes r, float[] x, float[] y, float[] z) {
         if (r == null || !valid(r.ref(), nodes) || !valid(r.back(), nodes) || !valid(r.left(), nodes)) return false;
@@ -38,11 +39,11 @@ final class LowBeamFrame {
             }
             float min = Float.POSITIVE_INFINITY, max = Float.NEGATIVE_INFINITY;
             front = max;
-            height = min;
+            mountHeight = min;
             for (int i = 0; i < nodes.count; i++) {
                 tmp.set(nodes.baseX[i], nodes.baseY[i], nodes.baseZ[i]).sub(lamp);
                 front = Math.max(front, tmp.dot(forward));
-                height = Math.min(height, tmp.dot(up));
+                mountHeight = Math.min(mountHeight, tmp.dot(up));
                 min = Math.min(min, tmp.dot(side));
                 max = Math.max(max, tmp.dot(side));
             }
@@ -51,7 +52,7 @@ final class LowBeamFrame {
             refs = r;
         }
         if (!basis(rx, ry, rz, bx, by, bz, lx, ly, lz)) return false;
-        lamp.fma(front + 0.05f, forward).fma(lateral, side).fma(height + 0.75f, up);
+        lamp.fma(front + 0.05f, forward).fma(lateral, side).fma(mountHeight + 0.75f, up);
         // Aim three degrees below the chassis horizon.
         forward.fma(-0.05241f, up).normalize();
         forward.cross(side, up).normalize();
@@ -63,9 +64,9 @@ final class LowBeamFrame {
         lo.set(lamp);
         hi.set(lamp);
         for (int i = 0; i < 4; i++) {
-            tmp.set(lamp).fma(RANGE, forward)
-                    .fma((i % 2 == 0 ? WIDTH : -WIDTH) * RANGE, side)
-                    .fma((i < 2 ? HEIGHT : -HEIGHT) * RANGE, up);
+            tmp.set(lamp).fma(range, forward)
+                    .fma((i % 2 == 0 ? width : -width) * range, side)
+                    .fma((i < 2 ? height : -height) * range, up);
             lo.min(tmp);
             hi.max(tmp);
         }
