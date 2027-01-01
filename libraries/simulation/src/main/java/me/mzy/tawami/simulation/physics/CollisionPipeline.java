@@ -839,6 +839,7 @@ public final class CollisionPipeline {
                 }
             }
         }
+        EnvironmentEdgeContacts.solve(vehicle, snapshot);
     }
 
     private static void resolveEnvironmentAxisHit(

@@ -110,6 +110,7 @@ final class CollisionChunkIndex {
         meshlets = refineLeavesByAtomicIsland(meshlets, true);
         triangleMembers = flatten(meshlets);
         edgeIndex = null;
+        surfaceEdges = null;
         triangleMeshletStart = starts(meshlets);
         regroupableMeshletCount = countMultiMemberLeaves(meshlets);
         refreshSuperIslandTags();
@@ -908,6 +909,14 @@ final class CollisionChunkIndex {
             Math.sqrt(2.0) * CollisionPipeline.SOFT_CONTACT_THICKNESS + 1e-6;
 
     private EdgeIndex edgeIndex;
+    private EnvironmentEdgeContacts.SurfaceEdges surfaceEdges;
+
+    EnvironmentEdgeContacts.SurfaceEdges surfaceEdges() {
+        if (surfaceEdges == null || surfaceEdges.builtTriangleCount != vehicle.triangles.count) {
+            surfaceEdges = new EnvironmentEdgeContacts.SurfaceEdges(vehicle.triangles);
+        }
+        return surfaceEdges;
+    }
 
     boolean surfaceOverlap(CollisionChunkIndex other) {
         return overlaps(allMeshletsMinX, allMeshletsMinY, allMeshletsMinZ,

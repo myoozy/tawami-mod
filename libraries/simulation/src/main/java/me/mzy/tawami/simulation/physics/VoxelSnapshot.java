@@ -42,6 +42,15 @@ public class VoxelSnapshot {
         }
     }
 
+    public VoxelCell cellAt(int bx, int by, int bz) {
+        return cache.get(asLong(bx, by, bz));
+    }
+
+    public boolean isFullBlock(int bx, int by, int bz) {
+        VoxelCell cell = cache.get(asLong(bx, by, bz));
+        return cell != null && cell.type == TYPE_FULL;
+    }
+
     public boolean isSolid(double worldX, double worldY, double worldZ) {
         int bx = (int) Math.floor(worldX);
         int by = (int) Math.floor(worldY);
