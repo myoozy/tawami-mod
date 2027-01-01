@@ -11,18 +11,18 @@ class VehicleLightClustererTest {
 
     private static SoftBodyVehicle createSyntheticVehicle() {
         SoftBodyVehicle v = new SoftBodyVehicle("synthetic_car");
-        // 3 chassis nodes defining an orthonormal prop frame:
-        // node 0 = origin (0, 0.75, 2), node 1 = +X right (-1, 0.75, 2), node 2 = +Y forward (0, 0.75, 3)
-        // => ex = (-1,0,0), ey = (0,0,1) [forward], ez = ex x ey = (0,1,0) [up]
-        // Default spotlight forward = +ey = (0,0,+1) [forward]!
+        // 3 chassis nodes defining an orthonormal vertical prop frame:
+        // node 0 = origin (0, 0.75, 2), node 1 = +X right (-1, 0.75, 2), node 2 = +Y up (0, 1.75, 2)
+        // => ex = (-1,0,0), ey = (0,1,0) [up], ez = ex x ey = (0,0,-1) [backward]
+        // With PropRuntime's localObjectToProp: object +Y -> -ez = (0,0,+1) [forward], object +Z -> +ey = (0,1,0) [up].
         v.nodes.count = 6;
         setNode(v, 0, 0f, 0.75f, 2f);
         setNode(v, 1, -1f, 0.75f, 2f);
-        setNode(v, 2, 0f, 0.75f, 3f);
+        setNode(v, 2, 0f, 1.75f, 2f);
         // Second independent frame for a side-mounted lamp or bent lamp (starts identical)
         setNode(v, 3, -0.75f, 0.75f, 2f);
         setNode(v, 4, -1.75f, 0.75f, 2f);
-        setNode(v, 5, -0.75f, 0.75f, 3f);
+        setNode(v, 5, -0.75f, 1.75f, 2f);
         return v;
     }
 
@@ -193,6 +193,40 @@ class VehicleLightClustererTest {
         int highUpper = regionRedSum(highEyes, 64, 16, 48, 4, 24);
         assertTrue(highUpper > lowUpper * 3 + 500,
                 "High beam should illuminate above low-beam cutoff: lowUpper=" + lowUpper + " highUpper=" + highUpper);
+    }
+
+    @Test
+    void mirroredObliqueHousingFramesAimForwardAndStayUprightWhenClustered() {
+        SoftBodyVehicle v = new SoftBodyVehicle("synthetic_mirrored");
+        v.nodes.count = 6;
+        // Right housing frame: idX points inward (+X), idY points up (+Y) -> ez points forward (+Z),
+        // so baseRotation.x = -180 aims object +Y (-ez) straight forward (+Z) with inverted raw object +Z (-Y).
+        setNode(v, 0, -0.8f, 0.7f, 2.0f);
+        setNode(v, 1, -0.5f, 0.7f, 2.0f);
+        setNode(v, 2, -0.8f, 1.0f, 2.0f);
+        // Left mirrored housing frame: idX points inward (-X), idY points up (+Y) -> ez points backward (-Z),
+        // so baseRotation.x = 0 aims object +Y (-ez) straight forward (+Z) with upright raw object +Z (+Y).
+        setNode(v, 3, 0.8f, 0.7f, 2.0f);
+        setNode(v, 4, 0.5f, 0.7f, 2.0f);
+        setNode(v, 5, 0.8f, 1.0f, 2.0f);
+
+        v.lights.register(false, "lowbeam", null, 0, 1, 2,
+                -180f, 0f, 0f, 0f, 0f, 0f, false,
+                0f, 0f, 0f, false, 0f, 0f, 0f, false,
+                1f, 0.95f, 0.9f, 40f, 1.0f, 25f, 65f, true, null);
+        v.lights.register(false, "lowbeam", null, 3, 4, 5,
+                0f, 0f, 0f, 0f, 0f, 0f, false,
+                0f, 0f, 0f, false, 0f, 0f, 0f, false,
+                1f, 0.95f, 0.9f, 40f, 1.0f, 25f, 65f, true, null);
+
+        v.lamps.press(LampCircuit.Control.HEADLAMPS);
+        VehicleLightClusterer clusterer = new VehicleLightClusterer();
+        assertEquals(1, clusterer.evaluateAndCluster(v, samplerFor(v)));
+        VehicleLightClusterer.Cluster merged = clusterer.cluster(0);
+        assertEquals(2, merged.memberCount);
+        assertTrue(merged.frame.forward.z > 0.99f, "Merged beam must aim forward (+Z), got " + merged.frame.forward);
+        assertTrue(merged.frame.up.y > 0.99f && Float.isFinite(merged.frame.up.y),
+                "Merged beam up vector must stay finite and upright (+Y), got " + merged.frame.up);
     }
 
     private static int regionRedSum(int[] abgr, int size, int x0, int x1, int y0, int y1) {

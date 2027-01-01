@@ -29,3 +29,10 @@ See the [source overview and versioned records](../../SOURCE_PROVENANCE.md).
   HDR peak normalization and the textureless additive renderer path are Tawami
   designs. Synthetic tests cover the material plan and tint, while in-game
   rendering remains unverified by those tests.
+
+## Spotlight local frame alignment
+
+- **Local `baseRotation` prop-frame alignment.** Aligned `VehicleLightClusterer`
+  with existing `PropRuntime` local object-to-prop axis mapping so oblique and
+  mirrored housing triangles aim consistently, and stabilized mirrored up-axis
+  orientation against the vehicle up vector. Covered by synthetic clustering tests.

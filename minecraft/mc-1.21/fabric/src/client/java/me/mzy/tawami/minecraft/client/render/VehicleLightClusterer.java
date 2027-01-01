@@ -3,6 +3,7 @@ package me.mzy.tawami.minecraft.client.render;
 import me.mzy.tawami.simulation.physics.NodeContainer;
 import me.mzy.tawami.simulation.physics.SlotTransform;
 import me.mzy.tawami.simulation.physics.SoftBodyVehicle;
+import me.mzy.tawami.simulation.physics.VehicleCameraData.RefNodes;
 import me.mzy.tawami.simulation.physics.VehicleLightContainer;
 import net.minecraft.util.math.MathHelper;
 import org.joml.Matrix3f;
@@ -78,9 +79,13 @@ final class VehicleLightClusterer {
     private int activeCount;
     private int clusterCount;
 
+    /** Same local object-to-prop axis map as {@link me.mzy.tawami.simulation.physics.PropRuntime}. */
+    private static final Matrix3f LOCAL_OBJECT_TO_PROP = new Matrix3f(1, 0, 0, 0, 0, -1, 0, 1, 0);
+
     private final float[] nRef = new float[3], nX = new float[3], nY = new float[3];
     private final Vector3f ex = new Vector3f(), ey = new Vector3f(), ez = new Vector3f(), eyRaw = new Vector3f();
     private final Vector3f rex = new Vector3f(), rey = new Vector3f(), rez = new Vector3f(), tmp = new Vector3f();
+    private final Vector3f vehUp = new Vector3f(0f, 1f, 0f);
     private final Matrix3f liveMat = new Matrix3f(), restMat = new Matrix3f(), rotMat = new Matrix3f(), tmpMat = new Matrix3f();
 
     VehicleLightClusterer() {
@@ -108,6 +113,7 @@ final class VehicleLightClusterer {
         if (lights.count == 0 || nodes.count == 0) {
             return 0;
         }
+        resolveVehicleUp(vehicle, sampler);
 
         for (int i = 0; i < lights.count && activeCount < MAX_ACTIVE_LIGHTS; i++) {
             String deform = lights.deformGroup[i];
@@ -185,10 +191,15 @@ final class VehicleLightClusterer {
                 tmpMat.getColumn(1, out.up).normalize();
             } else {
                 localBaseRotationMatrix(lights.baseRotX[i], lights.baseRotY[i], lights.baseRotZ[i], rotMat);
-                tmpMat.set(liveMat).mul(rotMat);
-                // Default local prop spotlight emits along +ey = (0,1,0), up = +ez = (0,0,1)
+                // Match PropRuntime's localObjectToProp * baseRotation placement so oblique
+                // housing triangles (idRef, idX, idY) rotate in the same object axes as mesh props.
+                tmpMat.set(liveMat).mul(LOCAL_OBJECT_TO_PROP).mul(rotMat);
                 tmpMat.getColumn(1, out.fwd).normalize();
                 tmpMat.getColumn(2, out.up).normalize();
+                // Mirrored left/right ref-node triangles can invert object +Z by 180 deg around the beam axis.
+                if (out.up.dot(vehUp) < 0f) {
+                    out.up.negate();
+                }
             }
             out.up.cross(out.fwd, out.side);
             if (out.side.lengthSquared() < 1e-6f || !out.pos.isFinite() || !out.fwd.isFinite()) {
@@ -291,13 +302,21 @@ final class VehicleLightClusterer {
             ActiveLight m = cluster.members[i];
             f.lamp.add(m.pos);
             f.forward.add(m.fwd);
-            f.up.add(m.up);
+            if (f.up.lengthSquared() > 1e-6f && f.up.dot(m.up) < 0f) {
+                f.up.sub(m.up);
+            } else {
+                f.up.add(m.up);
+            }
             if (m.range > maxRange) maxRange = m.range;
         }
         float invN = 1f / n;
         f.lamp.mul(invN);
         f.forward.normalize();
-        f.up.normalize();
+        if (f.up.lengthSquared() < 1e-6f) {
+            f.up.set(vehUp);
+        } else {
+            f.up.normalize();
+        }
         f.up.cross(f.forward, f.side);
         if (f.side.lengthSquared() < 1e-6f) {
             f.side.set(1, 0, 0);
@@ -529,6 +548,21 @@ final class VehicleLightClusterer {
                 yield wash * Math.sqrt(wash);
             }
         };
+    }
+
+    private void resolveVehicleUp(SoftBodyVehicle vehicle, NodeSampler sampler) {
+        vehUp.set(0f, 1f, 0f);
+        RefNodes refs = vehicle.cameras.refNodes();
+        if (refs == null) return;
+        if (!sampler.sample(refs.ref(), nRef) || !sampler.sample(refs.back(), nX) || !sampler.sample(refs.left(), nY)) {
+            return;
+        }
+        ex.set(nY[0] - nRef[0], nY[1] - nRef[1], nY[2] - nRef[2]);
+        eyRaw.set(nX[0] - nRef[0], nX[1] - nRef[1], nX[2] - nRef[2]);
+        ex.cross(eyRaw, tmp);
+        if (tmp.lengthSquared() > 1e-6f) {
+            vehUp.set(tmp).normalize();
+        }
     }
 
     private boolean computeRestBasis(NodeContainer nodes, int rIdx, int xIdx, int yIdx) {
