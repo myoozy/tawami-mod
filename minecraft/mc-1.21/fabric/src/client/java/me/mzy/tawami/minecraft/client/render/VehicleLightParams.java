@@ -83,18 +83,17 @@ final class VehicleLightParams {
     /** Near-field reference distance used to size cluster cone envelopes without clipping separated lamps. */
     static final float CLUSTER_REF_DIST_MAX = 3.0f;
     static final float CLUSTER_REF_DIST_FRAC = 0.35f;
-    static final float MAX_CLUSTER_WIDTH = 1.30f;
-    static final float MAX_CLUSTER_HEIGHT = 0.85f;
-    static final float MIN_MULTI_LAMP_HEIGHT = 0.48f;
+    static final float MAX_CLUSTER_WIDTH = 1.45f;
+    static final float MAX_CLUSTER_HEIGHT = 0.90f;
+    static final float MIN_MULTI_LAMP_HEIGHT = 0.58f;
     static final double COOKIE_ASSUMED_LAMP_HEIGHT = 0.75;
-    static final double COOKIE_MIN_ROW_DIST = 1.35;
+    static final double COOKIE_MIN_ROW_DIST = 0.85;
     static final double COOKIE_OVERLAP_COMPRESSION = 0.18;
     static final double COOKIE_EDGE_FADE_SLOPE = 12.0;
 
-    // Low-beam layered lobe weights: focused inner core + per-lamp body + wide roadside spill.
-    static final double LOW_BEAM_CORE_WEIGHT = 0.55;
-    static final double LOW_BEAM_BODY_WEIGHT = 0.62;
-    static final double LOW_BEAM_SPILL_WEIGHT = 0.13;
+    // Low-beam layered lobe weights: focused per-lamp core + wide horizontal fan.
+    static final double LOW_BEAM_CORE_WEIGHT = 0.68;
+    static final double LOW_BEAM_FAN_WEIGHT = 0.52;
 
     // --- Fallback single low-beam frame (vehicles without authored JBeam lights) ---
     static final float FALLBACK_RANGE = 16f;

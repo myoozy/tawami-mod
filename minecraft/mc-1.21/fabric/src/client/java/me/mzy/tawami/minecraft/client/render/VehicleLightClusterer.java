@@ -28,9 +28,9 @@ final class VehicleLightClusterer {
 
     /** Per-role beam geometry (horizontal tangent scale/clamps, vertical tangent) and brightness gain. */
     enum OpticalRole {
-        LOW_BEAM  (0.90f, 0.52f, 0.82f, 0.48f, 0.72f),
-        HIGH_BEAM (0.82f, 0.48f, 0.76f, 0.50f, 1.15f),
-        FOG       (0.95f, 0.60f, 0.90f, 0.30f, 0.65f),
+        LOW_BEAM  (1.00f, 0.62f, 0.95f, 0.58f, 0.76f),
+        HIGH_BEAM (0.88f, 0.52f, 0.85f, 0.58f, 1.15f),
+        FOG       (1.00f, 0.70f, 1.00f, 0.34f, 0.68f),
         AUX_SIGNAL(1.00f, 0.60f, 0.95f, 0.58f, 0.55f);
 
         final float widthScale;
@@ -496,16 +496,14 @@ final class VehicleLightClusterer {
                 double step = -0.06 - 0.09 * MathHelper.clamp((mh - 0.05) * 4.0, 0.0, 1.0);
                 double cutoff = MathHelper.clamp((mv - step) * 14.0, 0.0, 1.0);
                 if (cutoff <= 0.0) yield 0.0;
-                // Focused inner core + per-lamp body (preserves near-bumper dual-cone separation & V-overlap)
-                // plus a wide, softer roadside spill across the full horizontal beam angle.
-                double dyHot = mv - (step + 0.14);
+                // Focused per-lamp core (extends down to the bumper so dual headlights separate cleanly)
+                // + full-width horizontal fan (brightest at mid-road so roadsides are lit across the full FOV).
                 double vEnv = Math.sqrt(1.0 - mv * mv);
-                double hotspot = Math.exp(-(mh * mh / 0.06 + dyHot * dyHot / 0.07));
-                double beamBody = Math.exp(-(mh * mh / 0.08)) * vEnv;
-                double wideSpill = Math.pow(1.0 - mh * mh, 0.65) * vEnv;
-                yield cutoff * (VehicleLightParams.LOW_BEAM_CORE_WEIGHT * hotspot
-                        + VehicleLightParams.LOW_BEAM_BODY_WEIGHT * beamBody
-                        + VehicleLightParams.LOW_BEAM_SPILL_WEIGHT * wideSpill);
+                double core = Math.exp(-(mh * mh / 0.12)) * vEnv;
+                double dyFan = (mv - 0.16) / 0.40;
+                double wideFan = Math.pow(1.0 - mh * mh, 0.75) * Math.exp(-(dyFan * dyFan));
+                yield cutoff * (VehicleLightParams.LOW_BEAM_CORE_WEIGHT * core
+                        + VehicleLightParams.LOW_BEAM_FAN_WEIGHT * wideFan);
             }
             case HIGH_BEAM -> {
                 // Punchy central driving-beam core + broad unclipped halo for distant + roadside illumination.

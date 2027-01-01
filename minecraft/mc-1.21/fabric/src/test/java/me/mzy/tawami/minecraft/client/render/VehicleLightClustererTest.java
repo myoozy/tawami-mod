@@ -89,8 +89,13 @@ class VehicleLightClustererTest {
                 "Near-bumper cookie should show two separated left/right beams with darker center gap: side="
                         + avgSide + " center=" + avgCenter);
 
-        // Mid-road rows: overlapping center is brighter than a single lamp!
+        // Mid-road rows: overlapping center is brighter than a single lamp, AND outer horizontal wings stay bright!
         int midDualCenter = regionRedSum(eyes, size, 52, 76, 62, 78);
+        int midOuterLeft = regionRedSum(eyes, size, 16, 36, 62, 78);
+        int midOuterRight = regionRedSum(eyes, size, 92, 112, 62, 78);
+        double avgOuterWing = 0.5 * (midOuterLeft + midOuterRight) / (20.0 * 16.0);
+        assertTrue(avgOuterWing > 55.0,
+                "Wide horizontal FOV should illuminate outer thirds of the beam clearly: avgOuterWing=" + avgOuterWing);
 
         // Break the left headlight via deformGroup -> 1 surviving lamp with new signature & lower center overlap
         v.triggerDeformGroup("headlight_L");
