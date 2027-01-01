@@ -93,6 +93,11 @@ public final class LampCircuit {
         return !channels.isEmpty();
     }
 
+    /** Current headlamp switch state: 0 = off, 1 = low beam, 2 = high beam. */
+    public int beamState() {
+        return beams;
+    }
+
     public void press(Control action) {
         switch (action) {
             case HEADLAMPS -> beams = (beams + 1) % 3;

@@ -29,6 +29,13 @@ final class VehicleLightClusterer {
         boolean sample(int nodeIndex, float[] out);
     }
 
+    enum OpticalRole {
+        LOW_BEAM,
+        HIGH_BEAM,
+        FOG,
+        AUX_SIGNAL
+    }
+
     static final class ActiveLight {
         final Vector3f pos = new Vector3f();
         final Vector3f fwd = new Vector3f();
@@ -39,7 +46,7 @@ final class VehicleLightClusterer {
         float range;
         float widthTan, heightTan;
         float focusRatio;
-        boolean hasCutoff;
+        OpticalRole role = OpticalRole.LOW_BEAM;
         boolean castShadows;
         boolean isPointLight;
     }
@@ -178,34 +185,67 @@ final class VehicleLightClusterer {
             out.side.normalize();
             out.fwd.cross(out.side, out.up).normalize();
 
-            // 3. Optical parameters
+            // 3. Optical role & parameters derived directly from JBeam func + headlamp switch state
             boolean point = lights.isPointLight[i];
+            int beamState = vehicle.lamps.beamState();
+            OpticalRole role = classifyRole(func, point, beamState);
+
+            // Dual-filament/bi-projector "lowhighbeam" lifts slightly when switched from low to high beam.
+            if (role == OpticalRole.HIGH_BEAM && func != null
+                    && func.toLowerCase(Locale.ROOT).contains("lowhighbeam")) {
+                out.fwd.fma(0.045f, out.up).normalize();
+                out.fwd.cross(out.side, out.up).normalize();
+            }
+
             float rawRange = lights.range[i];
             float effRange;
-            if (point) {
-                effRange = MathHelper.clamp(rawRange, 3.5f, 7.0f);
+            if (point || role == OpticalRole.AUX_SIGNAL) {
+                effRange = MathHelper.clamp(rawRange, 3.5f, 7.5f);
+            } else if (role == OpticalRole.HIGH_BEAM) {
+                effRange = MathHelper.clamp(18f + Math.max(0f, rawRange - 10f) * 0.22f, 22f, 28f);
+            } else if (role == OpticalRole.FOG) {
+                effRange = MathHelper.clamp(10f + Math.max(0f, rawRange - 10f) * 0.12f, 10f, 14f);
             } else if (rawRange <= 10f) {
                 effRange = MathHelper.clamp(rawRange, 3.5f, 8.0f);
             } else {
-                effRange = MathHelper.clamp(12f + (rawRange - 10f) * 0.16f, 12f, 22f);
+                effRange = MathHelper.clamp(12f + (rawRange - 10f) * 0.14f, 12f, 17f);
             }
-            String lowerFunc = func != null ? func.toLowerCase(Locale.ROOT) : "";
-            boolean isLow = lowerFunc.contains("low") && !lowerFunc.contains("high");
-            float halfRad = (float) Math.toRadians(MathHelper.clamp(lights.outerAngleDeg[i] * 0.5f, 16f, 52f));
-            float widthTan = MathHelper.clamp((float) Math.tan(halfRad), 0.30f, 0.90f);
-            float heightTan = isLow ? Math.min(widthTan * 0.55f, 0.34f) : Math.min(widthTan * 0.78f, 0.55f);
+
+            float halfRad = (float) Math.toRadians(MathHelper.clamp(lights.outerAngleDeg[i] * 0.5f, 16f, 54f));
+            float widthTan = MathHelper.clamp((float) Math.tan(halfRad), 0.30f, 0.95f);
+            float heightTan;
+            switch (role) {
+                case LOW_BEAM -> heightTan = Math.min(widthTan * 0.52f, 0.34f);
+                case HIGH_BEAM -> heightTan = Math.min(widthTan * 0.72f, 0.52f);
+                case FOG -> {
+                    widthTan = Math.min(1.05f, widthTan * 1.15f);
+                    heightTan = Math.min(widthTan * 0.42f, 0.30f);
+                }
+                default -> {
+                    // Wide soft vertical spread so near-horizontal taillights/brakes still wash the road gently.
+                    widthTan = Math.max(widthTan, 0.65f);
+                    heightTan = Math.max(Math.min(widthTan * 0.85f, 0.72f), 0.52f);
+                }
+            }
+
+            float roleGain = switch (role) {
+                case HIGH_BEAM -> 1.45f;
+                case LOW_BEAM -> 0.92f;
+                case FOG -> 0.85f;
+                case AUX_SIGNAL -> 0.65f;
+            };
 
             out.r = lights.colorR[i];
             out.g = lights.colorG[i];
             out.b = lights.colorB[i];
-            out.brightness = (float) Math.min(1.0, sig) * MathHelper.clamp(lights.brightness[i], 0.15f, 2.0f);
+            out.brightness = (float) Math.min(1.0, sig) * MathHelper.clamp(lights.brightness[i], 0.15f, 1.8f) * roleGain;
             out.range = effRange;
             out.widthTan = widthTan;
             out.heightTan = heightTan;
             out.focusRatio = MathHelper.clamp(lights.innerAngleDeg[i] / Math.max(1f, lights.outerAngleDeg[i]), 0.1f, 0.9f);
-            out.hasCutoff = isLow;
+            out.role = role;
             // Enable low-cost 32x16 occlusion for all long-range spotlights regardless of legacy GPU shadow-map flag.
-            out.castShadows = !point && effRange > 8.5f;
+            out.castShadows = !point && role != OpticalRole.AUX_SIGNAL && effRange > 8.5f;
             out.isPointLight = point;
             activeCount++;
         }
@@ -299,7 +339,7 @@ final class VehicleLightClusterer {
             sig = mixHash(sig, Math.round(m.widthTan * 20f));
             sig = mixHash(sig, Math.round(m.heightTan * 20f));
             sig = mixHash(sig, Math.round(m.r * 31f) | (Math.round(m.g * 31f) << 5) | (Math.round(m.b * 31f) << 10));
-            sig = mixHash(sig, Math.round(m.brightness * 16f) | (m.hasCutoff ? 0x100 : 0));
+            sig = mixHash(sig, Math.round(m.brightness * 16f) | (m.role.ordinal() << 8));
         }
 
         f.width = Math.min(1.15f, maxW);
@@ -374,14 +414,8 @@ final class VehicleLightClusterer {
                     double mv = -um / (dm * m.heightTan);
                     if (Math.abs(mh) >= 1.0 || Math.abs(mv) >= 1.0) continue;
 
-                    double cutoff = m.hasCutoff ? MathHelper.clamp((mv + 0.16) * 12.0, 0.0, 1.0) : 1.0;
-                    if (cutoff <= 0.0) continue;
-                    double r2 = mh * mh + mv * mv;
-                    double corePow = 1.6 + 1.8 * (1.0 - m.focusRatio);
-                    double core = r2 < 1.0 ? Math.pow(1.0 - r2, corePow) : 0.0;
-                    double hFall = 1.0 - mh * mh;
-                    double spill = hFall * hFall * (1.0 - mv * mv);
-                    double lobe = cutoff * (0.58 * core + 0.42 * spill) * m.brightness * edgeFade;
+                    double lobe = evaluateLampPattern(m.role, mh, mv, m.focusRatio) * m.brightness * edgeFade;
+                    if (lobe <= 0.0) continue;
 
                     sumR += lobe * m.r;
                     sumG += lobe * m.g;
@@ -410,6 +444,75 @@ final class VehicleLightClusterer {
                 }
             }
         }
+    }
+
+    static OpticalRole classifyRole(String func, boolean isPointLight, int beamState) {
+        if (isPointLight || func == null || func.isEmpty()) {
+            return OpticalRole.AUX_SIGNAL;
+        }
+        String f = func.toLowerCase(Locale.ROOT);
+        if (f.contains("fog")) {
+            return OpticalRole.FOG;
+        }
+        if (f.contains("lowhighbeam")) {
+            return beamState >= 2 ? OpticalRole.HIGH_BEAM : OpticalRole.LOW_BEAM;
+        }
+        if (f.contains("highbeam") || f.contains("high")) {
+            return OpticalRole.HIGH_BEAM;
+        }
+        if (f.contains("lowbeam") || f.contains("low")) {
+            return OpticalRole.LOW_BEAM;
+        }
+        return OpticalRole.AUX_SIGNAL;
+    }
+
+    /**
+     * Synthesizes realistic automotive optical beam profiles per {@link OpticalRole}:
+     * stepped cutoff + hot-zone + foreground carpet for low beams, punchy long-throw
+     * oval core + halo for high beams, flat wide ribbon for fog lights, and soft
+     * radial wash for taillights/brake/reverse/turn signals.
+     */
+    static double evaluateLampPattern(OpticalRole role, double mh, double mv, float focusRatio) {
+        double window = (1.0 - mh * mh) * (1.0 - mv * mv);
+        if (window <= 0.0) return 0.0;
+        return switch (role) {
+            case LOW_BEAM -> {
+                // Asymmetric ECE-like stepped cutoff: flat on left, slight curb-side lift on right.
+                double step = -0.06 - 0.09 * MathHelper.clamp((mh - 0.05) * 4.0, 0.0, 1.0);
+                double cutoff = MathHelper.clamp((mv - step) * 14.0, 0.0, 1.0);
+                if (cutoff <= 0.0) yield 0.0;
+                // Intense down-road hotspot tucked just below the cutoff line.
+                double dyHot = mv - (step + 0.14);
+                double hotspot = Math.exp(-(mh * mh / 0.16 + dyHot * dyHot / 0.055));
+                // Broad, gentler foreground road carpet below the hotspot.
+                double dyNear = mv - 0.42;
+                double carpet = Math.exp(-(mh * mh / 0.58 + dyNear * dyNear / 0.36));
+                yield cutoff * (0.72 * hotspot + 0.38 * carpet) * Math.sqrt(window);
+            }
+            case HIGH_BEAM -> {
+                // Punchy central driving-beam core + broad unclipped halo for distant illumination.
+                double coreSigmaH = 0.10 + 0.08 * focusRatio;
+                double coreSigmaV = 0.09 + 0.07 * focusRatio;
+                double core = Math.exp(-(mh * mh / coreSigmaH + mv * mv / coreSigmaV));
+                double halo = Math.exp(-(mh * mh / 0.52 + mv * mv / 0.42));
+                yield (0.85 * core + 0.42 * halo) * Math.sqrt(window);
+            }
+            case FOG -> {
+                // Wide, low-slung horizontal ribbon with soft upper cutoff.
+                double cutoff = MathHelper.clamp((mv + 0.04) * 10.0, 0.0, 1.0);
+                if (cutoff <= 0.0) yield 0.0;
+                double dy = mv - 0.24;
+                double ribbon = Math.exp(-(mh * mh / 0.72 + dy * dy / 0.14));
+                yield cutoff * ribbon * Math.sqrt(window);
+            }
+            case AUX_SIGNAL -> {
+                // Soft omnidirectional diffuse wash (no harsh spotlight core or cutoff).
+                double r2 = mh * mh + mv * mv;
+                if (r2 >= 1.0) yield 0.0;
+                double wash = 1.0 - r2;
+                yield wash * Math.sqrt(wash);
+            }
+        };
     }
 
     private boolean computeRestBasis(NodeContainer nodes, int rIdx, int xIdx, int yIdx) {

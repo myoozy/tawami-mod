@@ -130,6 +130,44 @@ class VehicleLightClustererTest {
         assertFalse(clusterer.cluster(2).castShadows);
     }
 
+    @Test
+    void lowHighBeamSwitchChangesRangeBrightnessAimAndCookiePattern() {
+        SoftBodyVehicle v = createSyntheticVehicle();
+        v.lights.register(false, "lowhighbeam", null, 0, 1, 2,
+                3f, 0f, 0f, 0f, 0f, 0f, false,
+                0f, 0f, 0f, false, 0f, 0f, 0f, false,
+                1.0f, 0.93f, 0.80f, 45f, 0.8f, 25f, 65f, true, null);
+
+        VehicleLightClusterer clusterer = new VehicleLightClusterer();
+
+        // Press once -> low beam
+        v.lamps.press(LampCircuit.Control.HEADLAMPS);
+        assertEquals(1, clusterer.evaluateAndCluster(v, samplerFor(v)));
+        float lowRange = clusterer.cluster(0).frame.range;
+        float lowFwdY = clusterer.cluster(0).frame.forward.y;
+        long lowSig = clusterer.cluster(0).signature;
+        int[] lowEyes = new int[64 * 64];
+        VehicleLightClusterer.bakeClusterCookie(clusterer.cluster(0), 64, lowEyes, null);
+
+        // Press twice -> high beam
+        v.lamps.press(LampCircuit.Control.HEADLAMPS);
+        assertEquals(1, clusterer.evaluateAndCluster(v, samplerFor(v)));
+        float highRange = clusterer.cluster(0).frame.range;
+        float highFwdY = clusterer.cluster(0).frame.forward.y;
+        long highSig = clusterer.cluster(0).signature;
+        int[] highEyes = new int[64 * 64];
+        VehicleLightClusterer.bakeClusterCookie(clusterer.cluster(0), 64, highEyes, null);
+
+        assertTrue(highRange >= lowRange + 6f, "High beam must reach farther: low=" + lowRange + " high=" + highRange);
+        assertTrue(highFwdY > lowFwdY, "High beam must aim higher than low beam");
+        assertNotEquals(lowSig, highSig, "Switching low->high must trigger cookie rebake");
+        // Above the cutoff (top quarter of cookie), high beam must emit much more light than low beam.
+        int lowUpper = regionRedSum(lowEyes, 64, 16, 48, 4, 24);
+        int highUpper = regionRedSum(highEyes, 64, 16, 48, 4, 24);
+        assertTrue(highUpper > lowUpper * 3 + 500,
+                "High beam should illuminate above low-beam cutoff: lowUpper=" + lowUpper + " highUpper=" + highUpper);
+    }
+
     private static int regionRedSum(int[] abgr, int size, int x0, int x1, int y0, int y1) {
         int sum = 0;
         for (int y = y0; y < y1; y++) {
