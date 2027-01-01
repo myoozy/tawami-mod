@@ -65,9 +65,9 @@ public final class LowBeamDecal {
     /** Low-resolution projection-space depth buffer (32x16 = 2 KiB, fits in L1 cache). */
     private static final int OCC_W = 32;
     private static final int OCC_H = 16;
-    /** Depth bias (blocks) beyond an occluder's far corner to avoid self-occlusion. */
-    private static final float OCC_BIAS = 0.65f;
-    private static final float OCC_FADE_SPAN = 0.75f;
+    /** Small depth bias beyond an occluder's far corner to prevent wall self-occlusion without detaching shadows. */
+    private static final float OCC_BIAS = 0.08f;
+    private static final float OCC_FADE_SPAN = 0.35f;
     /** Visibility spread across a quad that triggers 2x2 boundary subdivision to avoid 1-block triangle creases. */
     private static final float OCC_SUBDIV_THRESHOLD = 0.20f;
     /** Only faces steeper than ~22 deg to the beam (walls/barriers, not grazing road) write occluders. */
