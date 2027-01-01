@@ -9,7 +9,6 @@ import me.mzy.tawami.simulation.physics.SoftBodyVehicle;
 import me.mzy.tawami.simulation.physics.VehicleCameraData.RefNodes;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
-import net.minecraft.block.BlockRenderType;
 import net.minecraft.client.render.Frustum;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
@@ -27,13 +26,22 @@ import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
 import java.util.WeakHashMap;
+import java.util.function.Supplier;
 
-import static me.mzy.tawami.minecraft.client.render.LowBeamFrame.*;
+import static me.mzy.tawami.minecraft.client.render.LowBeamFrame.HEIGHT;
+import static me.mzy.tawami.minecraft.client.render.LowBeamFrame.RANGE;
+import static me.mzy.tawami.minecraft.client.render.LowBeamFrame.WIDTH;
+import static me.mzy.tawami.minecraft.client.render.LowBeamSurfaceCache.FACES;
+import static me.mzy.tawami.minecraft.client.render.LowBeamSurfaceCache.FACE_A;
+import static me.mzy.tawami.minecraft.client.render.LowBeamSurfaceCache.FACE_AXIS;
+import static me.mzy.tawami.minecraft.client.render.LowBeamSurfaceCache.FACE_B;
+import static me.mzy.tawami.minecraft.client.render.LowBeamSurfaceCache.FACE_MASK;
+import static me.mzy.tawami.minecraft.client.render.LowBeamSurfaceCache.FACE_SIGN;
 
 /**
  * Experimental single low beam decoupled from vehicle entity rendering via
  * {@link WorldRenderEvents#AFTER_ENTITIES}, using independent light-cone frustum culling
- * while sharing AO's decal vertex emission and Iris shadow-pass guard.
+ * and per-vehicle receiving-surface caching with every-frame 6DOF projection.
  */
 public final class LowBeamDecal {
     public static final LowBeamDecal INSTANCE = new LowBeamDecal();
@@ -41,17 +49,23 @@ public final class LowBeamDecal {
     private static final double MAX_RENDER_DISTANCE = 48.0;
     private static final double MAX_RENDER_DISTANCE_SQ = MAX_RENDER_DISTANCE * MAX_RENDER_DISTANCE;
     private static final double FADE_START_DISTANCE = 32.0;
+    private static final float SURFACE_BIAS = 0.006f;
 
     private static final Identifier COOKIE = Identifier.of(Tawami.MOD_ID, "dynamic/low_beam");
-    private static final Direction[] FACES = Direction.values();
 
-    private final WeakHashMap<SoftBodyVehicle, LowBeamFrame> frames = new WeakHashMap<>();
+    private static final class VehicleBeamState {
+        final LowBeamFrame frame = new LowBeamFrame();
+        final LowBeamSurfaceCache cache = new LowBeamSurfaceCache();
+    }
+
+    private final WeakHashMap<SoftBodyVehicle, VehicleBeamState> states = new WeakHashMap<>();
     private final BlockPos.Mutable pos = new BlockPos.Mutable(), neighbor = new BlockPos.Mutable();
     private final Vector3f p = new Vector3f(), lo = new Vector3f(), hi = new Vector3f();
-    private final Vector3f min = new Vector3f(), max = new Vector3f();
     private final float[] refSample = new float[3], backSample = new float[3], leftSample = new float[3];
+    private final float[] qx = new float[4], qy = new float[4], qz = new float[4];
+    private final float[] qu = new float[4], qv = new float[4], qa = new float[4];
     private boolean ready;
-    private int samples, blocks, quads;
+    private int samples, cacheHits, scannedBlocks, quads;
     private long nanos;
 
     private LowBeamDecal() {
@@ -62,7 +76,7 @@ public final class LowBeamDecal {
     }
 
     public void clear() {
-        frames.clear();
+        states.clear();
     }
 
     private void renderWorld(WorldRenderContext context) {
@@ -78,6 +92,7 @@ public final class LowBeamDecal {
         Vec3d cameraPos = context.camera().getPos();
         Frustum frustum = context.frustum();
         float tickDelta = context.tickCounter().getTickDelta(true);
+        long worldTime = world.getTime();
 
         for (SoftBodyVehicle vehicle : TawamiClient.PHYSICS_WORLD.vehicles) {
             PhysicsVehicleEntity entity = ClientVehicleManager.entityFor(vehicle);
@@ -93,7 +108,8 @@ public final class LowBeamDecal {
             if (!sampleRefNodes(entity, vehicle, refs, origin, tickDelta)) {
                 continue;
             }
-            LowBeamFrame f = frames.computeIfAbsent(vehicle, ignored -> new LowBeamFrame());
+            VehicleBeamState state = states.computeIfAbsent(vehicle, ignored -> new VehicleBeamState());
+            LowBeamFrame f = state.frame;
             if (!f.update(nodes, refs,
                     refSample[0], refSample[1], refSample[2],
                     backSample[0], backSample[1], backSample[2],
@@ -119,7 +135,7 @@ public final class LowBeamDecal {
 
             stack.push();
             stack.translate(origin.x - cameraPos.x, origin.y - cameraPos.y, origin.z - cameraPos.z);
-            renderCone(world, f, origin, stack.peek().getPositionMatrix(), consumers, fade);
+            renderCone(world, worldTime, state, origin, stack.peek().getPositionMatrix(), consumers, fade);
             stack.pop();
         }
     }
@@ -150,68 +166,133 @@ public final class LowBeamDecal {
         return true;
     }
 
-    private void renderCone(World world, LowBeamFrame f, Vec3d origin, Matrix4f matrix,
-                            VertexConsumerProvider consumers, float fade) {
+    private void renderCone(World world, long worldTime, VehicleBeamState state, Vec3d origin,
+                            Matrix4f matrix, VertexConsumerProvider consumers, float fade) {
         long start = System.nanoTime();
         if (!ready) createCookie();
-        VertexConsumer buffer = null;
-        int x0 = MathHelper.floor(origin.x + lo.x), x1 = MathHelper.floor(origin.x + hi.x);
-        int y0 = MathHelper.floor(origin.y + lo.y), y1 = MathHelper.floor(origin.y + hi.y);
-        int z0 = MathHelper.floor(origin.z + lo.z), z1 = MathHelper.floor(origin.z + hi.z);
-        for (int bx = x0; bx <= x1; bx++) {
-            for (int bz = z0; bz <= z1; bz++) {
-                for (int by = y0; by <= y1; by++) {
-                    p.set((float)(bx - origin.x), (float)(by - origin.y), (float)(bz - origin.z));
-                    p.add(.5f, .5f, .5f).sub(f.lamp);
-                    // Conservative unit-cube sphere against the four unnormalised cone planes.
-                    float d = p.dot(f.forward);
-                    if (d < -.87f || d > RANGE + .87f || Math.abs(p.dot(f.side)) > WIDTH*d + 1.01f
-                            || Math.abs(p.dot(f.up)) > HEIGHT*d + .9f) continue;
-                    blocks++;
-                    pos.set(bx, by, bz);
-                    var state = world.getBlockState(pos);
-                    if (state.getRenderType() == BlockRenderType.INVISIBLE) continue;
-                    var shape = state.getCollisionShape(world, pos);
-                    if (shape.isEmpty()) continue;
-                    Box box = shape.getBoundingBox();
-                    min.set((float)(bx-origin.x+box.minX), (float)(by-origin.y+box.minY), (float)(bz-origin.z+box.minZ));
-                    max.set((float)(bx-origin.x+box.maxX), (float)(by-origin.y+box.maxY), (float)(bz-origin.z+box.maxZ));
-                    for (Direction face : FACES) {
-                        int axis = face.getAxis().ordinal();
-                        int sign = face.getDirection().offset();
-                        float plane = (sign > 0 ? max : min).get(axis);
-                        float separation = sign * (f.lamp.get(axis) - plane);
-                        if (separation <= 0) continue;
-                        neighbor.set(pos, face);
-                        boolean boundary = sign > 0 ? box.getMax(face.getAxis()) == 1 : box.getMin(face.getAxis()) == 0;
-                        if (boundary && world.getBlockState(neighbor).isOpaqueFullCube(world, neighbor)) continue;
-                        int a = (axis + (sign > 0 ? 1 : 2)) % 3, b = 3 - axis - a;
-                        if (buffer == null) buffer = consumers.getBuffer(RenderLayer.getEntityShadow(COOKIE));
-                        for (int i = 0; i < 4; i++) {
-                            p.setComponent(axis, plane).setComponent(a, (i == 1 || i == 2 ? max : min).get(a))
-                                    .setComponent(b, (i >= 2 ? max : min).get(b)).sub(f.lamp);
-                            float depth = p.dot(f.forward);
-                            float inv = .5f / Math.max(.25f, depth);
-                            float u = .5f + inv * p.dot(f.side) / WIDTH;
-                            float v = .5f - inv * p.dot(f.up) / HEIGHT;
-                            float alpha = fade * MathHelper.clamp((RANGE-depth)/7, 0f, 1f)
-                                    * MathHelper.clamp(depth-.35f, 0f, 1f)
-                                    * (.35f + .17f * Math.min(1, separation / Math.max(1, depth)));
-                            p.add(f.lamp).setComponent(axis, plane + sign * .006f);
-                            UnderbodyShadowRenderer.emitDecalVertex(buffer, matrix, p.x, p.y, p.z, u, v, alpha, face);
-                        }
-                        quads++;
-                    }
-                }
-            }
+        LowBeamFrame f = state.frame;
+        LowBeamSurfaceCache cache = state.cache;
+
+        double lampWorldX = origin.x + f.lamp.x;
+        double lampWorldY = origin.y + f.lamp.y;
+        double lampWorldZ = origin.z + f.lamp.z;
+        if (cache.isValid(world, worldTime, lampWorldX, lampWorldY, lampWorldZ, f)) {
+            cacheHits++;
+        } else {
+            scannedBlocks += cache.rebuild(world, worldTime, origin, f, pos, neighbor, p);
         }
+
+        float originOffX = (float) (origin.x - cache.baseX);
+        float originOffY = (float) (origin.y - cache.baseY);
+        float originOffZ = (float) (origin.z - cache.baseZ);
+        quads += projectCachedFaces(cache, f, originOffX, originOffY, originOffZ, matrix,
+                () -> consumers.getBuffer(RenderLayer.getEntityShadow(COOKIE)), fade);
+
         nanos += System.nanoTime() - start;
         if (++samples == 600) {
-            Tawami.LOGGER.info("Low beam CPU per vehicle (600 draws): {} us, {} candidate blocks, {} quads",
-                    nanos / 600000, blocks / samples, quads / samples);
-            samples = blocks = quads = 0;
+            Tawami.LOGGER.info("Low beam CPU per vehicle (600 draws): {} us, cache hit {}%, {} scanned blocks/frame, {} quads",
+                    nanos / 600000, (cacheHits * 100) / samples, scannedBlocks / samples, quads / samples);
+            samples = cacheHits = scannedBlocks = quads = 0;
             nanos = 0;
         }
+    }
+
+    int projectCachedFaces(LowBeamSurfaceCache cache, LowBeamFrame f,
+                           float originOffX, float originOffY, float originOffZ,
+                           Matrix4f matrix, Supplier<VertexConsumer> bufferSupplier, float fade) {
+        int faceCount = cache.count;
+        if (faceCount == 0) {
+            return 0;
+        }
+        float lampX = originOffX + f.lamp.x;
+        float lampY = originOffY + f.lamp.y;
+        float lampZ = originOffZ + f.lamp.z;
+        float fx = f.forward.x, fy = f.forward.y, fz = f.forward.z;
+        float sx = f.side.x, sy = f.side.y, sz = f.side.z;
+        float ux = f.up.x, uy = f.up.y, uz = f.up.z;
+        float invWidth = 0.5f / WIDTH;
+        float invHeight = 0.5f / HEIGHT;
+
+        byte[] faceBits = cache.faceBits;
+        float[] planes = cache.plane;
+        float[] a0Arr = cache.a0, a1Arr = cache.a1;
+        float[] b0Arr = cache.b0, b1Arr = cache.b1;
+
+        VertexConsumer buffer = null;
+        int emitted = 0;
+
+        for (int idx = 0; idx < faceCount; idx++) {
+            int fi = faceBits[idx] & FACE_MASK;
+            int axis = FACE_AXIS[fi];
+            int sign = FACE_SIGN[fi];
+            float planeVal = planes[idx];
+            float lampAxis = axis == 0 ? lampX : (axis == 1 ? lampY : lampZ);
+            float separation = sign * (lampAxis - planeVal);
+            if (separation <= 0f) {
+                continue;
+            }
+
+            int a = FACE_A[fi];
+            int b = FACE_B[fi];
+            float a0 = a0Arr[idx], a1 = a1Arr[idx];
+            float b0 = b0Arr[idx], b1 = b1Arr[idx];
+            float ca = 0.5f * (a0 + a1);
+            float cb = 0.5f * (b0 + b1);
+            p.setComponent(axis, planeVal).setComponent(a, ca).setComponent(b, cb);
+            float rcx = p.x - lampX, rcy = p.y - lampY, rcz = p.z - lampZ;
+            float d = rcx * fx + rcy * fy + rcz * fz;
+            if (d < -0.87f || d > RANGE + 0.87f
+                    || Math.abs(rcx * sx + rcy * sy + rcz * sz) > WIDTH * d + 1.01f
+                    || Math.abs(rcx * ux + rcy * uy + rcz * uz) > HEIGHT * d + 0.9f) {
+                continue;
+            }
+
+            float biasedPlane = planeVal + sign * SURFACE_BIAS;
+            boolean anyUIn0 = false, anyUIn1 = false;
+            boolean anyVIn0 = false, anyVIn1 = false;
+            boolean anyDepthVisible = false;
+
+            for (int i = 0; i < 4; i++) {
+                float va = (i == 1 || i == 2) ? a1 : a0;
+                float vb = (i >= 2) ? b1 : b0;
+                p.setComponent(axis, planeVal).setComponent(a, va).setComponent(b, vb);
+                float rx = p.x - lampX, ry = p.y - lampY, rz = p.z - lampZ;
+                float depth = rx * fx + ry * fy + rz * fz;
+                float invDepth = 1f / Math.max(0.25f, depth);
+                float u = 0.5f + (rx * sx + ry * sy + rz * sz) * invDepth * invWidth;
+                float v = 0.5f - (rx * ux + ry * uy + rz * uz) * invDepth * invHeight;
+                if (u >= 0f) anyUIn0 = true;
+                if (u <= 1f) anyUIn1 = true;
+                if (v >= 0f) anyVIn0 = true;
+                if (v <= 1f) anyVIn1 = true;
+                if (depth > 0.35f && depth < RANGE) anyDepthVisible = true;
+
+                float alpha = fade * MathHelper.clamp((RANGE - depth) / 7f, 0f, 1f)
+                        * MathHelper.clamp(depth - 0.35f, 0f, 1f)
+                        * (0.35f + 0.17f * Math.min(1f, separation / Math.max(1f, depth)));
+                p.setComponent(axis, biasedPlane);
+                qx[i] = p.x - originOffX;
+                qy[i] = p.y - originOffY;
+                qz[i] = p.z - originOffZ;
+                qu[i] = u;
+                qv[i] = v;
+                qa[i] = alpha;
+            }
+
+            if (!anyDepthVisible || !anyUIn0 || !anyUIn1 || !anyVIn0 || !anyVIn1) {
+                continue;
+            }
+
+            if (buffer == null) {
+                buffer = bufferSupplier.get();
+            }
+            Direction face = FACES[fi];
+            for (int i = 0; i < 4; i++) {
+                UnderbodyShadowRenderer.emitDecalVertex(buffer, matrix, qx[i], qy[i], qz[i], qu[i], qv[i], qa[i], face);
+            }
+            emitted++;
+        }
+        return emitted;
     }
 
     static double squaredDistanceToBox(double px, double py, double pz,

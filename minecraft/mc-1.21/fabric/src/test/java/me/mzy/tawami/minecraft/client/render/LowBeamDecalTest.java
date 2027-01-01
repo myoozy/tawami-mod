@@ -1,0 +1,175 @@
+package me.mzy.tawami.minecraft.client.render;
+
+import me.mzy.tawami.simulation.physics.NodeContainer;
+import me.mzy.tawami.simulation.physics.VehicleCameraData.RefNodes;
+import net.minecraft.client.render.RenderLayer;
+import net.minecraft.client.render.VertexConsumer;
+import net.minecraft.client.render.VertexConsumerProvider;
+import net.minecraft.util.math.Direction;
+import org.joml.Matrix4f;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class LowBeamDecalTest {
+
+    private static LowBeamFrame createDefaultFrame() {
+        var n = new NodeContainer();
+        n.count = 5;
+        n.baseZ[1] = -1;
+        n.baseX[2] = 1;
+        n.baseY[3] = 1;
+        n.baseX[4] = -1;
+        n.baseZ[4] = 2;
+        var refs = new RefNodes(0, 1, 2, 3);
+        var f = new LowBeamFrame();
+        assertTrue(f.update(n, refs, n.baseX, n.baseY, n.baseZ));
+        return f;
+    }
+
+    private static LowBeamSurfaceCache buildFlatRoadAndWallCache(LowBeamFrame f, boolean includeWall) {
+        var cache = new LowBeamSurfaceCache();
+        cache.reset(null, 100L, f.lamp.x, f.lamp.y, f.lamp.z, f);
+        int upOrd = Direction.UP.ordinal();
+        int northOrd = Direction.NORTH.ordinal();
+        // 24x24 flat road surface at y = 0 relative to lamp base.
+        for (int bx = -12; bx <= 12; bx++) {
+            for (int bz = -2; bz <= 20; bz++) {
+                float x0 = bx - cache.baseX;
+                float z0 = bz - cache.baseZ;
+                float yTop = 0f - cache.baseY;
+                // Direction.UP: axis=1, sign=+1, a=2(Z), b=0(X)
+                cache.addFace(upOrd, true, yTop, z0, z0 + 1f, x0, x0 + 1f);
+            }
+        }
+        if (includeWall) {
+            // 10-wide, 3-tall wall across the road at z = 8 (facing -Z = NORTH).
+            for (int bx = -5; bx <= 4; bx++) {
+                for (int by = 0; by < 3; by++) {
+                    float x0 = bx - cache.baseX;
+                    float y0 = by - cache.baseY;
+                    float zPlane = 8f - cache.baseZ;
+                    // Direction.NORTH: axis=2, sign=-1, a=1(Y), b=0(X)
+                    cache.addFace(northOrd, true, zPlane, y0, y0 + 1f, x0, x0 + 1f);
+                }
+            }
+        }
+        return cache;
+    }
+
+    private static final class CountingConsumer implements VertexConsumer, VertexConsumerProvider {
+        int vertices;
+
+        @Override
+        public VertexConsumer getBuffer(RenderLayer layer) {
+            return this;
+        }
+
+        @Override
+        public VertexConsumer vertex(float x, float y, float z) {
+            vertices++;
+            return this;
+        }
+
+        @Override
+        public VertexConsumer vertex(Matrix4f matrix, float x, float y, float z) {
+            vertices++;
+            return this;
+        }
+
+        @Override
+        public VertexConsumer color(int red, int green, int blue, int alpha) {
+            return this;
+        }
+
+        @Override
+        public VertexConsumer texture(float u, float v) {
+            return this;
+        }
+
+        @Override
+        public VertexConsumer overlay(int u, int v) {
+            return this;
+        }
+
+        @Override
+        public VertexConsumer light(int u, int v) {
+            return this;
+        }
+
+        @Override
+        public VertexConsumer normal(float x, float y, float z) {
+            return this;
+        }
+    }
+
+    @Test
+    void cacheInvalidatesOnTranslationRotationRollAndAge() {
+        var f = createDefaultFrame();
+        var cache = new LowBeamSurfaceCache();
+        cache.reset(null, 100L, 10.0, 64.0, 20.0, f);
+
+        assertTrue(cache.isValid(null, 105L, 10.5, 64.0, 20.5, f));
+        // Exceeds age threshold (10 ticks)
+        assertFalse(cache.isValid(null, 110L, 10.0, 64.0, 20.0, f));
+        // Exceeds movement threshold (1.5 blocks)
+        assertFalse(cache.isValid(null, 101L, 11.6, 64.0, 20.0, f));
+
+        // 5 deg yaw stays valid
+        var smallYaw = new LowBeamFrame();
+        smallYaw.forward.set(f.forward).rotateY((float) Math.toRadians(5.0));
+        smallYaw.up.set(f.up).rotateY((float) Math.toRadians(5.0));
+        assertTrue(cache.isValid(null, 101L, 10.0, 64.0, 20.0, smallYaw));
+
+        // 15 deg yaw invalidates
+        var bigYaw = new LowBeamFrame();
+        bigYaw.forward.set(f.forward).rotateY((float) Math.toRadians(15.0));
+        bigYaw.up.set(f.up).rotateY((float) Math.toRadians(15.0));
+        assertFalse(cache.isValid(null, 101L, 10.0, 64.0, 20.0, bigYaw));
+
+        // 15 deg roll around forward axis invalidates (6DOF check)
+        var rollFrame = new LowBeamFrame();
+        var rollQ = new Quaternionf().rotateAxis((float) Math.toRadians(15.0), f.forward);
+        rollFrame.forward.set(f.forward);
+        rollFrame.up.set(f.up).rotate(rollQ);
+        assertFalse(cache.isValid(null, 101L, 10.0, 64.0, 20.0, rollFrame));
+    }
+
+    @Test
+    void cachedProjectionEmitsQuadsAndMeetsCpuBudget() {
+        var f = createDefaultFrame();
+        var cache = buildFlatRoadAndWallCache(f, true);
+        var matrix = new Matrix4f();
+        var consumer = new CountingConsumer();
+
+        float offX = -cache.baseX;
+        float offY = -cache.baseY;
+        float offZ = -cache.baseZ;
+
+        // Warmup JIT
+        int lastQuads = 0;
+        for (int i = 0; i < 2000; i++) {
+            lastQuads = LowBeamDecal.INSTANCE.projectCachedFaces(
+                    cache, f, offX, offY, offZ, matrix, () -> consumer, 1.0f);
+        }
+        assertTrue(lastQuads > 50, "Expected visible ground/wall quads, got " + lastQuads);
+
+        // Measure 5000 frames of cached projection
+        consumer.vertices = 0;
+        int iterations = 5000;
+        long start = System.nanoTime();
+        int totalQuads = 0;
+        for (int i = 0; i < iterations; i++) {
+            totalQuads += LowBeamDecal.INSTANCE.projectCachedFaces(
+                    cache, f, offX, offY, offZ, matrix, () -> consumer, 1.0f);
+        }
+        long elapsedNanos = System.nanoTime() - start;
+        double avgUs = (elapsedNanos / (double) iterations) / 1000.0;
+        System.out.printf("LowBeamDecal Stage 2 cached projection: %.2f us/frame (%d cached faces -> %d quads)%n",
+                avgUs, cache.count, totalQuads / iterations);
+        assertEquals(totalQuads * 4, consumer.vertices);
+        assertTrue(avgUs < 100.0, "Expected < 100 us/frame, measured " + avgUs + " us/frame");
+    }
+}
