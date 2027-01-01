@@ -81,7 +81,12 @@ public final class ClientVehicleCommands {
                                             .then(ClientCommandManager.literal("on").executes(context ->
                                                     setLowBeamOcclusion(context, true)))
                                             .then(ClientCommandManager.literal("off").executes(context ->
-                                                    setLowBeamOcclusion(context, false)))))));
+                                                    setLowBeamOcclusion(context, false))))
+                                    .then(ClientCommandManager.literal("subdiv")
+                                            .then(ClientCommandManager.literal("on").executes(context ->
+                                                    setLowBeamSubdiv(context, true)))
+                                            .then(ClientCommandManager.literal("off").executes(context ->
+                                                    setLowBeamSubdiv(context, false)))))));
         });
     }
 
@@ -141,6 +146,13 @@ public final class ClientVehicleCommands {
     private static int setLowBeamOcclusion(CommandContext<FabricClientCommandSource> context, boolean enabled) {
         LowBeamDecal.setOcclusionEnabled(enabled);
         context.getSource().sendFeedback(Text.literal("Tawami low beam occlusion " + (enabled ? "enabled" : "disabled")));
+        return 1;
+    }
+
+    private static int setLowBeamSubdiv(CommandContext<FabricClientCommandSource> context, boolean enabled) {
+        LowBeamDecal.setBoundarySubdivEnabled(enabled);
+        context.getSource().sendFeedback(Text.literal("Tawami low beam boundary subdivision "
+                + (enabled ? "enabled" : "disabled")));
         return 1;
     }
     private static int requestSpawn(CommandContext<FabricClientCommandSource> context, String pcFile, String color) {

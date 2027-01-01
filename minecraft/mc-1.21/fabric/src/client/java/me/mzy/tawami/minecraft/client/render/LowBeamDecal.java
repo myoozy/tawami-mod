@@ -77,6 +77,7 @@ public final class LowBeamDecal {
     private static final Identifier COOKIE_SHADOW = Identifier.of(Tawami.MOD_ID, "dynamic/low_beam");
     private static volatile BlendMode blendMode = BlendMode.EYES;
     private static volatile boolean occlusionEnabled = true;
+    private static volatile boolean boundarySubdivEnabled = true;
 
     private static final class VehicleBeamState {
         final LowBeamFrame frame = new LowBeamFrame();
@@ -115,6 +116,14 @@ public final class LowBeamDecal {
 
     public static boolean isOcclusionEnabled() {
         return occlusionEnabled;
+    }
+
+    public static void setBoundarySubdivEnabled(boolean enabled) {
+        boundarySubdivEnabled = enabled;
+    }
+
+    public static boolean isBoundarySubdivEnabled() {
+        return boundarySubdivEnabled;
     }
 
     public static void register() {
@@ -233,16 +242,17 @@ public final class LowBeamDecal {
         float originOffZ = (float) (origin.z - cache.baseZ);
         BlendMode mode = blendMode;
         boolean occ = occlusionEnabled;
+        boolean subdiv = boundarySubdivEnabled;
         quads += projectCachedFaces(cache, f, originOffX, originOffY, originOffZ, matrix,
                 () -> consumers.getBuffer(mode == BlendMode.EYES
                         ? RenderLayer.getEyes(COOKIE_EYES)
                         : RenderLayer.getEntityShadow(COOKIE_SHADOW)),
-                fade, mode, occ);
+                fade, mode, occ, subdiv);
 
         nanos += System.nanoTime() - start;
         if (++samples == 600) {
-            Tawami.LOGGER.info("Low beam CPU per vehicle (600 draws, {}, occ={}): {} us, cache hit {}%, {} scanned blocks/frame, {} quads",
-                    mode, occ, nanos / 600000, (cacheHits * 100) / samples, scannedBlocks / samples, quads / samples);
+            Tawami.LOGGER.info("Low beam CPU per vehicle (600 draws, {}, occ={}, subdiv={}): {} us, cache hit {}%, {} scanned blocks/frame, {} quads",
+                    mode, occ, subdiv, nanos / 600000, (cacheHits * 100) / samples, scannedBlocks / samples, quads / samples);
             samples = cacheHits = scannedBlocks = quads = 0;
             nanos = 0;
         }
@@ -252,7 +262,7 @@ public final class LowBeamDecal {
                            float originOffX, float originOffY, float originOffZ,
                            Matrix4f matrix, Supplier<VertexConsumer> bufferSupplier, float fade) {
         return projectCachedFaces(cache, f, originOffX, originOffY, originOffZ, matrix, bufferSupplier,
-                fade, blendMode, occlusionEnabled);
+                fade, blendMode, occlusionEnabled, boundarySubdivEnabled);
     }
 
     int projectCachedFaces(LowBeamSurfaceCache cache, LowBeamFrame f,
@@ -260,13 +270,21 @@ public final class LowBeamDecal {
                            Matrix4f matrix, Supplier<VertexConsumer> bufferSupplier, float fade,
                            BlendMode mode) {
         return projectCachedFaces(cache, f, originOffX, originOffY, originOffZ, matrix, bufferSupplier,
-                fade, mode, occlusionEnabled);
+                fade, mode, occlusionEnabled, boundarySubdivEnabled);
     }
 
     int projectCachedFaces(LowBeamSurfaceCache cache, LowBeamFrame f,
                            float originOffX, float originOffY, float originOffZ,
                            Matrix4f matrix, Supplier<VertexConsumer> bufferSupplier, float fade,
                            BlendMode mode, boolean useOcclusion) {
+        return projectCachedFaces(cache, f, originOffX, originOffY, originOffZ, matrix, bufferSupplier,
+                fade, mode, useOcclusion, boundarySubdivEnabled);
+    }
+
+    int projectCachedFaces(LowBeamSurfaceCache cache, LowBeamFrame f,
+                           float originOffX, float originOffY, float originOffZ,
+                           Matrix4f matrix, Supplier<VertexConsumer> bufferSupplier, float fade,
+                           BlendMode mode, boolean useOcclusion, boolean useBoundarySubdiv) {
         int faceCount = cache.count;
         if (faceCount == 0) {
             return 0;
@@ -419,7 +437,7 @@ public final class LowBeamDecal {
                 float minVis = Math.min(Math.min(v0, v1), Math.min(v2, v3));
                 float maxVis = Math.max(Math.max(v0, v1), Math.max(v2, v3));
 
-                if (maxVis - minVis >= OCC_SUBDIV_THRESHOLD) {
+                if (useBoundarySubdiv && maxVis - minVis >= OCC_SUBDIV_THRESHOLD) {
                     if (buffer == null) {
                         buffer = bufferSupplier.get();
                     }
