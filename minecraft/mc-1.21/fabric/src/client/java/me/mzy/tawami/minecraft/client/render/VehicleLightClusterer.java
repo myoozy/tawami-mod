@@ -17,24 +17,35 @@ import java.util.Locale;
  * lamp hotspots, colors, and beam cutoffs.
  */
 final class VehicleLightClusterer {
-    static final int MAX_ACTIVE_LIGHTS = 32;
-    static final int MAX_CLUSTERS = 8;
-    static final int MAX_MEMBERS_PER_CLUSTER = 8;
-    /** Merge nearby co-directional lamps (<= 2.8 m) into one solver cone; individual cones are baked into the cookie. */
-    static final float CLUSTER_MAX_DIST_SQ = 2.8f * 2.8f;
-    /** cos(18 deg): co-directional lamps merge; side/rear/bent lamps split automatically. */
-    static final float CLUSTER_MIN_COS = 0.9510565f;
+    static final int MAX_ACTIVE_LIGHTS = VehicleLightParams.MAX_ACTIVE_LIGHTS;
+    static final int MAX_CLUSTERS = VehicleLightParams.MAX_CLUSTERS;
+    static final int MAX_MEMBERS_PER_CLUSTER = VehicleLightParams.MAX_MEMBERS_PER_CLUSTER;
 
     @FunctionalInterface
     interface NodeSampler {
         boolean sample(int nodeIndex, float[] out);
     }
 
+    /** Per-role beam geometry (horizontal tangent scale/clamps, vertical tangent) and brightness gain. */
     enum OpticalRole {
-        LOW_BEAM,
-        HIGH_BEAM,
-        FOG,
-        AUX_SIGNAL
+        LOW_BEAM  (0.90f, 0.52f, 0.82f, 0.48f, 0.72f),
+        HIGH_BEAM (0.82f, 0.48f, 0.76f, 0.50f, 1.15f),
+        FOG       (0.95f, 0.60f, 0.90f, 0.30f, 0.65f),
+        AUX_SIGNAL(1.00f, 0.60f, 0.95f, 0.58f, 0.55f);
+
+        final float widthScale;
+        final float minWidthTan;
+        final float maxWidthTan;
+        final float heightTan;
+        final float brightnessGain;
+
+        OpticalRole(float widthScale, float minWidthTan, float maxWidthTan, float heightTan, float brightnessGain) {
+            this.widthScale = widthScale;
+            this.minWidthTan = minWidthTan;
+            this.maxWidthTan = maxWidthTan;
+            this.heightTan = heightTan;
+            this.brightnessGain = brightnessGain;
+        }
     }
 
     static final class ActiveLight {
@@ -194,57 +205,39 @@ final class VehicleLightClusterer {
             OpticalRole role = classifyRole(func, point, beamState, rCol, gCol, bCol, rawRange);
 
             // Unified monotonic range mapping for all light types (taillights stay short, high beams reach farthest).
-            float effRange = MathHelper.clamp(rawRange * 0.45f, 2.5f, 28.0f);
+            float effRange = MathHelper.clamp(
+                    rawRange * VehicleLightParams.RANGE_SCALE,
+                    VehicleLightParams.MIN_RANGE, VehicleLightParams.MAX_RANGE);
             // Dual-filament/bi-projector "lowhighbeam" lifts and extends when switched from low to high beam.
             if (role == OpticalRole.HIGH_BEAM && func != null
                     && func.toLowerCase(Locale.ROOT).contains("lowhighbeam")) {
-                out.fwd.fma(0.045f, out.up).normalize();
+                out.fwd.fma(VehicleLightParams.HIGH_BEAM_LIFT, out.up).normalize();
                 out.fwd.cross(out.side, out.up).normalize();
-                effRange = MathHelper.clamp(effRange * 1.45f, 18.0f, 28.0f);
+                effRange = MathHelper.clamp(
+                        effRange * VehicleLightParams.HIGH_BEAM_RANGE_MULT,
+                        VehicleLightParams.HIGH_BEAM_MIN_RANGE, VehicleLightParams.MAX_RANGE);
             }
 
-            float halfRad = (float) Math.toRadians(MathHelper.clamp(lights.outerAngleDeg[i] * 0.5f, 16f, 54f));
-            float widthTan = MathHelper.clamp((float) Math.tan(halfRad), 0.30f, 0.95f);
-            float heightTan;
-            switch (role) {
-                case LOW_BEAM -> {
-                    // Focused horizontal cone (~32-38 deg) with deep vertical reach so near-bumper ground shows two separated cones.
-                    widthTan = MathHelper.clamp(widthTan * 0.48f, 0.25f, 0.34f);
-                    heightTan = 0.48f;
-                }
-                case HIGH_BEAM -> {
-                    widthTan = MathHelper.clamp(widthTan * 0.46f, 0.24f, 0.34f);
-                    heightTan = 0.50f;
-                }
-                case FOG -> {
-                    widthTan = MathHelper.clamp(widthTan * 0.85f, 0.42f, 0.72f);
-                    heightTan = Math.min(widthTan * 0.45f, 0.30f);
-                }
-                default -> {
-                    // Soft wide vertical spread for short-range taillights/brakes/signals.
-                    widthTan = Math.max(widthTan, 0.60f);
-                    heightTan = Math.max(Math.min(widthTan * 0.80f, 0.68f), 0.48f);
-                }
-            }
-
-            float roleGain = switch (role) {
-                case HIGH_BEAM -> 1.15f;
-                case LOW_BEAM -> 0.72f;
-                case FOG -> 0.65f;
-                case AUX_SIGNAL -> 0.55f;
-            };
+            float halfRad = (float) Math.toRadians(MathHelper.clamp(
+                    lights.outerAngleDeg[i] * 0.5f,
+                    VehicleLightParams.MIN_HALF_ANGLE_DEG, VehicleLightParams.MAX_HALF_ANGLE_DEG));
+            float rawWidthTan = (float) Math.tan(halfRad);
+            float widthTan = MathHelper.clamp(rawWidthTan * role.widthScale, role.minWidthTan, role.maxWidthTan);
 
             out.r = rCol;
             out.g = gCol;
             out.b = bCol;
-            out.brightness = (float) Math.min(1.0, sig) * MathHelper.clamp(lights.brightness[i], 0.15f, 1.8f) * roleGain;
+            out.brightness = (float) Math.min(1.0, sig)
+                    * MathHelper.clamp(lights.brightness[i],
+                            VehicleLightParams.MIN_LAMP_BRIGHTNESS, VehicleLightParams.MAX_LAMP_BRIGHTNESS)
+                    * role.brightnessGain;
             out.range = effRange;
             out.widthTan = widthTan;
-            out.heightTan = heightTan;
+            out.heightTan = role.heightTan;
             out.focusRatio = MathHelper.clamp(lights.innerAngleDeg[i] / Math.max(1f, lights.outerAngleDeg[i]), 0.1f, 0.9f);
             out.role = role;
             // Enable low-cost 32x16 occlusion for long-range main beams; skip for short-range aux/signal lights.
-            out.castShadows = !point && role != OpticalRole.AUX_SIGNAL && effRange > 8.5f;
+            out.castShadows = !point && role != OpticalRole.AUX_SIGNAL && effRange > VehicleLightParams.SHADOW_MIN_RANGE;
             out.isPointLight = point;
             activeCount++;
         }
@@ -262,8 +255,8 @@ final class VehicleLightClusterer {
                 if (cand.memberCount >= MAX_MEMBERS_PER_CLUSTER) continue;
                 if (cand.isPointLight != light.isPointLight) continue;
                 if (cand.castShadows != light.castShadows) continue;
-                if (cand.frame.lamp.distanceSquared(light.pos) > CLUSTER_MAX_DIST_SQ) continue;
-                if (cand.frame.forward.dot(light.fwd) < CLUSTER_MIN_COS) continue;
+                if (cand.frame.lamp.distanceSquared(light.pos) > VehicleLightParams.CLUSTER_MAX_DIST_SQ) continue;
+                if (cand.frame.forward.dot(light.fwd) < VehicleLightParams.CLUSTER_MIN_COS) continue;
                 target = cand;
                 break;
             }
@@ -314,9 +307,9 @@ final class VehicleLightClusterer {
         f.forward.cross(f.side, f.up).normalize();
 
         f.range = maxRange;
-        // Use a near-field reference distance (3.0 m) when sizing the cluster cone envelope
+        // Use a near-field reference distance when sizing the cluster cone envelope
         // so widely spaced left/right lamps are never clipped near the bumper.
-        cluster.refDist = Math.min(maxRange * 0.35f, 3.0f);
+        cluster.refDist = Math.min(maxRange * VehicleLightParams.CLUSTER_REF_DIST_FRAC, VehicleLightParams.CLUSTER_REF_DIST_MAX);
         float maxW = 0.34f, maxH = 0.26f;
         long sig = 0x9E3779B97F4A7C15L ^ n;
 
@@ -343,12 +336,12 @@ final class VehicleLightClusterer {
             sig = mixHash(sig, Math.round(m.brightness * 16f) | (m.role.ordinal() << 8));
         }
 
-        f.width = Math.min(1.15f, maxW);
+        f.width = Math.min(VehicleLightParams.MAX_CLUSTER_WIDTH, maxW);
         // Ensure multi-lamp main beams reach steep enough downward angles to show separated left/right cones right in front of the bumper.
-        if (n >= 2 && cluster.castShadows && maxH < 0.48f) {
-            maxH = 0.48f;
+        if (n >= 2 && cluster.castShadows && maxH < VehicleLightParams.MIN_MULTI_LAMP_HEIGHT) {
+            maxH = VehicleLightParams.MIN_MULTI_LAMP_HEIGHT;
         }
-        f.height = Math.min(0.85f, maxH);
+        f.height = Math.min(VehicleLightParams.MAX_CLUSTER_HEIGHT, maxH);
         cluster.signature = mixHash(sig, Math.round(f.width * 20f) | (Math.round(f.height * 20f) << 8));
     }
 
@@ -388,8 +381,9 @@ final class VehicleLightClusterer {
         }
 
         double invSpan = 2.0 / (size - 1);
-        double assumedLampHeight = 0.75;
+        double assumedLampHeight = VehicleLightParams.COOKIE_ASSUMED_LAMP_HEIGHT;
         double farFallbackDist = Math.max(4.0, f.range * 0.65);
+        double edgeSlope = VehicleLightParams.COOKIE_EDGE_FADE_SLOPE;
         for (int y = 0; y < size; y++) {
             int row = y * size;
             boolean yBorder = (y == 0 || y == size - 1);
@@ -399,10 +393,10 @@ final class VehicleLightClusterer {
             // near the bumper (bottom rows) lamps separate into distinct cones; farther out they overlap and brighten.
             double dropPerMeter = -(f.forward.y + rayUp * f.up.y);
             double rowDist = dropPerMeter > 0.04
-                    ? MathHelper.clamp(assumedLampHeight / dropPerMeter, 1.35, f.range)
+                    ? MathHelper.clamp(assumedLampHeight / dropPerMeter, VehicleLightParams.COOKIE_MIN_ROW_DIST, f.range)
                     : farFallbackDist;
             double pyUp = rayUp * rowDist;
-            double edgeFadeY = yBorder ? 0.0 : MathHelper.clamp((1.0 - Math.abs(vNorm)) * 12.0, 0.0, 1.0);
+            double edgeFadeY = yBorder ? 0.0 : MathHelper.clamp((1.0 - Math.abs(vNorm)) * edgeSlope, 0.0, 1.0);
 
             for (int x = 0; x < size; x++) {
                 if (yBorder || x == 0 || x == size - 1) {
@@ -412,7 +406,7 @@ final class VehicleLightClusterer {
                 }
                 double hNorm = x * invSpan - 1.0;
                 double pxSide = hNorm * cWidth * rowDist;
-                double edgeFade = edgeFadeY * MathHelper.clamp((1.0 - Math.abs(hNorm)) * 12.0, 0.0, 1.0);
+                double edgeFade = edgeFadeY * MathHelper.clamp((1.0 - Math.abs(hNorm)) * edgeSlope, 0.0, 1.0);
 
                 double sumR = 0.0, sumG = 0.0, sumB = 0.0;
                 for (int i = 0; i < n; i++) {
@@ -437,9 +431,10 @@ final class VehicleLightClusterer {
                 }
 
                 // Gentle shoulder preserves true additive brightening where two cones overlap.
-                double rOut = sumR / (1.0 + 0.18 * sumR);
-                double gOut = sumG / (1.0 + 0.18 * sumG);
-                double bOut = sumB / (1.0 + 0.18 * sumB);
+                double k = VehicleLightParams.COOKIE_OVERLAP_COMPRESSION;
+                double rOut = sumR / (1.0 + k * sumR);
+                double gOut = sumG / (1.0 + k * sumG);
+                double bOut = sumB / (1.0 + k * sumB);
                 int r8 = MathHelper.clamp((int) (rOut * 255.0 + 0.5), 0, 255);
                 int g8 = MathHelper.clamp((int) (gOut * 255.0 + 0.5), 0, 255);
                 int b8 = MathHelper.clamp((int) (bOut * 255.0 + 0.5), 0, 255);
@@ -501,20 +496,24 @@ final class VehicleLightClusterer {
                 double step = -0.06 - 0.09 * MathHelper.clamp((mh - 0.05) * 4.0, 0.0, 1.0);
                 double cutoff = MathHelper.clamp((mv - step) * 14.0, 0.0, 1.0);
                 if (cutoff <= 0.0) yield 0.0;
-                // Distinct per-lamp beam body with crisp outer edge so overlapping dual beams show clear V-overlap.
-                double hEdge = MathHelper.clamp((1.0 - Math.abs(mh)) * 4.0, 0.0, 1.0);
+                // Focused inner core + per-lamp body (preserves near-bumper dual-cone separation & V-overlap)
+                // plus a wide, softer roadside spill across the full horizontal beam angle.
                 double dyHot = mv - (step + 0.14);
-                double hotspot = Math.exp(-(mh * mh / 0.18 + dyHot * dyHot / 0.07));
-                double beamBody = hEdge * hEdge * (0.48 + 0.52 * (1.0 - mh * mh)) * Math.sqrt(1.0 - mv * mv);
-                yield cutoff * (0.62 * hotspot + 0.45 * beamBody);
+                double vEnv = Math.sqrt(1.0 - mv * mv);
+                double hotspot = Math.exp(-(mh * mh / 0.06 + dyHot * dyHot / 0.07));
+                double beamBody = Math.exp(-(mh * mh / 0.08)) * vEnv;
+                double wideSpill = Math.pow(1.0 - mh * mh, 0.65) * vEnv;
+                yield cutoff * (VehicleLightParams.LOW_BEAM_CORE_WEIGHT * hotspot
+                        + VehicleLightParams.LOW_BEAM_BODY_WEIGHT * beamBody
+                        + VehicleLightParams.LOW_BEAM_SPILL_WEIGHT * wideSpill);
             }
             case HIGH_BEAM -> {
-                // Punchy central driving-beam core + broad unclipped halo for distant illumination.
-                double coreSigmaH = 0.10 + 0.08 * focusRatio;
+                // Punchy central driving-beam core + broad unclipped halo for distant + roadside illumination.
+                double coreSigmaH = 0.08 + 0.06 * focusRatio;
                 double coreSigmaV = 0.09 + 0.07 * focusRatio;
                 double core = Math.exp(-(mh * mh / coreSigmaH + mv * mv / coreSigmaV));
-                double halo = Math.exp(-(mh * mh / 0.52 + mv * mv / 0.42));
-                yield (0.85 * core + 0.42 * halo) * Math.sqrt(window);
+                double halo = Math.exp(-(mh * mh / 0.58 + mv * mv / 0.42));
+                yield (0.85 * core + 0.44 * halo) * Math.sqrt(window);
             }
             case FOG -> {
                 // Wide, low-slung horizontal ribbon with soft upper cutoff.

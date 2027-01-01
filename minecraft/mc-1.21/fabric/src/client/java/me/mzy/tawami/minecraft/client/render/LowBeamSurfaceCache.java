@@ -20,14 +20,12 @@ import java.util.Arrays;
  * live 6DOF {@link LowBeamFrame}; only world block extraction is cached.
  */
 final class LowBeamSurfaceCache {
-    static final float MOVE_THRESHOLD = 1.5f;
-    static final float MOVE_THRESHOLD_SQ = MOVE_THRESHOLD * MOVE_THRESHOLD;
-    /** cos(12 deg) covers yaw, pitch and roll before triggering a surface refresh. */
-    static final float ANGLE_COS_THRESHOLD = 0.9781476f;
-    /** Refresh parked vehicles every 0.5 s (10 ticks) to pick up nearby block edits. */
-    static final long REFRESH_TICKS = 10L;
+    static final float MOVE_THRESHOLD = VehicleLightParams.CACHE_MOVE_THRESHOLD;
+    static final float MOVE_THRESHOLD_SQ = VehicleLightParams.CACHE_MOVE_THRESHOLD_SQ;
+    static final float ANGLE_COS_THRESHOLD = VehicleLightParams.CACHE_ANGLE_COS_THRESHOLD;
+    static final long REFRESH_TICKS = VehicleLightParams.CACHE_REFRESH_TICKS;
 
-    static final float EXPANDED_LAT_MARGIN = MOVE_THRESHOLD + 1.1f;
+    static final float EXPANDED_LAT_MARGIN = MOVE_THRESHOLD + 1.0f;
     static final float EXPANDED_VERT_MARGIN = MOVE_THRESHOLD + 1.0f;
 
     static final int FACE_MASK = 0x7;
@@ -85,9 +83,9 @@ final class LowBeamSurfaceCache {
         if (dx * dx + dy * dy + dz * dz > MOVE_THRESHOLD_SQ) {
             return false;
         }
-        if (frame.range > cachedRange + 0.25f
-                || frame.width > cachedWidth + 0.05f
-                || frame.height > cachedHeight + 0.05f) {
+        if (frame.range > cachedRange + VehicleLightParams.CACHE_RANGE_SLACK
+                || frame.width > cachedWidth + VehicleLightParams.CACHE_ANGLE_SLACK
+                || frame.height > cachedHeight + VehicleLightParams.CACHE_ANGLE_SLACK) {
             return false;
         }
         return frame.forward.dot(cachedForward) >= ANGLE_COS_THRESHOLD
@@ -152,9 +150,9 @@ final class LowBeamSurfaceCache {
         float lampRelY = (float) (lampWorldY - baseY);
         float lampRelZ = (float) (lampWorldZ - baseZ);
 
-        float expandedRange = f.range + MOVE_THRESHOLD + 0.5f;
-        float expandedWidth = f.width + 0.32f;
-        float expandedHeight = f.height + 0.25f;
+        float expandedRange = f.range + MOVE_THRESHOLD + VehicleLightParams.CACHE_EXPAND_RANGE;
+        float expandedWidth = f.width + VehicleLightParams.CACHE_EXPAND_WIDTH;
+        float expandedHeight = f.height + VehicleLightParams.CACHE_EXPAND_HEIGHT;
 
         float loX = lampRelX - MOVE_THRESHOLD, hiX = lampRelX + MOVE_THRESHOLD;
         float loY = lampRelY - MOVE_THRESHOLD, hiY = lampRelY + MOVE_THRESHOLD;
@@ -225,7 +223,8 @@ final class LowBeamSurfaceCache {
                             for (int bx = bx0; bx <= bx1; bx++) {
                                 float dx = (bx - baseX) + 0.5f - lampRelX;
                                 float d = dx * fx + dy * fy + dz * fz;
-                                if (d < -(MOVE_THRESHOLD + 0.87f) || d > expandedRange + 0.87f) {
+                                if (d < -(MOVE_THRESHOLD + VehicleLightParams.BLOCK_HALF_DIAG)
+                                        || d > expandedRange + VehicleLightParams.BLOCK_HALF_DIAG) {
                                     continue;
                                 }
                                 float dPos = d > 0f ? d : 0f;

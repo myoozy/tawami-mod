@@ -6,7 +6,9 @@ import org.joml.Vector3f;
 
 /** All coordinates relative to the interpolated entity origin. */
 final class LowBeamFrame {
-    static final float RANGE = 16, WIDTH = 0.58f, HEIGHT = 0.30f;
+    static final float RANGE = VehicleLightParams.FALLBACK_RANGE;
+    static final float WIDTH = VehicleLightParams.FALLBACK_WIDTH;
+    static final float HEIGHT = VehicleLightParams.FALLBACK_HEIGHT;
     float range = RANGE, width = WIDTH, height = HEIGHT;
     private float handedness;
     final Vector3f lamp = new Vector3f(), forward = new Vector3f(), up = new Vector3f(), side = new Vector3f();
@@ -52,9 +54,9 @@ final class LowBeamFrame {
             refs = r;
         }
         if (!basis(rx, ry, rz, bx, by, bz, lx, ly, lz)) return false;
-        lamp.fma(front + 0.05f, forward).fma(lateral, side).fma(mountHeight + 0.75f, up);
+        lamp.fma(front + 0.05f, forward).fma(lateral, side).fma(mountHeight + VehicleLightParams.FALLBACK_MOUNT_HEIGHT, up);
         // Aim three degrees below the chassis horizon.
-        forward.fma(-0.05241f, up).normalize();
+        forward.fma(-VehicleLightParams.FALLBACK_AIM_PITCH_SIN, up).normalize();
         forward.cross(side, up).normalize();
         return lamp.isFinite() && forward.isFinite() && up.isFinite();
     }

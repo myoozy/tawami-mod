@@ -14,8 +14,8 @@ import net.minecraft.util.Identifier;
  * pays zero texture bake or GPU upload cost.</p>
  */
 final class VehicleLightCookiePool {
-    static final int TEX_SIZE = 128;
-    static final int MAX_SLOTS = 16;
+    static final int TEX_SIZE = VehicleLightParams.COOKIE_TEX_SIZE;
+    static final int MAX_SLOTS = VehicleLightParams.COOKIE_POOL_SLOTS;
 
     static final class Slot {
         final Identifier eyesId;

@@ -52,33 +52,11 @@ public final class LowBeamDecal {
         SHADOW
     }
 
-    private static final double MAX_RENDER_DISTANCE = 48.0;
-    private static final double MAX_RENDER_DISTANCE_SQ = MAX_RENDER_DISTANCE * MAX_RENDER_DISTANCE;
-    private static final double FADE_START_DISTANCE = 32.0;
-    /** Beyond 24 blocks, skip occlusion and subdivision to keep multi-vehicle cost low. */
-    private static final double OCCLUSION_LOD_DISTANCE_SQ = 24.0 * 24.0;
-    private static final float SHADOW_SURFACE_BIAS = 0.006f;
-    /** Eyes layer lacks VIEW_OFFSET_Z_LAYERING, so use a slightly wider normal bias to prevent Z-fighting. */
-    private static final float EYES_SURFACE_BIAS = 0.01f;
-
-    /** Low-resolution projection-space depth buffer (32x16 = 2 KiB, fits in L1 cache). */
-    private static final int OCC_W = 32;
-    private static final int OCC_H = 16;
-    /** Small depth bias beyond an occluder's far corner to prevent wall self-occlusion without detaching shadows. */
-    private static final float OCC_BIAS = 0.08f;
-    private static final float OCC_FADE_SPAN = 0.35f;
-    /** Visibility spread across a quad that triggers 2x2 boundary subdivision to avoid 1-block triangle creases. */
-    private static final float OCC_SUBDIV_THRESHOLD = 0.20f;
-    /** Only faces steeper than ~22 deg to the beam (walls/barriers, not grazing road) write occluders. */
-    private static final float OCC_MIN_INCIDENCE = 0.38f;
-
     private static final Identifier COOKIE_EYES = Identifier.of(Tawami.MOD_ID, "dynamic/low_beam_eyes");
     private static final Identifier COOKIE_SHADOW = Identifier.of(Tawami.MOD_ID, "dynamic/low_beam");
     private static volatile BlendMode blendMode = BlendMode.EYES;
     private static volatile boolean occlusionEnabled = true;
-    /** Max adaptive boundary subdivision depth: 0 = off, 1 = 2x2, 2 = adaptive 4x4. */
-    private static final int MAX_SUBDIV_DEPTH = 2;
-    private static volatile int boundarySubdivDepth = 2;
+    private static volatile int boundarySubdivDepth = VehicleLightParams.MAX_SUBDIV_DEPTH;
 
     private static final class VehicleBeamState {
         final LowBeamFrame fallbackFrame = new LowBeamFrame();
@@ -102,8 +80,8 @@ public final class LowBeamDecal {
     private final BlockPos.Mutable pos = new BlockPos.Mutable(), neighbor = new BlockPos.Mutable();
     private final Vector3f p = new Vector3f(), lo = new Vector3f(), hi = new Vector3f();
     private final float[] refSample = new float[3], backSample = new float[3], leftSample = new float[3];
-    private final float[] occDepth = new float[OCC_W * OCC_H];
-    private static final int SUB_SLOTS = (MAX_SUBDIV_DEPTH + 1) * 9;
+    private final float[] occDepth = new float[VehicleLightParams.OCC_W * VehicleLightParams.OCC_H];
+    private static final int SUB_SLOTS = (VehicleLightParams.MAX_SUBDIV_DEPTH + 1) * 9;
     private final float[] subX = new float[SUB_SLOTS], subY = new float[SUB_SLOTS], subZ = new float[SUB_SLOTS];
     private final float[] subU = new float[SUB_SLOTS], subV = new float[SUB_SLOTS];
     private final float[] subD = new float[SUB_SLOTS], subBase = new float[SUB_SLOTS], subVis = new float[SUB_SLOTS];
@@ -135,7 +113,7 @@ public final class LowBeamDecal {
     }
 
     public static void setBoundarySubdivDepth(int depth) {
-        boundarySubdivDepth = MathHelper.clamp(depth, 0, MAX_SUBDIV_DEPTH);
+        boundarySubdivDepth = MathHelper.clamp(depth, 0, VehicleLightParams.MAX_SUBDIV_DEPTH);
     }
 
     public static int getBoundarySubdivDepth() {
@@ -226,11 +204,11 @@ public final class LowBeamDecal {
 
             double distSq = squaredDistanceToBox(cameraPos.x, cameraPos.y, cameraPos.z,
                     minX, minY, minZ, maxX, maxY, maxZ);
-            if (distSq > MAX_RENDER_DISTANCE_SQ) {
+            if (distSq > VehicleLightParams.MAX_RENDER_DISTANCE_SQ) {
                 continue;
             }
             float fade = computeDistanceFade(distSq);
-            if (fade <= 0.005f) {
+            if (fade <= VehicleLightParams.MIN_FADE) {
                 continue;
             }
             if (frustum != null && !frustum.isVisible(new Box(minX, minY, minZ, maxX, maxY, maxZ))) {
@@ -241,7 +219,7 @@ public final class LowBeamDecal {
             if (slot == null) {
                 continue;
             }
-            boolean allowOcc = cluster.castShadows && distSq <= OCCLUSION_LOD_DISTANCE_SQ;
+            boolean allowOcc = cluster.castShadows && distSq <= VehicleLightParams.OCCLUSION_LOD_DISTANCE_SQ;
             stack.push();
             stack.translate(origin.x - cameraPos.x, origin.y - cameraPos.y, origin.z - cameraPos.z);
             renderCone(world, worldTime, f, state.clusterCache(c), origin,
@@ -261,11 +239,11 @@ public final class LowBeamDecal {
 
         double distSq = squaredDistanceToBox(cameraPos.x, cameraPos.y, cameraPos.z,
                 minX, minY, minZ, maxX, maxY, maxZ);
-        if (distSq > MAX_RENDER_DISTANCE_SQ) {
+        if (distSq > VehicleLightParams.MAX_RENDER_DISTANCE_SQ) {
             return;
         }
         float fade = computeDistanceFade(distSq);
-        if (fade <= 0.005f) {
+        if (fade <= VehicleLightParams.MIN_FADE) {
             return;
         }
         if (frustum != null && !frustum.isVisible(new Box(minX, minY, minZ, maxX, maxY, maxZ))) {
@@ -273,7 +251,7 @@ public final class LowBeamDecal {
         }
 
         if (!ready) createCookie();
-        boolean allowOcc = castShadows && distSq <= OCCLUSION_LOD_DISTANCE_SQ;
+        boolean allowOcc = castShadows && distSq <= VehicleLightParams.OCCLUSION_LOD_DISTANCE_SQ;
         stack.push();
         stack.translate(origin.x - cameraPos.x, origin.y - cameraPos.y, origin.z - cameraPos.z);
         renderCone(world, worldTime, f, cache, origin, stack.peek().getPositionMatrix(), consumers,
@@ -334,9 +312,9 @@ public final class LowBeamDecal {
                 fade, mode, occ, subdiv);
 
         nanos += System.nanoTime() - start;
-        if (++samples == 600) {
-            Tawami.LOGGER.info("Low beam CPU per cluster (600 draws, {}, occ={}, subdiv={}): {} us, cache hit {}%, {} scanned blocks/frame, {} quads",
-                    mode, occ, subdiv, nanos / 600000, (cacheHits * 100) / samples, scannedBlocks / samples, quads / samples);
+        if (++samples == VehicleLightParams.LOG_SAMPLE_INTERVAL) {
+            Tawami.LOGGER.info("Low beam CPU per cluster ({} draws, {}, occ={}, subdiv={}): {} us, cache hit {}%, {} scanned blocks/frame, {} quads",
+                    samples, mode, occ, subdiv, nanos / (samples * 1000L), (cacheHits * 100) / samples, scannedBlocks / samples, quads / samples);
             samples = cacheHits = scannedBlocks = quads = 0;
             nanos = 0;
         }
@@ -392,7 +370,7 @@ public final class LowBeamDecal {
         float[] b0Arr = cache.b0, b1Arr = cache.b1;
 
         boolean additive = mode == BlendMode.EYES;
-        float surfaceBias = additive ? EYES_SURFACE_BIAS : SHADOW_SURFACE_BIAS;
+        float surfaceBias = additive ? VehicleLightParams.EYES_SURFACE_BIAS : VehicleLightParams.SHADOW_SURFACE_BIAS;
 
         if (useOcclusion) {
             Arrays.fill(occDepth, coneRange + 2f);
@@ -422,9 +400,9 @@ public final class LowBeamDecal {
             p.setComponent(axis, planeVal).setComponent(a, ca).setComponent(b, cb);
             float rcx = p.x - lampX, rcy = p.y - lampY, rcz = p.z - lampZ;
             float d = rcx * fx + rcy * fy + rcz * fz;
-            if (d < -0.87f || d > coneRange + 0.87f
-                    || Math.abs(rcx * sx + rcy * sy + rcz * sz) > coneWidth * d + 1.01f
-                    || Math.abs(rcx * ux + rcy * uy + rcz * uz) > coneHeight * d + 0.9f) {
+            if (d < -VehicleLightParams.BLOCK_HALF_DIAG || d > coneRange + VehicleLightParams.BLOCK_HALF_DIAG
+                    || Math.abs(rcx * sx + rcy * sy + rcz * sz) > coneWidth * d + 1.0f
+                    || Math.abs(rcx * ux + rcy * uy + rcz * uz) > coneHeight * d + 1.0f) {
                 continue;
             }
 
@@ -447,14 +425,14 @@ public final class LowBeamDecal {
                 p.setComponent(axis, planeVal).setComponent(a, va).setComponent(b, vb);
                 float rx = p.x - lampX, ry = p.y - lampY, rz = p.z - lampZ;
                 float depth = rx * fx + ry * fy + rz * fz;
-                float invDepth = 1f / Math.max(0.25f, depth);
+                float invDepth = 1f / Math.max(VehicleLightParams.NEAR_DEPTH_MIN, depth);
                 float u = 0.5f + (rx * sx + ry * sy + rz * sz) * invDepth * invWidth;
                 float v = 0.5f - (rx * ux + ry * uy + rz * uz) * invDepth * invHeight;
                 if (u >= 0f) anyUIn0 = true;
                 if (u <= 1f) anyUIn1 = true;
                 if (v >= 0f) anyVIn0 = true;
                 if (v <= 1f) anyVIn1 = true;
-                if (depth <= 0.35f) allInFront = false;
+                if (depth <= VehicleLightParams.NEAR_FADE_DEPTH) allInFront = false;
                 if (u < uMin) uMin = u;
                 if (u > uMax) uMax = u;
                 if (v < vMin) vMin = v;
@@ -465,9 +443,10 @@ public final class LowBeamDecal {
                 float dist = (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
                 float radial = MathHelper.clamp(1f - dist * invRange, 0f, 1f);
                 float intensity = fade * (radial * radial)
-                        * MathHelper.clamp(depth - 0.35f, 0f, 1f)
-                        * (0.35f + 0.17f * Math.min(1f, separation / Math.max(1f, depth)));
-                if (intensity > 0.002f) anyLit = true;
+                        * MathHelper.clamp(depth - VehicleLightParams.NEAR_FADE_DEPTH, 0f, 1f)
+                        * (VehicleLightParams.INCIDENCE_BASE
+                                + VehicleLightParams.INCIDENCE_GAIN * Math.min(1f, separation / Math.max(1f, depth)));
+                if (intensity > VehicleLightParams.MIN_VISIBLE_INTENSITY) anyLit = true;
                 p.setComponent(axis, biasedPlane);
                 int vi = base + i;
                 visX[vi] = p.x - originOffX;
@@ -485,15 +464,17 @@ public final class LowBeamDecal {
             visFace[visCount++] = (byte) fi;
 
             if (useOcclusion && allInFront && (bits & FULL_CUBE_FLAG) != 0
-                    && separation > OCC_MIN_INCIDENCE * d) {
-                int gx0 = Math.max(0, MathHelper.ceil(uMin * OCC_W - 0.5f));
-                int gx1 = Math.min(OCC_W - 1, MathHelper.floor(uMax * OCC_W - 0.5f));
-                int gy0 = Math.max(0, MathHelper.ceil(vMin * OCC_H - 0.5f));
-                int gy1 = Math.min(OCC_H - 1, MathHelper.floor(vMax * OCC_H - 0.5f));
+                    && separation > VehicleLightParams.OCC_MIN_INCIDENCE * d) {
+                int occW = VehicleLightParams.OCC_W;
+                int occH = VehicleLightParams.OCC_H;
+                int gx0 = Math.max(0, MathHelper.ceil(uMin * occW - 0.5f));
+                int gx1 = Math.min(occW - 1, MathHelper.floor(uMax * occW - 0.5f));
+                int gy0 = Math.max(0, MathHelper.ceil(vMin * occH - 0.5f));
+                int gy1 = Math.min(occH - 1, MathHelper.floor(vMax * occH - 0.5f));
                 if (gx0 <= gx1 && gy0 <= gy1) {
-                    float occVal = dMax + OCC_BIAS;
+                    float occVal = dMax + VehicleLightParams.OCC_BIAS;
                     for (int gy = gy0; gy <= gy1; gy++) {
-                        int row = gy * OCC_W;
+                        int row = gy * occW;
                         for (int gx = gx0; gx <= gx1; gx++) {
                             int cell = row + gx;
                             if (occVal < occDepth[cell]) {
@@ -512,7 +493,7 @@ public final class LowBeamDecal {
         // Pass 2: C1 3x3 B-spline occlusion lookup with adaptive 2x2 boundary subdivision.
         VertexConsumer buffer = null;
         int emitted = 0;
-        float invFadeSpan = 1f / OCC_FADE_SPAN;
+        float invFadeSpan = 1f / VehicleLightParams.OCC_FADE_SPAN;
         for (int q = 0; q < visCount; q++) {
             int base = q << 2;
             Direction face = FACES[visFace[q]];
@@ -528,11 +509,11 @@ public final class LowBeamDecal {
                 float minVis = Math.min(Math.min(v0, v1), Math.min(v2, v3));
                 float maxVis = Math.max(Math.max(v0, v1), Math.max(v2, v3));
 
-                if (subdivDepth > 0 && maxVis - minVis >= OCC_SUBDIV_THRESHOLD) {
+                if (subdivDepth > 0 && maxVis - minVis >= VehicleLightParams.OCC_SUBDIV_THRESHOLD) {
                     if (buffer == null) {
                         buffer = bufferSupplier.get();
                     }
-                    int level = Math.min(subdivDepth, MAX_SUBDIV_DEPTH);
+                    int level = Math.min(subdivDepth, VehicleLightParams.MAX_SUBDIV_DEPTH);
                     int off = level * 9;
                     setSubFromVis(off, base, v0);
                     setSubFromVis(off + 2, base + 1, v1);
@@ -547,7 +528,8 @@ public final class LowBeamDecal {
                 visIntensity[base + 1] = c1;
                 visIntensity[base + 2] = c2;
                 visIntensity[base + 3] = c3;
-                if (c0 <= 0.002f && c1 <= 0.002f && c2 <= 0.002f && c3 <= 0.002f) {
+                float minI = VehicleLightParams.MIN_VISIBLE_INTENSITY;
+                if (c0 <= minI && c1 <= minI && c2 <= minI && c3 <= minI) {
                     continue;
                 }
             }
@@ -608,7 +590,7 @@ public final class LowBeamDecal {
         if (level > 1) {
             float minV = Math.min(Math.min(va, vb), Math.min(vc, vd));
             float maxV = Math.max(Math.max(va, vb), Math.max(vc, vd));
-            if (maxV - minV >= OCC_SUBDIV_THRESHOLD) {
+            if (maxV - minV >= VehicleLightParams.OCC_SUBDIV_THRESHOLD) {
                 int nextLevel = level - 1;
                 int nextOff = nextLevel * 9;
                 copySub(nextOff, a);
@@ -619,7 +601,8 @@ public final class LowBeamDecal {
             }
         }
         float ca = subBase[a] * va, cb = subBase[b] * vb, cc = subBase[c] * vc, cd = subBase[d] * vd;
-        if (ca <= 0.002f && cb <= 0.002f && cc <= 0.002f && cd <= 0.002f) {
+        float minI = VehicleLightParams.MIN_VISIBLE_INTENSITY;
+        if (ca <= minI && cb <= minI && cc <= minI && cd <= minI) {
             return 0;
         }
         emitSubVertex(buffer, matrix, face, additive, a, ca);
@@ -695,8 +678,10 @@ public final class LowBeamDecal {
      * The three weights per axis sum identically to 1.0 with zero divisions.
      */
     private float sampleOcclusionBSpline(float u, float v, float depth, float invFadeSpan) {
-        float fx = u * OCC_W - 0.5f;
-        float fy = v * OCC_H - 0.5f;
+        int occW = VehicleLightParams.OCC_W;
+        int occH = VehicleLightParams.OCC_H;
+        float fx = u * occW - 0.5f;
+        float fy = v * occH - 0.5f;
         int cx = Math.round(fx);
         int cy = Math.round(fy);
         float sx = fx - cx;
@@ -710,12 +695,12 @@ public final class LowBeamDecal {
         float wy1 = 0.75f - sy * sy;
         float wy2 = 0.5f * (0.5f + sy) * (0.5f + sy);
 
-        int x0 = MathHelper.clamp(cx - 1, 0, OCC_W - 1);
-        int x1 = MathHelper.clamp(cx, 0, OCC_W - 1);
-        int x2 = MathHelper.clamp(cx + 1, 0, OCC_W - 1);
-        int r0 = MathHelper.clamp(cy - 1, 0, OCC_H - 1) * OCC_W;
-        int r1 = MathHelper.clamp(cy, 0, OCC_H - 1) * OCC_W;
-        int r2 = MathHelper.clamp(cy + 1, 0, OCC_H - 1) * OCC_W;
+        int x0 = MathHelper.clamp(cx - 1, 0, occW - 1);
+        int x1 = MathHelper.clamp(cx, 0, occW - 1);
+        int x2 = MathHelper.clamp(cx + 1, 0, occW - 1);
+        int r0 = MathHelper.clamp(cy - 1, 0, occH - 1) * occW;
+        int r1 = MathHelper.clamp(cy, 0, occH - 1) * occW;
+        int r2 = MathHelper.clamp(cy + 1, 0, occH - 1) * occW;
 
         float row0 = wx0 * cellVisibility(depth, occDepth[r0 + x0], invFadeSpan)
                 + wx1 * cellVisibility(depth, occDepth[r0 + x1], invFadeSpan)
@@ -734,7 +719,7 @@ public final class LowBeamDecal {
         if (over <= 0f) {
             return 1f;
         }
-        if (over >= OCC_FADE_SPAN) {
+        if (over >= VehicleLightParams.OCC_FADE_SPAN) {
             return 0f;
         }
         return 1f - over * invFadeSpan;
@@ -763,11 +748,12 @@ public final class LowBeamDecal {
 
     static float computeDistanceFade(double distSq) {
         double dist = Math.sqrt(distSq);
-        if (dist <= FADE_START_DISTANCE) {
+        if (dist <= VehicleLightParams.FADE_START_DISTANCE) {
             return 1.0f;
         }
         return MathHelper.clamp(
-                (float) ((MAX_RENDER_DISTANCE - dist) / (MAX_RENDER_DISTANCE - FADE_START_DISTANCE)),
+                (float) ((VehicleLightParams.MAX_RENDER_DISTANCE - dist)
+                        / (VehicleLightParams.MAX_RENDER_DISTANCE - VehicleLightParams.FADE_START_DISTANCE)),
                 0.0f,
                 1.0f
         );
@@ -806,7 +792,7 @@ public final class LowBeamDecal {
     }
 
     private void createCookie() {
-        int size = 128;
+        int size = VehicleLightParams.COOKIE_TEX_SIZE;
         var eyesTex = new NativeImageBackedTexture(size, size, false);
         var shadowTex = new NativeImageBackedTexture(size, size, false);
         var eyesImg = eyesTex.getImage();
