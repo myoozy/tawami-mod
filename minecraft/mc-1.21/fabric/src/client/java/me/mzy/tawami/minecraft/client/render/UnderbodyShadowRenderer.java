@@ -114,6 +114,8 @@ public final class UnderbodyShadowRenderer {
         }
 
         sampleInterpolatedNodes(entity, vehicle, entityOrigin, partialTicks);
+        LowBeamDecal.INSTANCE.render(world, vehicle, entityOrigin, matrixStack.peek().getPositionMatrix(),
+                vertexConsumers, distanceFade, interpX, interpY, interpZ);
         int islandCount = rasterizer.extractIslands(vehicle, interpX, interpY, interpZ, nodes.count);
         if (islandCount == 0) {
             return;
@@ -291,12 +293,17 @@ public final class UnderbodyShadowRenderer {
             float v,
             float alpha
     ) {
+        emitDecalVertex(buffer, matrix, x, y, z, u, v, alpha, Direction.UP);
+    }
+
+    static void emitDecalVertex(VertexConsumer buffer, Matrix4f matrix, float x, float y, float z,
+                                float u, float v, float alpha, Direction face) {
         buffer.vertex(matrix, x, y, z)
                 .color(1.0f, 1.0f, 1.0f, alpha)
                 .texture(u, v)
                 .overlay(OverlayTexture.DEFAULT_UV)
                 .light(LightmapTextureManager.MAX_LIGHT_COORDINATE)
-                .normal(0.0f, 1.0f, 0.0f);
+                .normal(face.getOffsetX(), face.getOffsetY(), face.getOffsetZ());
     }
 
     private static float localU(double dx, double dz, IslandFrame frame, float invSpanU) {

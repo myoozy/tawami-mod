@@ -107,14 +107,17 @@ public final class UnderbodyShadowTexturePool {
                     UnderbodyShadowRasterizer.TEX_HEIGHT,
                     false
             );
-            texture.setFilter(true, false);
-            texture.bindTexture();
-            // Clamp to edge so block corners extending outside [0, 1] sample the transparent border
-            // instead of tiling the shadow onto neighbouring blocks.
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
-            MinecraftClient.getInstance().getTextureManager().registerTexture(textureId, texture);
+            registerDecal(textureId, texture);
         }
+    }
+
+    static void registerDecal(Identifier id, NativeImageBackedTexture texture) {
+        texture.setFilter(true, false);
+        texture.bindTexture();
+        // Outside the projection sample the transparent border instead of tiling.
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+        MinecraftClient.getInstance().getTextureManager().registerTexture(id, texture);
     }
 
     private final Slot[] slots = new Slot[MAX_SLOTS];
