@@ -29,9 +29,6 @@ import java.util.Arrays;
 import java.util.WeakHashMap;
 import java.util.function.Supplier;
 
-import static me.mzy.tawami.minecraft.client.render.LowBeamFrame.HEIGHT;
-import static me.mzy.tawami.minecraft.client.render.LowBeamFrame.RANGE;
-import static me.mzy.tawami.minecraft.client.render.LowBeamFrame.WIDTH;
 import static me.mzy.tawami.minecraft.client.render.LowBeamSurfaceCache.FACES;
 import static me.mzy.tawami.minecraft.client.render.LowBeamSurfaceCache.FACE_A;
 import static me.mzy.tawami.minecraft.client.render.LowBeamSurfaceCache.FACE_AXIS;
@@ -58,6 +55,8 @@ public final class LowBeamDecal {
     private static final double MAX_RENDER_DISTANCE = 48.0;
     private static final double MAX_RENDER_DISTANCE_SQ = MAX_RENDER_DISTANCE * MAX_RENDER_DISTANCE;
     private static final double FADE_START_DISTANCE = 32.0;
+    /** Beyond 24 blocks, skip occlusion and subdivision to keep multi-vehicle cost low. */
+    private static final double OCCLUSION_LOD_DISTANCE_SQ = 24.0 * 24.0;
     private static final float SHADOW_SURFACE_BIAS = 0.006f;
     /** Eyes layer lacks VIEW_OFFSET_Z_LAYERING, so use a slightly wider normal bias to prevent Z-fighting. */
     private static final float EYES_SURFACE_BIAS = 0.01f;
@@ -82,11 +81,24 @@ public final class LowBeamDecal {
     private static volatile int boundarySubdivDepth = 2;
 
     private static final class VehicleBeamState {
-        final LowBeamFrame frame = new LowBeamFrame();
-        final LowBeamSurfaceCache cache = new LowBeamSurfaceCache();
+        final LowBeamFrame fallbackFrame = new LowBeamFrame();
+        final LowBeamSurfaceCache fallbackCache = new LowBeamSurfaceCache();
+        final LowBeamSurfaceCache[] clusterCaches = new LowBeamSurfaceCache[VehicleLightClusterer.MAX_CLUSTERS];
+
+        LowBeamSurfaceCache clusterCache(int index) {
+            LowBeamSurfaceCache c = clusterCaches[index];
+            if (c == null) {
+                c = new LowBeamSurfaceCache();
+                clusterCaches[index] = c;
+            }
+            return c;
+        }
     }
 
     private final WeakHashMap<SoftBodyVehicle, VehicleBeamState> states = new WeakHashMap<>();
+    private final VehicleLightClusterer clusterer = new VehicleLightClusterer();
+    private final VehicleLightCookiePool cookiePool = new VehicleLightCookiePool();
+    private long renderFrameSeq;
     private final BlockPos.Mutable pos = new BlockPos.Mutable(), neighbor = new BlockPos.Mutable();
     private final Vector3f p = new Vector3f(), lo = new Vector3f(), hi = new Vector3f();
     private final float[] refSample = new float[3], backSample = new float[3], leftSample = new float[3];
@@ -136,6 +148,7 @@ public final class LowBeamDecal {
 
     public void clear() {
         states.clear();
+        cookiePool.resetOwners();
     }
 
     private void renderWorld(WorldRenderContext context) {
@@ -152,29 +165,61 @@ public final class LowBeamDecal {
         Frustum frustum = context.frustum();
         float tickDelta = context.tickCounter().getTickDelta(true);
         long worldTime = world.getTime();
+        long frameSeq = ++renderFrameSeq;
 
         for (SoftBodyVehicle vehicle : TawamiClient.PHYSICS_WORLD.vehicles) {
             PhysicsVehicleEntity entity = ClientVehicleManager.entityFor(vehicle);
             if (entity == null || entity.isRemoved() || entity.getWorld() != world) {
                 continue;
             }
-            RefNodes refs = vehicle.cameras.refNodes();
             NodeContainer nodes = vehicle.nodes;
-            if (refs == null || nodes.count == 0) {
+            if (nodes.count == 0) {
                 continue;
             }
             Vec3d origin = ClientVehicleManager.getRenderedEntityOrigin(entity, tickDelta);
-            if (!sampleRefNodes(entity, vehicle, refs, origin, tickDelta)) {
+            VehicleBeamState state = states.computeIfAbsent(vehicle, ignored -> new VehicleBeamState());
+
+            if (vehicle.lights.count > 0) {
+                renderAuthoredLights(world, worldTime, frameSeq, entity, vehicle, state, origin,
+                        cameraPos, frustum, tickDelta, stack, consumers);
                 continue;
             }
-            VehicleBeamState state = states.computeIfAbsent(vehicle, ignored -> new VehicleBeamState());
-            LowBeamFrame f = state.frame;
+
+            // Fallback single low beam for vehicles without authored JBeam SPOTLIGHT props.
+            if (vehicle.lamps.hasChannels() && vehicle.lamps.signalValue("lowhighbeam") <= 0.01) {
+                continue;
+            }
+            RefNodes refs = vehicle.cameras.refNodes();
+            if (refs == null || !sampleRefNodes(entity, vehicle, refs, origin, tickDelta)) {
+                continue;
+            }
+            LowBeamFrame f = state.fallbackFrame;
             if (!f.update(nodes, refs,
                     refSample[0], refSample[1], refSample[2],
                     backSample[0], backSample[1], backSample[2],
                     leftSample[0], leftSample[1], leftSample[2])) {
                 continue;
             }
+            renderSingleCone(world, worldTime, f, state.fallbackCache, origin, cameraPos, frustum,
+                    stack, consumers, COOKIE_EYES, COOKIE_SHADOW, true);
+        }
+    }
+
+    private void renderAuthoredLights(World world, long worldTime, long frameSeq,
+                                      PhysicsVehicleEntity entity, SoftBodyVehicle vehicle,
+                                      VehicleBeamState state, Vec3d origin, Vec3d cameraPos,
+                                      Frustum frustum, float tickDelta, MatrixStack stack,
+                                      VertexConsumerProvider consumers) {
+        NodeContainer nodes = vehicle.nodes;
+        int clusterCount = clusterer.evaluateAndCluster(vehicle,
+                (nodeIdx, out) -> sampleNode(entity, vehicle, nodes, nodeIdx, origin, tickDelta, out));
+        if (clusterCount == 0) {
+            return;
+        }
+        int entityId = entity.getId();
+        for (int c = 0; c < clusterCount; c++) {
+            VehicleLightClusterer.Cluster cluster = clusterer.cluster(c);
+            LowBeamFrame f = cluster.frame;
             f.computeBounds(lo, hi);
             double minX = origin.x + lo.x, minY = origin.y + lo.y, minZ = origin.z + lo.z;
             double maxX = origin.x + hi.x, maxY = origin.y + hi.y, maxZ = origin.z + hi.z;
@@ -192,11 +237,48 @@ public final class LowBeamDecal {
                 continue;
             }
 
+            VehicleLightCookiePool.Slot slot = cookiePool.acquire(entityId, c, frameSeq, cluster);
+            if (slot == null) {
+                continue;
+            }
+            boolean allowOcc = cluster.castShadows && distSq <= OCCLUSION_LOD_DISTANCE_SQ;
             stack.push();
             stack.translate(origin.x - cameraPos.x, origin.y - cameraPos.y, origin.z - cameraPos.z);
-            renderCone(world, worldTime, state, origin, stack.peek().getPositionMatrix(), consumers, fade);
+            renderCone(world, worldTime, f, state.clusterCache(c), origin,
+                    stack.peek().getPositionMatrix(), consumers, fade,
+                    slot.eyesId, slot.shadowId, allowOcc);
             stack.pop();
         }
+    }
+
+    private void renderSingleCone(World world, long worldTime, LowBeamFrame f, LowBeamSurfaceCache cache,
+                                  Vec3d origin, Vec3d cameraPos, Frustum frustum,
+                                  MatrixStack stack, VertexConsumerProvider consumers,
+                                  Identifier eyesTex, Identifier shadowTex, boolean castShadows) {
+        f.computeBounds(lo, hi);
+        double minX = origin.x + lo.x, minY = origin.y + lo.y, minZ = origin.z + lo.z;
+        double maxX = origin.x + hi.x, maxY = origin.y + hi.y, maxZ = origin.z + hi.z;
+
+        double distSq = squaredDistanceToBox(cameraPos.x, cameraPos.y, cameraPos.z,
+                minX, minY, minZ, maxX, maxY, maxZ);
+        if (distSq > MAX_RENDER_DISTANCE_SQ) {
+            return;
+        }
+        float fade = computeDistanceFade(distSq);
+        if (fade <= 0.005f) {
+            return;
+        }
+        if (frustum != null && !frustum.isVisible(new Box(minX, minY, minZ, maxX, maxY, maxZ))) {
+            return;
+        }
+
+        if (!ready) createCookie();
+        boolean allowOcc = castShadows && distSq <= OCCLUSION_LOD_DISTANCE_SQ;
+        stack.push();
+        stack.translate(origin.x - cameraPos.x, origin.y - cameraPos.y, origin.z - cameraPos.z);
+        renderCone(world, worldTime, f, cache, origin, stack.peek().getPositionMatrix(), consumers,
+                fade, eyesTex, shadowTex, allowOcc);
+        stack.pop();
     }
 
     private boolean sampleRefNodes(PhysicsVehicleEntity entity, SoftBodyVehicle vehicle, RefNodes refs,
@@ -225,12 +307,10 @@ public final class LowBeamDecal {
         return true;
     }
 
-    private void renderCone(World world, long worldTime, VehicleBeamState state, Vec3d origin,
-                            Matrix4f matrix, VertexConsumerProvider consumers, float fade) {
+    private void renderCone(World world, long worldTime, LowBeamFrame f, LowBeamSurfaceCache cache,
+                            Vec3d origin, Matrix4f matrix, VertexConsumerProvider consumers, float fade,
+                            Identifier eyesTex, Identifier shadowTex, boolean allowOcclusion) {
         long start = System.nanoTime();
-        if (!ready) createCookie();
-        LowBeamFrame f = state.frame;
-        LowBeamSurfaceCache cache = state.cache;
 
         double lampWorldX = origin.x + f.lamp.x;
         double lampWorldY = origin.y + f.lamp.y;
@@ -245,17 +325,17 @@ public final class LowBeamDecal {
         float originOffY = (float) (origin.y - cache.baseY);
         float originOffZ = (float) (origin.z - cache.baseZ);
         BlendMode mode = blendMode;
-        boolean occ = occlusionEnabled;
-        int subdiv = boundarySubdivDepth;
+        boolean occ = occlusionEnabled && allowOcclusion;
+        int subdiv = allowOcclusion ? boundarySubdivDepth : 0;
         quads += projectCachedFaces(cache, f, originOffX, originOffY, originOffZ, matrix,
                 () -> consumers.getBuffer(mode == BlendMode.EYES
-                        ? RenderLayer.getEyes(COOKIE_EYES)
-                        : RenderLayer.getEntityShadow(COOKIE_SHADOW)),
+                        ? RenderLayer.getEyes(eyesTex)
+                        : RenderLayer.getEntityShadow(shadowTex)),
                 fade, mode, occ, subdiv);
 
         nanos += System.nanoTime() - start;
         if (++samples == 600) {
-            Tawami.LOGGER.info("Low beam CPU per vehicle (600 draws, {}, occ={}, subdiv={}): {} us, cache hit {}%, {} scanned blocks/frame, {} quads",
+            Tawami.LOGGER.info("Low beam CPU per cluster (600 draws, {}, occ={}, subdiv={}): {} us, cache hit {}%, {} scanned blocks/frame, {} quads",
                     mode, occ, subdiv, nanos / 600000, (cacheHits * 100) / samples, scannedBlocks / samples, quads / samples);
             samples = cacheHits = scannedBlocks = quads = 0;
             nanos = 0;
@@ -299,8 +379,12 @@ public final class LowBeamDecal {
         float fx = f.forward.x, fy = f.forward.y, fz = f.forward.z;
         float sx = f.side.x, sy = f.side.y, sz = f.side.z;
         float ux = f.up.x, uy = f.up.y, uz = f.up.z;
-        float invWidth = 0.5f / WIDTH;
-        float invHeight = 0.5f / HEIGHT;
+        float coneRange = f.range;
+        float coneWidth = f.width;
+        float coneHeight = f.height;
+        float invFadeLen = 1f / Math.max(2.5f, coneRange * 0.44f);
+        float invWidth = 0.5f / coneWidth;
+        float invHeight = 0.5f / coneHeight;
 
         byte[] faceBits = cache.faceBits;
         float[] planes = cache.plane;
@@ -311,7 +395,7 @@ public final class LowBeamDecal {
         float surfaceBias = additive ? EYES_SURFACE_BIAS : SHADOW_SURFACE_BIAS;
 
         if (useOcclusion) {
-            Arrays.fill(occDepth, RANGE + 2f);
+            Arrays.fill(occDepth, coneRange + 2f);
         }
 
         int visCount = 0;
@@ -338,9 +422,9 @@ public final class LowBeamDecal {
             p.setComponent(axis, planeVal).setComponent(a, ca).setComponent(b, cb);
             float rcx = p.x - lampX, rcy = p.y - lampY, rcz = p.z - lampZ;
             float d = rcx * fx + rcy * fy + rcz * fz;
-            if (d < -0.87f || d > RANGE + 0.87f
-                    || Math.abs(rcx * sx + rcy * sy + rcz * sz) > WIDTH * d + 1.01f
-                    || Math.abs(rcx * ux + rcy * uy + rcz * uz) > HEIGHT * d + 0.9f) {
+            if (d < -0.87f || d > coneRange + 0.87f
+                    || Math.abs(rcx * sx + rcy * sy + rcz * sz) > coneWidth * d + 1.01f
+                    || Math.abs(rcx * ux + rcy * uy + rcz * uz) > coneHeight * d + 0.9f) {
                 continue;
             }
 
@@ -377,7 +461,7 @@ public final class LowBeamDecal {
                 if (v > vMax) vMax = v;
                 if (depth > dMax) dMax = depth;
 
-                float intensity = fade * MathHelper.clamp((RANGE - depth) / 7f, 0f, 1f)
+                float intensity = fade * MathHelper.clamp((coneRange - depth) * invFadeLen, 0f, 1f)
                         * MathHelper.clamp(depth - 0.35f, 0f, 1f)
                         * (0.35f + 0.17f * Math.min(1f, separation / Math.max(1f, depth)));
                 if (intensity > 0.002f) anyLit = true;
