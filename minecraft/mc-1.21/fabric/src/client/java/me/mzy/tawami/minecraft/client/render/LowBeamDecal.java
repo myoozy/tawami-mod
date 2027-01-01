@@ -77,7 +77,9 @@ public final class LowBeamDecal {
     private static final Identifier COOKIE_SHADOW = Identifier.of(Tawami.MOD_ID, "dynamic/low_beam");
     private static volatile BlendMode blendMode = BlendMode.EYES;
     private static volatile boolean occlusionEnabled = true;
-    private static volatile boolean boundarySubdivEnabled = true;
+    /** Max adaptive boundary subdivision depth: 0 = off, 1 = 2x2, 2 = adaptive 4x4. */
+    private static final int MAX_SUBDIV_DEPTH = 2;
+    private static volatile int boundarySubdivDepth = 2;
 
     private static final class VehicleBeamState {
         final LowBeamFrame frame = new LowBeamFrame();
@@ -89,8 +91,10 @@ public final class LowBeamDecal {
     private final Vector3f p = new Vector3f(), lo = new Vector3f(), hi = new Vector3f();
     private final float[] refSample = new float[3], backSample = new float[3], leftSample = new float[3];
     private final float[] occDepth = new float[OCC_W * OCC_H];
-    private final float[] subX = new float[9], subY = new float[9], subZ = new float[9];
-    private final float[] subU = new float[9], subV = new float[9], subC = new float[9];
+    private static final int SUB_SLOTS = (MAX_SUBDIV_DEPTH + 1) * 9;
+    private final float[] subX = new float[SUB_SLOTS], subY = new float[SUB_SLOTS], subZ = new float[SUB_SLOTS];
+    private final float[] subU = new float[SUB_SLOTS], subV = new float[SUB_SLOTS];
+    private final float[] subD = new float[SUB_SLOTS], subBase = new float[SUB_SLOTS], subVis = new float[SUB_SLOTS];
     private byte[] visFace = new byte[256];
     private float[] visX = new float[256 * 4], visY = new float[256 * 4], visZ = new float[256 * 4];
     private float[] visU = new float[256 * 4], visV = new float[256 * 4];
@@ -118,12 +122,12 @@ public final class LowBeamDecal {
         return occlusionEnabled;
     }
 
-    public static void setBoundarySubdivEnabled(boolean enabled) {
-        boundarySubdivEnabled = enabled;
+    public static void setBoundarySubdivDepth(int depth) {
+        boundarySubdivDepth = MathHelper.clamp(depth, 0, MAX_SUBDIV_DEPTH);
     }
 
-    public static boolean isBoundarySubdivEnabled() {
-        return boundarySubdivEnabled;
+    public static int getBoundarySubdivDepth() {
+        return boundarySubdivDepth;
     }
 
     public static void register() {
@@ -242,7 +246,7 @@ public final class LowBeamDecal {
         float originOffZ = (float) (origin.z - cache.baseZ);
         BlendMode mode = blendMode;
         boolean occ = occlusionEnabled;
-        boolean subdiv = boundarySubdivEnabled;
+        int subdiv = boundarySubdivDepth;
         quads += projectCachedFaces(cache, f, originOffX, originOffY, originOffZ, matrix,
                 () -> consumers.getBuffer(mode == BlendMode.EYES
                         ? RenderLayer.getEyes(COOKIE_EYES)
@@ -262,7 +266,7 @@ public final class LowBeamDecal {
                            float originOffX, float originOffY, float originOffZ,
                            Matrix4f matrix, Supplier<VertexConsumer> bufferSupplier, float fade) {
         return projectCachedFaces(cache, f, originOffX, originOffY, originOffZ, matrix, bufferSupplier,
-                fade, blendMode, occlusionEnabled, boundarySubdivEnabled);
+                fade, blendMode, occlusionEnabled, boundarySubdivDepth);
     }
 
     int projectCachedFaces(LowBeamSurfaceCache cache, LowBeamFrame f,
@@ -270,7 +274,7 @@ public final class LowBeamDecal {
                            Matrix4f matrix, Supplier<VertexConsumer> bufferSupplier, float fade,
                            BlendMode mode) {
         return projectCachedFaces(cache, f, originOffX, originOffY, originOffZ, matrix, bufferSupplier,
-                fade, mode, occlusionEnabled, boundarySubdivEnabled);
+                fade, mode, occlusionEnabled, boundarySubdivDepth);
     }
 
     int projectCachedFaces(LowBeamSurfaceCache cache, LowBeamFrame f,
@@ -278,13 +282,13 @@ public final class LowBeamDecal {
                            Matrix4f matrix, Supplier<VertexConsumer> bufferSupplier, float fade,
                            BlendMode mode, boolean useOcclusion) {
         return projectCachedFaces(cache, f, originOffX, originOffY, originOffZ, matrix, bufferSupplier,
-                fade, mode, useOcclusion, boundarySubdivEnabled);
+                fade, mode, useOcclusion, boundarySubdivDepth);
     }
 
     int projectCachedFaces(LowBeamSurfaceCache cache, LowBeamFrame f,
                            float originOffX, float originOffY, float originOffZ,
                            Matrix4f matrix, Supplier<VertexConsumer> bufferSupplier, float fade,
-                           BlendMode mode, boolean useOcclusion, boolean useBoundarySubdiv) {
+                           BlendMode mode, boolean useOcclusion, int subdivDepth) {
         int faceCount = cache.count;
         if (faceCount == 0) {
             return 0;
@@ -437,12 +441,17 @@ public final class LowBeamDecal {
                 float minVis = Math.min(Math.min(v0, v1), Math.min(v2, v3));
                 float maxVis = Math.max(Math.max(v0, v1), Math.max(v2, v3));
 
-                if (useBoundarySubdiv && maxVis - minVis >= OCC_SUBDIV_THRESHOLD) {
+                if (subdivDepth > 0 && maxVis - minVis >= OCC_SUBDIV_THRESHOLD) {
                     if (buffer == null) {
                         buffer = bufferSupplier.get();
                     }
-                    emitted += emitSubdividedQuad(buffer, matrix, base, face, additive, invFadeSpan,
-                            c0 * v0, c1 * v1, c2 * v2, c3 * v3);
+                    int level = Math.min(subdivDepth, MAX_SUBDIV_DEPTH);
+                    int off = level * 9;
+                    setSubFromVis(off, base, v0);
+                    setSubFromVis(off + 2, base + 1, v1);
+                    setSubFromVis(off + 8, base + 2, v2);
+                    setSubFromVis(off + 6, base + 3, v3);
+                    emitted += subdivideGrid(buffer, matrix, face, additive, invFadeSpan, level);
                     continue;
                 }
 
@@ -483,81 +492,108 @@ public final class LowBeamDecal {
     }
 
     /**
-     * Splits a shadow-boundary quad into 2x2 sub-quads (3x3 grid of points) so
-     * hardware triangle diagonals cannot cut harsh notches across 1-block faces.
-     * Quad corners follow order: 0=(0,0), 1=(1,0), 2=(1,1), 3=(0,1).
+     * Recursively splits a shadow-boundary quad into 2x2 sub-quads (3x3 grid at
+     * {@code sub*[level*9 .. level*9+8]}), only recursing further on sub-cells
+     * that still straddle the shadow contour.
      */
-    private int emitSubdividedQuad(VertexConsumer buffer, Matrix4f matrix, int base, Direction face,
-                                   boolean additive, float invFadeSpan,
-                                   float c00, float c20, float c22, float c02) {
-        int i0 = base, i1 = base + 1, i2 = base + 2, i3 = base + 3;
-        setSubCorner(0, i0, c00);
-        setSubCorner(2, i1, c20);
-        setSubCorner(8, i2, c22);
-        setSubCorner(6, i3, c02);
-        setSubMid(1, i0, i1, invFadeSpan);
-        setSubMid(5, i1, i2, invFadeSpan);
-        setSubMid(7, i3, i2, invFadeSpan);
-        setSubMid(3, i0, i3, invFadeSpan);
-        setSubCenter(4, i0, i1, i2, i3, invFadeSpan);
+    private int subdivideGrid(VertexConsumer buffer, Matrix4f matrix, Direction face,
+                              boolean additive, float invFadeSpan, int level) {
+        int off = level * 9;
+        int c0 = off, c2 = off + 2, c6 = off + 6, c8 = off + 8;
+        setSubMid(off + 1, c0, c2, invFadeSpan);
+        setSubMid(off + 5, c2, c8, invFadeSpan);
+        setSubMid(off + 7, c6, c8, invFadeSpan);
+        setSubMid(off + 3, c0, c6, invFadeSpan);
+        setSubCenter(off + 4, c0, c2, c8, c6, invFadeSpan);
 
         int emitted = 0;
-        emitted += emitSubCell(buffer, matrix, face, additive, 0, 1, 4, 3);
-        emitted += emitSubCell(buffer, matrix, face, additive, 1, 2, 5, 4);
-        emitted += emitSubCell(buffer, matrix, face, additive, 3, 4, 7, 6);
-        emitted += emitSubCell(buffer, matrix, face, additive, 4, 5, 8, 7);
+        emitted += emitOrRecurseCell(buffer, matrix, face, additive, invFadeSpan, level, off, off + 1, off + 4, off + 3);
+        emitted += emitOrRecurseCell(buffer, matrix, face, additive, invFadeSpan, level, off + 1, off + 2, off + 5, off + 4);
+        emitted += emitOrRecurseCell(buffer, matrix, face, additive, invFadeSpan, level, off + 3, off + 4, off + 7, off + 6);
+        emitted += emitOrRecurseCell(buffer, matrix, face, additive, invFadeSpan, level, off + 4, off + 5, off + 8, off + 7);
         return emitted;
     }
 
-    private void setSubCorner(int dst, int src, float c) {
+    private int emitOrRecurseCell(VertexConsumer buffer, Matrix4f matrix, Direction face,
+                                  boolean additive, float invFadeSpan, int level,
+                                  int a, int b, int c, int d) {
+        float va = subVis[a], vb = subVis[b], vc = subVis[c], vd = subVis[d];
+        if (level > 1) {
+            float minV = Math.min(Math.min(va, vb), Math.min(vc, vd));
+            float maxV = Math.max(Math.max(va, vb), Math.max(vc, vd));
+            if (maxV - minV >= OCC_SUBDIV_THRESHOLD) {
+                int nextLevel = level - 1;
+                int nextOff = nextLevel * 9;
+                copySub(nextOff, a);
+                copySub(nextOff + 2, b);
+                copySub(nextOff + 8, c);
+                copySub(nextOff + 6, d);
+                return subdivideGrid(buffer, matrix, face, additive, invFadeSpan, nextLevel);
+            }
+        }
+        float ca = subBase[a] * va, cb = subBase[b] * vb, cc = subBase[c] * vc, cd = subBase[d] * vd;
+        if (ca <= 0.002f && cb <= 0.002f && cc <= 0.002f && cd <= 0.002f) {
+            return 0;
+        }
+        emitSubVertex(buffer, matrix, face, additive, a, ca);
+        emitSubVertex(buffer, matrix, face, additive, b, cb);
+        emitSubVertex(buffer, matrix, face, additive, c, cc);
+        emitSubVertex(buffer, matrix, face, additive, d, cd);
+        return 1;
+    }
+
+    private void setSubFromVis(int dst, int src, float vis) {
         subX[dst] = visX[src];
         subY[dst] = visY[src];
         subZ[dst] = visZ[src];
         subU[dst] = visU[src];
         subV[dst] = visV[src];
-        subC[dst] = c;
+        subD[dst] = visDepth[src];
+        subBase[dst] = visIntensity[src];
+        subVis[dst] = vis;
+    }
+
+    private void copySub(int dst, int src) {
+        subX[dst] = subX[src];
+        subY[dst] = subY[src];
+        subZ[dst] = subZ[src];
+        subU[dst] = subU[src];
+        subV[dst] = subV[src];
+        subD[dst] = subD[src];
+        subBase[dst] = subBase[src];
+        subVis[dst] = subVis[src];
     }
 
     private void setSubMid(int dst, int a, int b, float invFadeSpan) {
-        subX[dst] = 0.5f * (visX[a] + visX[b]);
-        subY[dst] = 0.5f * (visY[a] + visY[b]);
-        subZ[dst] = 0.5f * (visZ[a] + visZ[b]);
-        float u = 0.5f * (visU[a] + visU[b]);
-        float v = 0.5f * (visV[a] + visV[b]);
-        float d = 0.5f * (visDepth[a] + visDepth[b]);
-        float baseC = 0.5f * (visIntensity[a] + visIntensity[b]);
+        subX[dst] = 0.5f * (subX[a] + subX[b]);
+        subY[dst] = 0.5f * (subY[a] + subY[b]);
+        subZ[dst] = 0.5f * (subZ[a] + subZ[b]);
+        float u = 0.5f * (subU[a] + subU[b]);
+        float v = 0.5f * (subV[a] + subV[b]);
+        float d = 0.5f * (subD[a] + subD[b]);
         subU[dst] = u;
         subV[dst] = v;
-        subC[dst] = baseC * sampleOcclusionBSpline(u, v, d, invFadeSpan);
+        subD[dst] = d;
+        subBase[dst] = 0.5f * (subBase[a] + subBase[b]);
+        subVis[dst] = sampleOcclusionBSpline(u, v, d, invFadeSpan);
     }
 
     private void setSubCenter(int dst, int i0, int i1, int i2, int i3, float invFadeSpan) {
-        subX[dst] = 0.25f * (visX[i0] + visX[i1] + visX[i2] + visX[i3]);
-        subY[dst] = 0.25f * (visY[i0] + visY[i1] + visY[i2] + visY[i3]);
-        subZ[dst] = 0.25f * (visZ[i0] + visZ[i1] + visZ[i2] + visZ[i3]);
-        float u = 0.25f * (visU[i0] + visU[i1] + visU[i2] + visU[i3]);
-        float v = 0.25f * (visV[i0] + visV[i1] + visV[i2] + visV[i3]);
-        float d = 0.25f * (visDepth[i0] + visDepth[i1] + visDepth[i2] + visDepth[i3]);
-        float baseC = 0.25f * (visIntensity[i0] + visIntensity[i1] + visIntensity[i2] + visIntensity[i3]);
+        subX[dst] = 0.25f * (subX[i0] + subX[i1] + subX[i2] + subX[i3]);
+        subY[dst] = 0.25f * (subY[i0] + subY[i1] + subY[i2] + subY[i3]);
+        subZ[dst] = 0.25f * (subZ[i0] + subZ[i1] + subZ[i2] + subZ[i3]);
+        float u = 0.25f * (subU[i0] + subU[i1] + subU[i2] + subU[i3]);
+        float v = 0.25f * (subV[i0] + subV[i1] + subV[i2] + subV[i3]);
+        float d = 0.25f * (subD[i0] + subD[i1] + subD[i2] + subD[i3]);
         subU[dst] = u;
         subV[dst] = v;
-        subC[dst] = baseC * sampleOcclusionBSpline(u, v, d, invFadeSpan);
+        subD[dst] = d;
+        subBase[dst] = 0.25f * (subBase[i0] + subBase[i1] + subBase[i2] + subBase[i3]);
+        subVis[dst] = sampleOcclusionBSpline(u, v, d, invFadeSpan);
     }
 
-    private int emitSubCell(VertexConsumer buffer, Matrix4f matrix, Direction face, boolean additive,
-                            int a, int b, int c, int d) {
-        if (subC[a] <= 0.002f && subC[b] <= 0.002f && subC[c] <= 0.002f && subC[d] <= 0.002f) {
-            return 0;
-        }
-        emitSubVertex(buffer, matrix, face, additive, a);
-        emitSubVertex(buffer, matrix, face, additive, b);
-        emitSubVertex(buffer, matrix, face, additive, c);
-        emitSubVertex(buffer, matrix, face, additive, d);
-        return 1;
-    }
-
-    private void emitSubVertex(VertexConsumer buffer, Matrix4f matrix, Direction face, boolean additive, int idx) {
-        float c = subC[idx];
+    private void emitSubVertex(VertexConsumer buffer, Matrix4f matrix, Direction face, boolean additive,
+                               int idx, float c) {
         if (additive) {
             UnderbodyShadowRenderer.emitDecalVertex(buffer, matrix, subX[idx], subY[idx], subZ[idx],
                     subU[idx], subV[idx], c, c, c, c, face);

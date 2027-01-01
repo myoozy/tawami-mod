@@ -239,37 +239,46 @@ class LowBeamDecalTest {
         assertEquals(openNoOcc, openWithOcc,
                 "Flat road should not self-occlude: noOcc=" + openNoOcc + " withOcc=" + openWithOcc);
 
-        // 2. Road with wall at z=8: road quads behind the wall must be culled.
+        // 2. Road with wall at z=8: road quads behind the wall must be culled (without subdivision inflation).
         var walledRoad = buildFlatRoadAndWallCache(f, true);
         int walledNoOcc = LowBeamDecal.INSTANCE.projectCachedFaces(
                 walledRoad, f, -walledRoad.baseX, -walledRoad.baseY, -walledRoad.baseZ,
-                matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, false);
-        int walledWithOcc = LowBeamDecal.INSTANCE.projectCachedFaces(
+                matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, false, 0);
+        int walledWithOcc0 = LowBeamDecal.INSTANCE.projectCachedFaces(
                 walledRoad, f, -walledRoad.baseX, -walledRoad.baseY, -walledRoad.baseZ,
-                matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true);
-        assertTrue(walledWithOcc < walledNoOcc - 40,
+                matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true, 0);
+        int walledWithOcc1 = LowBeamDecal.INSTANCE.projectCachedFaces(
+                walledRoad, f, -walledRoad.baseX, -walledRoad.baseY, -walledRoad.baseZ,
+                matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true, 1);
+        int walledWithOcc2 = LowBeamDecal.INSTANCE.projectCachedFaces(
+                walledRoad, f, -walledRoad.baseX, -walledRoad.baseY, -walledRoad.baseZ,
+                matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true, 2);
+        assertTrue(walledWithOcc0 < walledNoOcc - 40,
                 "Expected wall to occlude >40 behind-wall road quads: noOcc=" + walledNoOcc
-                        + " withOcc=" + walledWithOcc);
+                        + " withOcc0=" + walledWithOcc0);
 
-        // 3. Benchmark CPU overhead of occlusion on both open and walled scenes.
+        // 3. Benchmark CPU overhead of occlusion & adaptive subdivision depths 0, 1, 2.
         int iterations = 5000;
         for (int i = 0; i < 1000; i++) {
             LowBeamDecal.INSTANCE.projectCachedFaces(
                     openRoad, f, -openRoad.baseX, -openRoad.baseY, -openRoad.baseZ,
-                    matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true, true);
+                    matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true, 2);
             LowBeamDecal.INSTANCE.projectCachedFaces(
                     walledRoad, f, -walledRoad.baseX, -walledRoad.baseY, -walledRoad.baseZ,
-                    matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true, false);
+                    matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true, 0);
             LowBeamDecal.INSTANCE.projectCachedFaces(
                     walledRoad, f, -walledRoad.baseX, -walledRoad.baseY, -walledRoad.baseZ,
-                    matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true, true);
+                    matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true, 1);
+            LowBeamDecal.INSTANCE.projectCachedFaces(
+                    walledRoad, f, -walledRoad.baseX, -walledRoad.baseY, -walledRoad.baseZ,
+                    matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true, 2);
         }
 
         long t0 = System.nanoTime();
         for (int i = 0; i < iterations; i++) {
             LowBeamDecal.INSTANCE.projectCachedFaces(
                     openRoad, f, -openRoad.baseX, -openRoad.baseY, -openRoad.baseZ,
-                    matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, false);
+                    matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, false, 0);
         }
         double openNoOccUs = (System.nanoTime() - t0) / (iterations * 1000.0);
 
@@ -277,7 +286,7 @@ class LowBeamDecalTest {
         for (int i = 0; i < iterations; i++) {
             LowBeamDecal.INSTANCE.projectCachedFaces(
                     openRoad, f, -openRoad.baseX, -openRoad.baseY, -openRoad.baseZ,
-                    matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true);
+                    matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true, 2);
         }
         double openWithOccUs = (System.nanoTime() - t1) / (iterations * 1000.0);
 
@@ -285,7 +294,7 @@ class LowBeamDecalTest {
         for (int i = 0; i < iterations; i++) {
             LowBeamDecal.INSTANCE.projectCachedFaces(
                     walledRoad, f, -walledRoad.baseX, -walledRoad.baseY, -walledRoad.baseZ,
-                    matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, false);
+                    matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, false, 0);
         }
         double walledNoOccUs = (System.nanoTime() - t2) / (iterations * 1000.0);
 
@@ -293,26 +302,32 @@ class LowBeamDecalTest {
         for (int i = 0; i < iterations; i++) {
             LowBeamDecal.INSTANCE.projectCachedFaces(
                     walledRoad, f, -walledRoad.baseX, -walledRoad.baseY, -walledRoad.baseZ,
-                    matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true, false);
+                    matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true, 0);
         }
-        double walledOccNoSubdivUs = (System.nanoTime() - t3) / (iterations * 1000.0);
-        int walledOccNoSubdivQuads = LowBeamDecal.INSTANCE.projectCachedFaces(
-                walledRoad, f, -walledRoad.baseX, -walledRoad.baseY, -walledRoad.baseZ,
-                matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true, false);
+        double walledOcc0Us = (System.nanoTime() - t3) / (iterations * 1000.0);
 
         long t4 = System.nanoTime();
         for (int i = 0; i < iterations; i++) {
             LowBeamDecal.INSTANCE.projectCachedFaces(
                     walledRoad, f, -walledRoad.baseX, -walledRoad.baseY, -walledRoad.baseZ,
-                    matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true, true);
+                    matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true, 1);
         }
-        double walledWithOccUs = (System.nanoTime() - t4) / (iterations * 1000.0);
+        double walledOcc1Us = (System.nanoTime() - t4) / (iterations * 1000.0);
+
+        long t5 = System.nanoTime();
+        for (int i = 0; i < iterations; i++) {
+            LowBeamDecal.INSTANCE.projectCachedFaces(
+                    walledRoad, f, -walledRoad.baseX, -walledRoad.baseY, -walledRoad.baseZ,
+                    matrix, () -> consumer, 1.0f, LowBeamDecal.BlendMode.EYES, true, 2);
+        }
+        double walledOcc2Us = (System.nanoTime() - t5) / (iterations * 1000.0);
 
         System.out.printf("LowBeamDecal Stage 4 open road:   noOcc=%.2f us (%d quads), withOcc=%.2f us (%d quads)%n",
                 openNoOccUs, openNoOcc, openWithOccUs, openWithOcc);
-        System.out.printf("LowBeamDecal Stage 4 walled road: noOcc=%.2f us (%d quads), occNoSubdiv=%.2f us (%d quads), occWithSubdiv=%.2f us (%d quads)%n",
-                walledNoOccUs, walledNoOcc, walledOccNoSubdivUs, walledOccNoSubdivQuads, walledWithOccUs, walledWithOcc);
+        System.out.printf("LowBeamDecal Stage 4 walled road: noOcc=%.2f us (%d q), d0=%.2f us (%d q), d1=%.2f us (%d q), d2=%.2f us (%d q)%n",
+                walledNoOccUs, walledNoOcc, walledOcc0Us, walledWithOcc0,
+                walledOcc1Us, walledWithOcc1, walledOcc2Us, walledWithOcc2);
         assertTrue(openWithOccUs < 100.0, "Open road with occlusion exceeded 100 us: " + openWithOccUs);
-        assertTrue(walledWithOccUs < 100.0, "Walled road with occlusion exceeded 100 us: " + walledWithOccUs);
+        assertTrue(walledOcc2Us < 100.0, "Walled road with depth-2 subdivision exceeded 100 us: " + walledOcc2Us);
     }
 }

@@ -83,10 +83,14 @@ public final class ClientVehicleCommands {
                                             .then(ClientCommandManager.literal("off").executes(context ->
                                                     setLowBeamOcclusion(context, false))))
                                     .then(ClientCommandManager.literal("subdiv")
-                                            .then(ClientCommandManager.literal("on").executes(context ->
-                                                    setLowBeamSubdiv(context, true)))
                                             .then(ClientCommandManager.literal("off").executes(context ->
-                                                    setLowBeamSubdiv(context, false)))))));
+                                                    setLowBeamSubdiv(context, 0)))
+                                            .then(ClientCommandManager.literal("1").executes(context ->
+                                                    setLowBeamSubdiv(context, 1)))
+                                            .then(ClientCommandManager.literal("2").executes(context ->
+                                                    setLowBeamSubdiv(context, 2)))
+                                            .then(ClientCommandManager.literal("on").executes(context ->
+                                                    setLowBeamSubdiv(context, 2)))))));
         });
     }
 
@@ -149,10 +153,9 @@ public final class ClientVehicleCommands {
         return 1;
     }
 
-    private static int setLowBeamSubdiv(CommandContext<FabricClientCommandSource> context, boolean enabled) {
-        LowBeamDecal.setBoundarySubdivEnabled(enabled);
-        context.getSource().sendFeedback(Text.literal("Tawami low beam boundary subdivision "
-                + (enabled ? "enabled" : "disabled")));
+    private static int setLowBeamSubdiv(CommandContext<FabricClientCommandSource> context, int depth) {
+        LowBeamDecal.setBoundarySubdivDepth(depth);
+        context.getSource().sendFeedback(Text.literal("Tawami low beam boundary subdivision depth: " + depth));
         return 1;
     }
     private static int requestSpawn(CommandContext<FabricClientCommandSource> context, String pcFile, String color) {
