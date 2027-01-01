@@ -25,6 +25,7 @@ import net.minecraft.world.World;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
+import java.util.Arrays;
 import java.util.WeakHashMap;
 import java.util.function.Supplier;
 
@@ -37,6 +38,7 @@ import static me.mzy.tawami.minecraft.client.render.LowBeamSurfaceCache.FACE_AXI
 import static me.mzy.tawami.minecraft.client.render.LowBeamSurfaceCache.FACE_B;
 import static me.mzy.tawami.minecraft.client.render.LowBeamSurfaceCache.FACE_MASK;
 import static me.mzy.tawami.minecraft.client.render.LowBeamSurfaceCache.FACE_SIGN;
+import static me.mzy.tawami.minecraft.client.render.LowBeamSurfaceCache.FULL_CUBE_FLAG;
 
 /**
  * Experimental single low beam decoupled from vehicle entity rendering via
@@ -60,9 +62,19 @@ public final class LowBeamDecal {
     /** Eyes layer lacks VIEW_OFFSET_Z_LAYERING, so use a slightly wider normal bias to prevent Z-fighting. */
     private static final float EYES_SURFACE_BIAS = 0.01f;
 
+    /** Low-resolution projection-space depth buffer (32x16 = 2 KiB, fits in L1 cache). */
+    private static final int OCC_W = 32;
+    private static final int OCC_H = 16;
+    /** Depth bias (blocks) beyond an occluder's far corner to avoid self-occlusion. */
+    private static final float OCC_BIAS = 0.65f;
+    private static final float OCC_FADE_SPAN = 0.5f;
+    /** Only faces steeper than ~22 deg to the beam (walls/barriers, not grazing road) write occluders. */
+    private static final float OCC_MIN_INCIDENCE = 0.38f;
+
     private static final Identifier COOKIE_EYES = Identifier.of(Tawami.MOD_ID, "dynamic/low_beam_eyes");
     private static final Identifier COOKIE_SHADOW = Identifier.of(Tawami.MOD_ID, "dynamic/low_beam");
     private static volatile BlendMode blendMode = BlendMode.EYES;
+    private static volatile boolean occlusionEnabled = true;
 
     private static final class VehicleBeamState {
         final LowBeamFrame frame = new LowBeamFrame();
@@ -73,8 +85,11 @@ public final class LowBeamDecal {
     private final BlockPos.Mutable pos = new BlockPos.Mutable(), neighbor = new BlockPos.Mutable();
     private final Vector3f p = new Vector3f(), lo = new Vector3f(), hi = new Vector3f();
     private final float[] refSample = new float[3], backSample = new float[3], leftSample = new float[3];
-    private final float[] qx = new float[4], qy = new float[4], qz = new float[4];
-    private final float[] qu = new float[4], qv = new float[4], qa = new float[4];
+    private final float[] occDepth = new float[OCC_W * OCC_H];
+    private byte[] visFace = new byte[256];
+    private float[] visX = new float[256 * 4], visY = new float[256 * 4], visZ = new float[256 * 4];
+    private float[] visU = new float[256 * 4], visV = new float[256 * 4];
+    private float[] visDepth = new float[256 * 4], visIntensity = new float[256 * 4];
     private boolean ready;
     private int samples, cacheHits, scannedBlocks, quads;
     private long nanos;
@@ -88,6 +103,14 @@ public final class LowBeamDecal {
 
     public static BlendMode getBlendMode() {
         return blendMode;
+    }
+
+    public static void setOcclusionEnabled(boolean enabled) {
+        occlusionEnabled = enabled;
+    }
+
+    public static boolean isOcclusionEnabled() {
+        return occlusionEnabled;
     }
 
     public static void register() {
@@ -205,16 +228,17 @@ public final class LowBeamDecal {
         float originOffY = (float) (origin.y - cache.baseY);
         float originOffZ = (float) (origin.z - cache.baseZ);
         BlendMode mode = blendMode;
+        boolean occ = occlusionEnabled;
         quads += projectCachedFaces(cache, f, originOffX, originOffY, originOffZ, matrix,
                 () -> consumers.getBuffer(mode == BlendMode.EYES
                         ? RenderLayer.getEyes(COOKIE_EYES)
                         : RenderLayer.getEntityShadow(COOKIE_SHADOW)),
-                fade, mode);
+                fade, mode, occ);
 
         nanos += System.nanoTime() - start;
         if (++samples == 600) {
-            Tawami.LOGGER.info("Low beam CPU per vehicle (600 draws, {}): {} us, cache hit {}%, {} scanned blocks/frame, {} quads",
-                    mode, nanos / 600000, (cacheHits * 100) / samples, scannedBlocks / samples, quads / samples);
+            Tawami.LOGGER.info("Low beam CPU per vehicle (600 draws, {}, occ={}): {} us, cache hit {}%, {} scanned blocks/frame, {} quads",
+                    mode, occ, nanos / 600000, (cacheHits * 100) / samples, scannedBlocks / samples, quads / samples);
             samples = cacheHits = scannedBlocks = quads = 0;
             nanos = 0;
         }
@@ -223,13 +247,22 @@ public final class LowBeamDecal {
     int projectCachedFaces(LowBeamSurfaceCache cache, LowBeamFrame f,
                            float originOffX, float originOffY, float originOffZ,
                            Matrix4f matrix, Supplier<VertexConsumer> bufferSupplier, float fade) {
-        return projectCachedFaces(cache, f, originOffX, originOffY, originOffZ, matrix, bufferSupplier, fade, blendMode);
+        return projectCachedFaces(cache, f, originOffX, originOffY, originOffZ, matrix, bufferSupplier,
+                fade, blendMode, occlusionEnabled);
     }
 
     int projectCachedFaces(LowBeamSurfaceCache cache, LowBeamFrame f,
                            float originOffX, float originOffY, float originOffZ,
                            Matrix4f matrix, Supplier<VertexConsumer> bufferSupplier, float fade,
                            BlendMode mode) {
+        return projectCachedFaces(cache, f, originOffX, originOffY, originOffZ, matrix, bufferSupplier,
+                fade, mode, occlusionEnabled);
+    }
+
+    int projectCachedFaces(LowBeamSurfaceCache cache, LowBeamFrame f,
+                           float originOffX, float originOffY, float originOffZ,
+                           Matrix4f matrix, Supplier<VertexConsumer> bufferSupplier, float fade,
+                           BlendMode mode, boolean useOcclusion) {
         int faceCount = cache.count;
         if (faceCount == 0) {
             return 0;
@@ -248,13 +281,19 @@ public final class LowBeamDecal {
         float[] a0Arr = cache.a0, a1Arr = cache.a1;
         float[] b0Arr = cache.b0, b1Arr = cache.b1;
 
-        VertexConsumer buffer = null;
-        int emitted = 0;
         boolean additive = mode == BlendMode.EYES;
         float surfaceBias = additive ? EYES_SURFACE_BIAS : SHADOW_SURFACE_BIAS;
 
+        if (useOcclusion) {
+            Arrays.fill(occDepth, RANGE + 2f);
+        }
+
+        int visCount = 0;
+
+        // Pass 1: project visible faces once and populate the 32x16 occluder depth grid.
         for (int idx = 0; idx < faceCount; idx++) {
-            int fi = faceBits[idx] & FACE_MASK;
+            int bits = faceBits[idx];
+            int fi = bits & FACE_MASK;
             int axis = FACE_AXIS[fi];
             int sign = FACE_SIGN[fi];
             float planeVal = planes[idx];
@@ -279,10 +318,18 @@ public final class LowBeamDecal {
                 continue;
             }
 
+            if (visCount == visFace.length) {
+                growVisibleScratch(visCount << 1);
+            }
+            int base = visCount << 2;
             float biasedPlane = planeVal + sign * surfaceBias;
             boolean anyUIn0 = false, anyUIn1 = false;
             boolean anyVIn0 = false, anyVIn1 = false;
-            boolean anyDepthVisible = false;
+            boolean anyLit = false;
+            boolean allInFront = true;
+            float uMin = Float.POSITIVE_INFINITY, uMax = Float.NEGATIVE_INFINITY;
+            float vMin = Float.POSITIVE_INFINITY, vMax = Float.NEGATIVE_INFINITY;
+            float dMax = Float.NEGATIVE_INFINITY;
 
             for (int i = 0; i < 4; i++) {
                 float va = (i == 1 || i == 2) ? a1 : a0;
@@ -297,43 +344,125 @@ public final class LowBeamDecal {
                 if (u <= 1f) anyUIn1 = true;
                 if (v >= 0f) anyVIn0 = true;
                 if (v <= 1f) anyVIn1 = true;
-                if (depth > 0.35f && depth < RANGE) anyDepthVisible = true;
+                if (depth <= 0.35f) allInFront = false;
+                if (u < uMin) uMin = u;
+                if (u > uMax) uMax = u;
+                if (v < vMin) vMin = v;
+                if (v > vMax) vMax = v;
+                if (depth > dMax) dMax = depth;
 
-                float alpha = fade * MathHelper.clamp((RANGE - depth) / 7f, 0f, 1f)
+                float intensity = fade * MathHelper.clamp((RANGE - depth) / 7f, 0f, 1f)
                         * MathHelper.clamp(depth - 0.35f, 0f, 1f)
                         * (0.35f + 0.17f * Math.min(1f, separation / Math.max(1f, depth)));
+                if (intensity > 0.002f) anyLit = true;
                 p.setComponent(axis, biasedPlane);
-                qx[i] = p.x - originOffX;
-                qy[i] = p.y - originOffY;
-                qz[i] = p.z - originOffZ;
-                qu[i] = u;
-                qv[i] = v;
-                qa[i] = alpha;
+                int vi = base + i;
+                visX[vi] = p.x - originOffX;
+                visY[vi] = p.y - originOffY;
+                visZ[vi] = p.z - originOffZ;
+                visU[vi] = u;
+                visV[vi] = v;
+                visDepth[vi] = depth;
+                visIntensity[vi] = intensity;
             }
 
-            if (!anyDepthVisible || !anyUIn0 || !anyUIn1 || !anyVIn0 || !anyVIn1) {
+            if (!anyLit || !anyUIn0 || !anyUIn1 || !anyVIn0 || !anyVIn1) {
                 continue;
+            }
+            visFace[visCount++] = (byte) fi;
+
+            if (useOcclusion && allInFront && (bits & FULL_CUBE_FLAG) != 0
+                    && separation > OCC_MIN_INCIDENCE * d) {
+                int gx0 = Math.max(0, MathHelper.ceil(uMin * OCC_W - 0.5f));
+                int gx1 = Math.min(OCC_W - 1, MathHelper.floor(uMax * OCC_W - 0.5f));
+                int gy0 = Math.max(0, MathHelper.ceil(vMin * OCC_H - 0.5f));
+                int gy1 = Math.min(OCC_H - 1, MathHelper.floor(vMax * OCC_H - 0.5f));
+                if (gx0 <= gx1 && gy0 <= gy1) {
+                    float occVal = dMax + OCC_BIAS;
+                    for (int gy = gy0; gy <= gy1; gy++) {
+                        int row = gy * OCC_W;
+                        for (int gx = gx0; gx <= gx1; gx++) {
+                            int cell = row + gx;
+                            if (occVal < occDepth[cell]) {
+                                occDepth[cell] = occVal;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (visCount == 0) {
+            return 0;
+        }
+
+        // Pass 2: test against the occlusion mask (when enabled) and emit surviving quads.
+        VertexConsumer buffer = null;
+        int emitted = 0;
+        float invFadeSpan = 1f / OCC_FADE_SPAN;
+        for (int q = 0; q < visCount; q++) {
+            int base = q << 2;
+            if (useOcclusion) {
+                boolean anyLit = false;
+                for (int i = 0; i < 4; i++) {
+                    int vi = base + i;
+                    float intensity = visIntensity[vi];
+                    if (intensity <= 0.002f) {
+                        continue;
+                    }
+                    int gx = MathHelper.clamp((int) (visU[vi] * OCC_W), 0, OCC_W - 1);
+                    int gy = MathHelper.clamp((int) (visV[vi] * OCC_H), 0, OCC_H - 1);
+                    float over = visDepth[vi] - occDepth[gy * OCC_W + gx];
+                    if (over > 0f) {
+                        if (over >= OCC_FADE_SPAN) {
+                            visIntensity[vi] = 0f;
+                            continue;
+                        }
+                        intensity *= 1f - over * invFadeSpan;
+                        visIntensity[vi] = intensity;
+                    }
+                    if (intensity > 0.002f) {
+                        anyLit = true;
+                    }
+                }
+                if (!anyLit) {
+                    continue;
+                }
             }
 
             if (buffer == null) {
                 buffer = bufferSupplier.get();
             }
-            Direction face = FACES[fi];
+            Direction face = FACES[visFace[q]];
             if (additive) {
                 for (int i = 0; i < 4; i++) {
-                    float c = qa[i];
-                    UnderbodyShadowRenderer.emitDecalVertex(buffer, matrix, qx[i], qy[i], qz[i], qu[i], qv[i],
-                            c, c, c, c, face);
+                    int vi = base + i;
+                    float c = visIntensity[vi];
+                    UnderbodyShadowRenderer.emitDecalVertex(buffer, matrix, visX[vi], visY[vi], visZ[vi],
+                            visU[vi], visV[vi], c, c, c, c, face);
                 }
             } else {
                 for (int i = 0; i < 4; i++) {
-                    UnderbodyShadowRenderer.emitDecalVertex(buffer, matrix, qx[i], qy[i], qz[i], qu[i], qv[i],
-                            qa[i], face);
+                    int vi = base + i;
+                    UnderbodyShadowRenderer.emitDecalVertex(buffer, matrix, visX[vi], visY[vi], visZ[vi],
+                            visU[vi], visV[vi], visIntensity[vi], face);
                 }
             }
             emitted++;
         }
         return emitted;
+    }
+
+    private void growVisibleScratch(int newCap) {
+        visFace = Arrays.copyOf(visFace, newCap);
+        int verts = newCap << 2;
+        visX = Arrays.copyOf(visX, verts);
+        visY = Arrays.copyOf(visY, verts);
+        visZ = Arrays.copyOf(visZ, verts);
+        visU = Arrays.copyOf(visU, verts);
+        visV = Arrays.copyOf(visV, verts);
+        visDepth = Arrays.copyOf(visDepth, verts);
+        visIntensity = Arrays.copyOf(visIntensity, verts);
     }
 
     static double squaredDistanceToBox(double px, double py, double pz,

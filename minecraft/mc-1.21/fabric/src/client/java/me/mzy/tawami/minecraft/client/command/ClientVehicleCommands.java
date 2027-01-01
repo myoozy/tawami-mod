@@ -76,7 +76,12 @@ public final class ClientVehicleCommands {
                                     .then(ClientCommandManager.literal("eyes").executes(context ->
                                             setLowBeamMode(context, LowBeamDecal.BlendMode.EYES)))
                                     .then(ClientCommandManager.literal("shadow").executes(context ->
-                                            setLowBeamMode(context, LowBeamDecal.BlendMode.SHADOW))))));
+                                            setLowBeamMode(context, LowBeamDecal.BlendMode.SHADOW)))
+                                    .then(ClientCommandManager.literal("occlusion")
+                                            .then(ClientCommandManager.literal("on").executes(context ->
+                                                    setLowBeamOcclusion(context, true)))
+                                            .then(ClientCommandManager.literal("off").executes(context ->
+                                                    setLowBeamOcclusion(context, false)))))));
         });
     }
 
@@ -130,6 +135,12 @@ public final class ClientVehicleCommands {
     private static int setLowBeamMode(CommandContext<FabricClientCommandSource> context, LowBeamDecal.BlendMode mode) {
         LowBeamDecal.setBlendMode(mode);
         context.getSource().sendFeedback(Text.literal("Tawami low beam layer: " + mode.name().toLowerCase(Locale.ROOT)));
+        return 1;
+    }
+
+    private static int setLowBeamOcclusion(CommandContext<FabricClientCommandSource> context, boolean enabled) {
+        LowBeamDecal.setOcclusionEnabled(enabled);
+        context.getSource().sendFeedback(Text.literal("Tawami low beam occlusion " + (enabled ? "enabled" : "disabled")));
         return 1;
     }
     private static int requestSpawn(CommandContext<FabricClientCommandSource> context, String pcFile, String color) {
