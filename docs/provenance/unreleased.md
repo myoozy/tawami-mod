@@ -49,3 +49,13 @@ See the [source overview and versioned records](../../SOURCE_PROVENANCE.md).
   and aliasing `engineRunning` to `RUNNING` is a Tawami design that keeps
   per-step evaluation allocation-free without executing vehicle scripts.
   Covered by synthetic `LampCircuitTest` cases.
+
+## Lamp-to-electrics hydro and prop bridge
+
+- **Bridging `LampCircuit` signals to subscribed hydros and render props.**
+  Informed by public JBeam `hydros` / `props` electrics naming and JBeam-only
+  inspection of pop-up headlight `hydros` (`inputSource: "lowhighbeam"`).
+  Syncing only subscribed hydro/torsionHydro lamp signals into `ElectricBus`
+  before each step snapshot (excluding powertrain-owned `brake`) and resolving
+  lamp signals directly in `PropRuntime` is a Tawami design that avoids bus
+  bloat and per-step allocations. Covered by synthetic `LampCircuitTest` cases.

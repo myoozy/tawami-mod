@@ -135,7 +135,15 @@ public final class PropRuntime {
     private static double functionValue(SoftBodyVehicle vehicle, String name,
                                        float[] x, float[] y, float[] z, int nodeCount) {
         if (name == null || name.isBlank() || name.equalsIgnoreCase("nop")) return 0;
-        if (!name.equalsIgnoreCase("steering")) return vehicle.electrics.get(name);
+        if (!name.equalsIgnoreCase("steering")) {
+            if (!name.equalsIgnoreCase(me.mzy.tawami.simulation.physics.electrics.ElectricSignals.BRAKE)) {
+                int lampSlot = vehicle.lamps.resolveSignalSlot(name);
+                if (lampSlot >= 0) {
+                    return vehicle.lamps.signalValueAt(lampSlot);
+                }
+            }
+            return vehicle.electrics.get(name);
+        }
         HydroActuatorController a=vehicle.hydros.controls, b=vehicle.torsionHydros.controls;
         double total=steeringAngle(a,vehicle.hydros.beamIndex,vehicle.normalBeams,x,y,z,nodeCount);
         int n=steeringCount(a,vehicle.hydros.beamIndex,vehicle.normalBeams,nodeCount);

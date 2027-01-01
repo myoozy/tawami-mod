@@ -325,4 +325,55 @@ class LampCircuitTest {
         assertEquals("low_on", c.lookup("low").material());
         assertEquals("high_on", c.lookup("high").material());
     }
+
+    @Test
+    void headlampSwitchDrivesSubscribedHydroActuatorThroughPhysicsStep() {
+        var world = new PhysicsWorld();
+        var vehicle = new SoftBodyVehicle("popup");
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("base", 0, 0, 0, 2, 1, 1, 0, true, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("lid", 1, 0, 0, 2, 1, 1, 0, false, false, List.of()));
+        var beamSpec = new PhysicsSpecs.BeamSpec(
+                me.mzy.tawami.simulation.physics.BeamContainer.BEAM_HYDRO, "base", "lid", null,
+                List.of(), Float.POSITIVE_INFINITY,
+                List.of(), 0, false,
+                1000, 10, -1, Float.MAX_VALUE, Float.MAX_VALUE,
+                1, 0, false, 0,
+                1, 1, -1, -1, 1,
+                1000, 10, -1, -1, -1, -1, -1, -1,
+                1000, 10, 0, Float.MAX_VALUE,
+                null);
+        var hydroSpec = new PhysicsSpecs.HydroSpec(
+                beamSpec, "lowhighbeam", 0.0f, 2.12f,
+                1.0f, 0.0f, -1.0f, 1.0f,
+                2.0f, 2.0f, 2.0f, null);
+        vehicle.addHydro(hydroSpec);
+        vehicle.finalizePhysicsSetup();
+        world.addVehicle(vehicle);
+        try {
+            assertEquals(1.0f, vehicle.hydros.controls.state[0], 1e-5f);
+
+            vehicle.lamps.press(Control.HEADLAMPS); // low beam -> lowhighbeam = 1
+            for (int i = 0; i < 15; i++) {
+                var step = world.simulatePreparedStep(world.prepareStep(0.05));
+                world.commitPreparedStep(step);
+            }
+            assertEquals(1.0, vehicle.electrics.get("lowhighbeam"), 1e-6);
+            assertEquals(2.12f, vehicle.hydros.controls.state[0], 1e-3f);
+
+            vehicle.lamps.press(Control.HEADLAMPS); // high beam -> still lowhighbeam = 1
+            var hiStep = world.simulatePreparedStep(world.prepareStep(0.05));
+            world.commitPreparedStep(hiStep);
+            assertEquals(2.12f, vehicle.hydros.controls.state[0], 1e-3f);
+
+            vehicle.lamps.press(Control.HEADLAMPS); // off -> lowhighbeam = 0
+            for (int i = 0; i < 15; i++) {
+                var step = world.simulatePreparedStep(world.prepareStep(0.05));
+                world.commitPreparedStep(step);
+            }
+            assertEquals(0.0, vehicle.electrics.get("lowhighbeam"), 1e-6);
+            assertEquals(1.0f, vehicle.hydros.controls.state[0], 1e-3f);
+        } finally {
+            world.removeVehicle(vehicle);
+        }
+    }
 }

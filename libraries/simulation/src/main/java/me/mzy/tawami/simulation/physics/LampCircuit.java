@@ -259,7 +259,11 @@ public final class LampCircuit {
 
     /** Returns the current numeric signal value (0 when unknown or off). */
     public double signalValue(String name) {
-        int slot = resolveSignalSlot(name);
+        return signalValueAt(resolveSignalSlot(name));
+    }
+
+    /** Returns the current numeric signal value for a previously resolved slot. */
+    public double signalValueAt(int slot) {
         return slot < 0 || slot >= values.length ? 0.0 : values[slot];
     }
 

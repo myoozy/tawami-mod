@@ -238,6 +238,7 @@ public class PhysicsWorld {
         List<PhysicsRenderTimeline.Writer> renderWriters = new ArrayList<>(activeVehicles.size());
         List<ElectricSnapshot> electricSnapshots = new ArrayList<>(activeVehicles.size());
         for (SoftBodyVehicle vehicle : activeVehicles) {
+            vehicle.syncLampElectrics();
             ElectricSnapshot electricSnapshot = vehicle.electrics.snapshot();
             vehicle.driverInputs.latchTargets(electricSnapshot);
             electricSnapshots.add(electricSnapshot);
