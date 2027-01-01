@@ -6,6 +6,8 @@ import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.util.math.Direction;
+import net.minecraft.util.shape.VoxelShape;
+import net.minecraft.util.shape.VoxelShapes;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
@@ -329,5 +331,35 @@ class LowBeamDecalTest {
                 walledOcc1Us, walledWithOcc1, walledOcc2Us, walledWithOcc2);
         assertTrue(openWithOccUs < 100.0, "Open road with occlusion exceeded 100 us: " + openWithOccUs);
         assertTrue(walledOcc2Us < 100.0, "Walled road with depth-2 subdivision exceeded 100 us: " + walledOcc2Us);
+    }
+
+    @Test
+    void multiBoxStairEmitsSeparateStepFacesInsteadOfFullCube() {
+        var f = createDefaultFrame();
+        var cache = new LowBeamSurfaceCache();
+        cache.reset(null, 100L, 0.0, 2.0, 0.0, f);
+
+        // Synthetic stair: bottom slab [0..1, 0..0.5, 0..1] + upper back step [0..1, 0.5..1, 0.5..1]
+        VoxelShape stair = VoxelShapes.union(
+                VoxelShapes.cuboid(0.0, 0.0, 0.0, 1.0, 0.5, 1.0),
+                VoxelShapes.cuboid(0.0, 0.5, 0.5, 1.0, 1.0, 1.0)
+        );
+        cache.addShapeBoxes(stair, 0, 0, 4, 0f, 2f, 0f);
+
+        int upOrd = Direction.UP.ordinal();
+        boolean foundLowerTread = false;
+        boolean foundUpperTread = false;
+        for (int i = 0; i < cache.count; i++) {
+            int fi = cache.faceBits[i] & LowBeamSurfaceCache.FACE_MASK;
+            assertEquals(0, cache.faceBits[i] & LowBeamSurfaceCache.FULL_CUBE_FLAG,
+                    "Non-full stair sub-box must not set FULL_CUBE_FLAG");
+            if (fi == upOrd) {
+                float worldY = cache.plane[i] + cache.baseY;
+                if (Math.abs(worldY - 0.5f) < 1e-4f) foundLowerTread = true;
+                if (Math.abs(worldY - 1.0f) < 1e-4f) foundUpperTread = true;
+            }
+        }
+        assertTrue(foundLowerTread, "Expected lower stair tread face at y=0.5");
+        assertTrue(foundUpperTread, "Expected upper stair tread face at y=1.0");
     }
 }

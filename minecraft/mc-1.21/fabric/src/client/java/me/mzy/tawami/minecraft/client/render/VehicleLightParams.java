@@ -53,6 +53,8 @@ final class VehicleLightParams {
     static final float CACHE_EXPAND_HEIGHT = 0.25f;
     static final float CACHE_RANGE_SLACK = 0.25f;
     static final float CACHE_ANGLE_SLACK = 0.05f;
+    /** Max VoxelShape sub-boxes extracted per non-full opaque block (stairs use 2-3). */
+    static final int MAX_SUB_BOXES_PER_BLOCK = 4;
 
     // --- Lamp clustering & cookie texture pool ---
     static final int MAX_ACTIVE_LIGHTS = 32;

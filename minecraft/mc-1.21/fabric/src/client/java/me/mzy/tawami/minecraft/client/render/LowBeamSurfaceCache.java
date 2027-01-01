@@ -1,7 +1,11 @@
 package me.mzy.tawami.minecraft.client.render;
 
+import net.minecraft.block.Block;
 import net.minecraft.block.BlockRenderType;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.FenceBlock;
+import net.minecraft.block.FenceGateBlock;
+import net.minecraft.block.WallBlock;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
@@ -67,6 +71,7 @@ final class LowBeamSurfaceCache {
     float[] b0 = new float[INITIAL_CAPACITY];
     float[] b1 = new float[INITIAL_CAPACITY];
     int count;
+    private int emittedSubBoxes;
 
     boolean isValid(World world, long worldTime, double lampWorldX, double lampWorldY, double lampWorldZ,
                     LowBeamFrame frame) {
@@ -243,51 +248,30 @@ final class LowBeamSurfaceCache {
 
                                 pos.set(bx, by, bz);
                                 boolean fullCube = state.isOpaqueFullCube(world, pos);
-                                float bMinX, bMinY, bMinZ, bMaxX, bMaxY, bMaxZ;
                                 if (fullCube) {
-                                    bMinX = 0f; bMinY = 0f; bMinZ = 0f;
-                                    bMaxX = 1f; bMaxY = 1f; bMaxZ = 1f;
+                                    emitBoxFaces(world, chunk, sections, cx, cz, bx, by, bz,
+                                            lampRelX, lampRelY, lampRelZ, true,
+                                            0f, 0f, 0f, 1f, 1f, 1f, neighbor);
                                 } else {
+                                    if (!shouldReceiveDecalNonFull(state)) {
+                                        continue;
+                                    }
                                     VoxelShape shape = state.getCollisionShape(world, pos);
                                     if (shape.isEmpty()) {
                                         continue;
                                     }
-                                    bMinX = (float) shape.getMin(Direction.Axis.X);
-                                    bMinY = (float) shape.getMin(Direction.Axis.Y);
-                                    bMinZ = (float) shape.getMin(Direction.Axis.Z);
-                                    bMaxX = (float) shape.getMax(Direction.Axis.X);
-                                    bMaxY = (float) shape.getMax(Direction.Axis.Y);
-                                    bMaxZ = (float) shape.getMax(Direction.Axis.Z);
-                                }
-
-                                float rMinX = (bx - baseX) + bMinX, rMaxX = (bx - baseX) + bMaxX;
-                                float rMinY = (by - baseY) + bMinY, rMaxY = (by - baseY) + bMaxY;
-                                float rMinZ = (bz - baseZ) + bMinZ, rMaxZ = (bz - baseZ) + bMaxZ;
-
-                                for (int fi = 0; fi < 6; fi++) {
-                                    int axis = FACE_AXIS[fi];
-                                    int sign = FACE_SIGN[fi];
-                                    float planeVal = sign > 0
-                                            ? (axis == 0 ? rMaxX : (axis == 1 ? rMaxY : rMaxZ))
-                                            : (axis == 0 ? rMinX : (axis == 1 ? rMinY : rMinZ));
-                                    float lampCoord = axis == 0 ? lampRelX : (axis == 1 ? lampRelY : lampRelZ);
-                                    if (sign * (lampCoord - planeVal) <= -MOVE_THRESHOLD) {
-                                        continue;
-                                    }
-                                    boolean boundary = fullCube || (sign > 0
-                                            ? (axis == 0 ? bMaxX == 1f : (axis == 1 ? bMaxY == 1f : bMaxZ == 1f))
-                                            : (axis == 0 ? bMinX == 0f : (axis == 1 ? bMinY == 0f : bMinZ == 0f)));
-                                    if (boundary && isNeighborOpaqueFullCube(world, chunk, sections, cx, cz,
-                                            bx, by, bz, FACES[fi], neighbor)) {
-                                        continue;
-                                    }
-                                    int a = FACE_A[fi];
-                                    int b = FACE_B[fi];
-                                    float a0v = a == 0 ? rMinX : (a == 1 ? rMinY : rMinZ);
-                                    float a1v = a == 0 ? rMaxX : (a == 1 ? rMaxY : rMaxZ);
-                                    float b0v = b == 0 ? rMinX : (b == 1 ? rMinY : rMinZ);
-                                    float b1v = b == 0 ? rMaxX : (b == 1 ? rMaxY : rMaxZ);
-                                    addFace(fi, fullCube, planeVal, a0v, a1v, b0v, b1v);
+                                    final int fcx = cx, fcz = cz, fbx = bx, fby = by, fbz = bz;
+                                    emittedSubBoxes = 0;
+                                    shape.forEachBox((minX, minY, minZ, maxX, maxY, maxZ) -> {
+                                        if (emittedSubBoxes >= VehicleLightParams.MAX_SUB_BOXES_PER_BLOCK) {
+                                            return;
+                                        }
+                                        emittedSubBoxes++;
+                                        emitBoxFaces(world, chunk, sections, fcx, fcz, fbx, fby, fbz,
+                                                lampRelX, lampRelY, lampRelZ, false,
+                                                (float) minX, (float) minY, (float) minZ,
+                                                (float) maxX, (float) maxY, (float) maxZ, neighbor);
+                                    });
                                 }
                             }
                         }
@@ -296,6 +280,73 @@ final class LowBeamSurfaceCache {
             }
         }
         return scannedBlocks;
+    }
+
+    /**
+     * Skips transparent blocks (leaves, glass, ice, panes, doors, trapdoors) and
+     * thin/multi-arm fences & walls while keeping opaque stairs, slabs, paths, and snow.
+     */
+    static boolean shouldReceiveDecalNonFull(BlockState state) {
+        if (!state.isOpaque()) {
+            return false;
+        }
+        Block block = state.getBlock();
+        return !(block instanceof FenceBlock
+                || block instanceof FenceGateBlock
+                || block instanceof WallBlock);
+    }
+
+    void addShapeBoxes(VoxelShape shape, int bx, int by, int bz,
+                       float lampRelX, float lampRelY, float lampRelZ) {
+        emittedSubBoxes = 0;
+        shape.forEachBox((minX, minY, minZ, maxX, maxY, maxZ) -> {
+            if (emittedSubBoxes >= VehicleLightParams.MAX_SUB_BOXES_PER_BLOCK) {
+                return;
+            }
+            emittedSubBoxes++;
+            emitBoxFaces(null, null, null, 0, 0, bx, by, bz,
+                    lampRelX, lampRelY, lampRelZ, false,
+                    (float) minX, (float) minY, (float) minZ,
+                    (float) maxX, (float) maxY, (float) maxZ, null);
+        });
+    }
+
+    private void emitBoxFaces(World world, WorldChunk chunk, ChunkSection[] sections,
+                              int cx, int cz, int bx, int by, int bz,
+                              float lampRelX, float lampRelY, float lampRelZ,
+                              boolean fullCube,
+                              float bMinX, float bMinY, float bMinZ,
+                              float bMaxX, float bMaxY, float bMaxZ,
+                              BlockPos.Mutable neighbor) {
+        float rMinX = (bx - baseX) + bMinX, rMaxX = (bx - baseX) + bMaxX;
+        float rMinY = (by - baseY) + bMinY, rMaxY = (by - baseY) + bMaxY;
+        float rMinZ = (bz - baseZ) + bMinZ, rMaxZ = (bz - baseZ) + bMaxZ;
+
+        for (int fi = 0; fi < 6; fi++) {
+            int axis = FACE_AXIS[fi];
+            int sign = FACE_SIGN[fi];
+            float planeVal = sign > 0
+                    ? (axis == 0 ? rMaxX : (axis == 1 ? rMaxY : rMaxZ))
+                    : (axis == 0 ? rMinX : (axis == 1 ? rMinY : rMinZ));
+            float lampCoord = axis == 0 ? lampRelX : (axis == 1 ? lampRelY : lampRelZ);
+            if (sign * (lampCoord - planeVal) <= -MOVE_THRESHOLD) {
+                continue;
+            }
+            boolean boundary = fullCube || (sign > 0
+                    ? (axis == 0 ? bMaxX == 1f : (axis == 1 ? bMaxY == 1f : bMaxZ == 1f))
+                    : (axis == 0 ? bMinX == 0f : (axis == 1 ? bMinY == 0f : bMinZ == 0f)));
+            if (world != null && boundary && isNeighborOpaqueFullCube(world, chunk, sections, cx, cz,
+                    bx, by, bz, FACES[fi], neighbor)) {
+                continue;
+            }
+            int a = FACE_A[fi];
+            int b = FACE_B[fi];
+            float a0v = a == 0 ? rMinX : (a == 1 ? rMinY : rMinZ);
+            float a1v = a == 0 ? rMaxX : (a == 1 ? rMaxY : rMaxZ);
+            float b0v = b == 0 ? rMinX : (b == 1 ? rMinY : rMinZ);
+            float b1v = b == 0 ? rMaxX : (b == 1 ? rMaxY : rMaxZ);
+            addFace(fi, fullCube, planeVal, a0v, a1v, b0v, b1v);
+        }
     }
 
     private static boolean isNeighborOpaqueFullCube(World world, WorldChunk chunk, ChunkSection[] sections,
