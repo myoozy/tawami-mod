@@ -27,6 +27,33 @@ the resulting eye positions across standard and competition configurations.
 This checks rest-pose placement only and does not establish exact runtime
 equivalence with the original camera system.
 
+Derived lamp signals (`electrics.customValues`, including under
+`components.electrics`) follow the public
+[Electrics documentation](https://documentation.beamng.com/modding/vehicle/vehicle_system/electrics/)
+and [Glow Maps documentation](https://documentation.beamng.com/modding/vehicle/sections/glowmaps/).
+`GlowMapCompiler` and `LampCircuit` independently implement a restricted,
+side-effect-free arithmetic expression subset (`+`, `-`, `*`, `/`, parentheses,
+and `min`/`max`/`abs`/`clamp`) over `electrics.<name>` references; unsupported
+syntax falls back to `electricsDefault` without executing vehicle scripts, and
+`smoothers` are not executed. Because Tawami has no battery or voltage-sag
+model, `electricalLoadCoef` is approximated as `1.0`. Synthetic unit tests in
+`LampCircuitTest` verify expression evaluation, fallback behavior, and glow-map
+switching; this does not establish exact runtime equivalence with upstream
+electrics or smoothers.
+
+Vehicle decal lighting (`VehicleLightContainer`, `VehicleLightClusterer`,
+`LowBeamDecal`) parses JBeam `SPOTLIGHT` and `POINTLIGHT` entries in `props`
+and bare `"$var"` slot string variables following the public
+[Props documentation](https://documentation.beamng.com/modding/vehicle/sections/props/),
+existing `PropRuntime` conventions in this repository, and black-box in-game
+observations (local `+Y` spotlight emission axis and `baseTranslation` scaling).
+The projected decal pipeline, surface cache, 32x16 B-spline occlusion, lamp
+clustering, unified range mapping, and synthetic stacked cookie profiles are
+original project designs and approximations. Synthetic tests in
+`VehicleLightClustererTest`, `LowBeamFrameTest`, and `LowBeamDecalTest` verify
+clustering, deformation shutoff, occlusion, and CPU budget; this does not
+establish exact runtime or visual equivalence with upstream lighting.
+
 The project records public format documentation, mathematical models,
 project choices and selected black-box observations as inputs. Reported inputs
 do not establish the origin of every historical decision. Model assumptions and
@@ -53,6 +80,7 @@ may remain in development history or previously built artifacts.
 - [Initial provenance and public references](docs/provenance/initial-release.md)
 - [0.1.0 through 0.3.1, including merged contributions](docs/provenance/0.1.0-to-0.3.1.md)
 - [0.4.0 development snapshot review](docs/provenance/0.4.0.md)
+- [Vehicle decal lighting (`exp/low-beam-decal`)](docs/provenance/low-beam-decal.md)
 
 These links refer to the source tree. The detailed records are also available
 in the [public source repository](https://github.com/myoozy/tawami-mod/tree/dev/miao/docs/provenance).
