@@ -109,7 +109,13 @@ public class JBeamParser {
     }
 
     static String evalStringValue(String raw, BeamExpressionContext context) {
-        if (raw == null || !raw.startsWith("$=")) return raw;
+        if (raw == null) return null;
+        if (isBareVariable(raw) && context != null) {
+            Object v = context.get(raw.substring(1));
+            if (v instanceof String s) return s;
+            return raw;
+        }
+        if (!raw.startsWith("$=")) return raw;
         EvalOutcome out = JBeamExpressionEvaluator.evaluate(raw, context);
         if (out.status() == EvalStatus.OK) {
             Object v = out.value();
@@ -1358,17 +1364,18 @@ public class JBeamParser {
                 mergeJsonObjectsRecursive(properties, row.get(row.size() - 1).getAsJsonObject());
             }
 
-            String function = propString(row, columns, "func", 0, "nop", expressionContext);
-            String meshName = propString(row, columns, "mesh", 1, null, expressionContext);
+            BeamExpressionContext slotVars = entry.expressionContext();
+            String function = propString(row, columns, "func", 0, "nop", slotVars);
+            String meshName = propString(row, columns, "mesh", 1, null, slotVars);
             if (meshName == null || meshName.isEmpty()) {
                 continue;
             }
             boolean isSpotlight = "SPOTLIGHT".equalsIgnoreCase(meshName);
             boolean isPointLight = "POINTLIGHT".equalsIgnoreCase(meshName);
 
-            String refName = propString(row, columns, "idref", 2, null, expressionContext);
-            String xName = propString(row, columns, "idx", 3, null, expressionContext);
-            String yName = propString(row, columns, "idy", 4, null, expressionContext);
+            String refName = propString(row, columns, "idref", 2, null, slotVars);
+            String xName = propString(row, columns, "idx", 3, null, slotVars);
+            String yName = propString(row, columns, "idy", 4, null, slotVars);
             Integer refNode = vehicle.nodes.nameToIndex.get(refName);
             Integer xNode = vehicle.nodes.nameToIndex.get(xName);
             Integer yNode = vehicle.nodes.nameToIndex.get(yName);
@@ -1437,7 +1444,7 @@ public class JBeamParser {
                                           int refNode, int xNode, int yNode,
                                           PhysicsSpecs.Vec3 baseRotation, float[] globalRotation,
                                           float[] localTranslation, float[] globalTranslation) {
-        String deformGroup = getStringSafe(properties, "deformGroup", null);
+        String deformGroup = evalStringValue(getStringSafe(properties, "deformGroup", null), entry.expressionContext());
         if (deformGroup != null && deformGroup.isEmpty()) {
             deformGroup = null;
         }
