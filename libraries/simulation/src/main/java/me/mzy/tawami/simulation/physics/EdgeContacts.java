@@ -86,36 +86,21 @@ final class EdgeContacts {
                                    SoftBodyVehicle vehB, int b0, int b1) {
         NodeContainer nodesA = vehA.nodes;
         NodeContainer nodesB = vehB.nodes;
-        double radius = CollisionPipeline.SOFT_CONTACT_THICKNESS;
-
-        // Per-axis current-position AABB reject: any interior closest pair within
-        // `radius` must overlap within `radius` on all three axes.
-        double a0x = nodesA.posX[a0], a1x = nodesA.posX[a1];
-        double b0x = nodesB.posX[b0], b1x = nodesB.posX[b1];
-        double ox = vehA.entityX - vehB.entityX;
-        double aMinX = Math.min(a0x, a1x) + ox, aMaxX = Math.max(a0x, a1x) + ox;
-        if (aMaxX + radius < Math.min(b0x, b1x) || Math.max(b0x, b1x) + radius < aMinX) return false;
-
-        double a0y = nodesA.posY[a0], a1y = nodesA.posY[a1];
-        double b0y = nodesB.posY[b0], b1y = nodesB.posY[b1];
-        double oy = vehA.entityY - vehB.entityY;
-        double aMinY = Math.min(a0y, a1y) + oy, aMaxY = Math.max(a0y, a1y) + oy;
-        if (aMaxY + radius < Math.min(b0y, b1y) || Math.max(b0y, b1y) + radius < aMinY) return false;
-
-        double a0z = nodesA.posZ[a0], a1z = nodesA.posZ[a1];
-        double b0z = nodesB.posZ[b0], b1z = nodesB.posZ[b1];
-        double oz = vehA.entityZ - vehB.entityZ;
-        double aMinZ = Math.min(a0z, a1z) + oz, aMaxZ = Math.max(a0z, a1z) + oz;
-        if (aMaxZ + radius < Math.min(b0z, b1z) || Math.max(b0z, b1z) + radius < aMinZ) return false;
-
-        double ux = a1x - a0x, uy = a1y - a0y, uz = a1z - a0z;
-        double vx = b1x - b0x, vy = b1y - b0y, vz = b1z - b0z;
-        double dx = ox + a0x - b0x, dy = oy + a0y - b0y, dz = oz + a0z - b0z;
+        double ux = nodesA.posX[a1] - nodesA.posX[a0];
+        double uy = nodesA.posY[a1] - nodesA.posY[a0];
+        double uz = nodesA.posZ[a1] - nodesA.posZ[a0];
+        double vx = nodesB.posX[b1] - nodesB.posX[b0];
+        double vy = nodesB.posY[b1] - nodesB.posY[b0];
+        double vz = nodesB.posZ[b1] - nodesB.posZ[b0];
+        double dx = vehA.entityX - vehB.entityX + nodesA.posX[a0] - nodesB.posX[b0];
+        double dy = vehA.entityY - vehB.entityY + nodesA.posY[a0] - nodesB.posY[b0];
+        double dz = vehA.entityZ - vehB.entityZ + nodesA.posZ[a0] - nodesB.posZ[b0];
 
         double nx = uy * vz - uz * vy;
         double ny = uz * vx - ux * vz;
         double nz = ux * vy - uy * vx;
         double n2 = nx * nx + ny * ny + nz * nz;
+        double radius = CollisionPipeline.SOFT_CONTACT_THICKNESS;
         double gap = dx * nx + dy * ny + dz * nz;
         if (gap * gap >= radius * radius * n2) return false;
 
@@ -132,9 +117,8 @@ final class EdgeContacts {
         double tNum = uu * dv - uv * du;
         if (!(tNum > 0.0 && tNum < n2)) return false;
 
-        double invN2 = 1.0 / n2;
-        double s = sNum * invN2;
-        double t = tNum * invN2;
+        double s = sNum / n2;
+        double t = tNum / n2;
 
         // Orient from the previous material points, including a small overshoot within the envelope.
         double prevGap = gap
