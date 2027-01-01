@@ -40,6 +40,7 @@ public class JBeamAssembler {
         final PartEntry parent;
         final JsonObject slotModifier;
         final Map<String, Double> slotVariablesSnapshot;
+        boolean duplicateMount;
 
         public Map<String, Double> variables;
         public BeamExpressionContext expressionContext;
@@ -103,9 +104,10 @@ public class JBeamAssembler {
             // Occupants supply camera metadata only: never let their body physics,
             // meshes or props enter the vehicle-wide assembly or binding pools.
             List<PartEntry> occupants = collectedParts.stream()
+                    .filter(entry -> !entry.duplicateMount)
                     .filter(entry -> OccupantCameraParser.isOccupant(entry.json)).toList();
             for (PartEntry entry : collectedParts) {
-                if (!OccupantCameraParser.isOccupant(entry.json)) {
+                if (!entry.duplicateMount && !OccupantCameraParser.isOccupant(entry.json)) {
                     activeParts.add(entry);
                 }
             }
@@ -555,14 +557,18 @@ public class JBeamAssembler {
     }
 
     private void collectPartsRecursive(String partName, JsonObject part, Map<String, String> userConfig, Map<String, JsonObject> registry, List<PartEntry> activeParts, java.util.Set<String> untransformedPartNames, String slotPath, PartEntry parentEntry, JsonObject slotModifier, Map<String, Double> slotVariablesSnapshot, Map<String, Double> globalVariables, Map<String, Double> configuredVariables) {
-        boolean untransformed = slotModifier == null && isUntransformed(parentEntry);
-        if (untransformed && !untransformedPartNames.add(partName)) {
-            return;
+        boolean untransformed = slotModifier == null;
+        for (PartEntry ancestor = parentEntry; ancestor != null; ancestor = ancestor.parent) {
+            if (partName.equals(ancestor.partName)) {
+                return;
+            }
+            untransformed &= ancestor.slotModifier == null;
         }
+        boolean duplicateMount = untransformed && !untransformedPartNames.add(partName);
         currentPartId++;
 
         // 提取变量并存入上下文
-        if (part.has("variables")) {
+        if (!duplicateMount && part.has("variables")) {
             JsonArray varsArray = part.getAsJsonArray("variables");
             boolean isHeader = true;
             for (JsonElement element : varsArray) {
@@ -586,6 +592,8 @@ public class JBeamAssembler {
         }
 
         PartEntry entry = new PartEntry(part, currentPartId, partName, new SlotTransform(), globalVariables, parentEntry, slotModifier, slotVariablesSnapshot);
+        // Keep the slot path and parent chain even when the part's own data is already mounted.
+        entry.duplicateMount = duplicateMount;
         activeParts.add(entry);
 
         if (OccupantCameraParser.isOccupant(part)) return;
@@ -596,15 +604,6 @@ public class JBeamAssembler {
         if (part.has("slots")) {
             parseSlotsArray(part.getAsJsonArray("slots"), partName, slotPath, userConfig, registry, activeParts, untransformedPartNames, entry, globalVariables, configuredVariables);
         }
-    }
-
-    private static boolean isUntransformed(PartEntry entry) {
-        for (PartEntry current = entry; current != null; current = current.parent) {
-            if (current.slotModifier != null) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static String resolveConfiguredPart(Map<String, String> userConfig, String slotPath,

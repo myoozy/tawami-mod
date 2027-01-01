@@ -210,6 +210,36 @@ class JBeamAssemblerSlotTransformTest {
         assertEquals(3, vehicle.normalBeams.count);
     }
 
+    @Test
+    void duplicateUntransformedMountsResolveChildSelectionsOnBothPaths() {
+        JsonObject root = part("""
+                {"slots": [["type", "default"], ["left", "shared"], ["right", "shared"]]}
+                """);
+        JsonObject shared = part("""
+                {
+                  "slots2": [["name", "default"], ["insert", ""]],
+                  "nodes": [["id", "posX", "posY", "posZ"], ["s1", 0, 0, 0], ["s2", 0, 1, 0]],
+                  "beams": [["id1:", "id2:"], ["s1", "s2"]]
+                }
+                """);
+        JsonObject blue = part("""
+                {"nodes": [["id", "posX", "posY", "posZ"], ["blue_node", 1, 0, 0]]}
+                """);
+        JsonObject green = part("""
+                {"nodes": [["id", "posX", "posY", "posZ"], ["green_node", -1, 0, 0]]}
+                """);
+        SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
+
+        assertTrue(new JBeamAssembler().assembleVehicle(
+                "root",
+                Map.of("/left/insert/", "blue", "/right/insert", "green"),
+                Map.of("root", root, "shared", shared, "blue", blue, "green", green),
+                vehicle));
+        assertTrue(vehicle.nodes.nameToIndex.containsKey("blue_node"));
+        assertTrue(vehicle.nodes.nameToIndex.containsKey("green_node"));
+        assertEquals(1, vehicle.normalBeams.count);
+    }
+
     private static JsonObject part(String json) {
         return JsonParser.parseString(json).getAsJsonObject();
     }

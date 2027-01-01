@@ -5,11 +5,12 @@ See the [source overview and versioned records](../../SOURCE_PROVENANCE.md).
 ## Part assembly and powertrain deduplication
 
 - **Path-qualified `.pc` slot keys & duplicate mounts.** Informed by public
-  format-2 vehicle configuration layouts and black-box observations of
-  multi-parent slot trees; path lookup precedence, untransformed part-mount
-  deduplication in `JBeamAssembler`, and idempotent cross-part device
-  deduplication in `PowertrainInputAssembler` are original Tawami designs
-  covered by synthetic regression tests.
+  format-2 vehicle configuration layouts and a third-party vehicle configuration
+  compatibility observation; the maintainer reports that the mod's Lua was not
+  supplied for the fix. Path lookup precedence, deduplication of untransformed
+  part data while traversing each mount's child selections, and identical-device
+  deduplication across mounts of the same source part are Tawami designs.
+  Synthetic tests cover separate child selections and one shared physical mount.
 
 ## COLLADA mesh naming
 
@@ -24,4 +25,5 @@ See the [source overview and versioned records](../../SOURCE_PROVENANCE.md).
   [Materials 1.5](https://documentation.beamng.com/modding/materials/materials_1.5/)
   property names and black-box observations of lamp glow materials authored
   without `emissiveMap`; HDR peak normalization and the textureless additive
-  renderer path are Tawami designs covered by synthetic tests.
+  renderer path are Tawami designs. Synthetic tests cover the material plan and
+  tint, while in-game rendering remains unverified by those tests.
