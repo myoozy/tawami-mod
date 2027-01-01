@@ -96,8 +96,9 @@ public class JBeamAssembler {
             }
             JsonObject rootPart = registry.get(assemblyRootName);
             List<PartEntry> collectedParts = new ArrayList<>();
+            java.util.Set<String> untransformedPartNames = new java.util.HashSet<>();
             collectPartsRecursive(assemblyRootName, rootPart, userConfig, registry,
-                    collectedParts, null, null, null, globalVariables, configuration.variables());
+                    collectedParts, untransformedPartNames, "", null, null, null, globalVariables, configuration.variables());
 
             // Occupants supply camera metadata only: never let their body physics,
             // meshes or props enter the vehicle-wide assembly or binding pools.
@@ -553,7 +554,11 @@ public class JBeamAssembler {
                 : BeamExpressionContext.overlay(transform.seatVariables, vehicleContext);
     }
 
-    private void collectPartsRecursive(String partName, JsonObject part, Map<String, String> userConfig, Map<String, JsonObject> registry, List<PartEntry> activeParts, PartEntry parentEntry, JsonObject slotModifier, Map<String, Double> slotVariablesSnapshot, Map<String, Double> globalVariables, Map<String, Double> configuredVariables) {
+    private void collectPartsRecursive(String partName, JsonObject part, Map<String, String> userConfig, Map<String, JsonObject> registry, List<PartEntry> activeParts, java.util.Set<String> untransformedPartNames, String slotPath, PartEntry parentEntry, JsonObject slotModifier, Map<String, Double> slotVariablesSnapshot, Map<String, Double> globalVariables, Map<String, Double> configuredVariables) {
+        boolean untransformed = slotModifier == null && isUntransformed(parentEntry);
+        if (untransformed && !untransformedPartNames.add(partName)) {
+            return;
+        }
         currentPartId++;
 
         // 提取变量并存入上下文
@@ -586,14 +591,38 @@ public class JBeamAssembler {
         if (OccupantCameraParser.isOccupant(part)) return;
 
         if (part.has("slots2")) {
-            parseSlotsArray(part.getAsJsonArray("slots2"), partName, userConfig, registry, activeParts, entry, globalVariables, configuredVariables);
+            parseSlotsArray(part.getAsJsonArray("slots2"), partName, slotPath, userConfig, registry, activeParts, untransformedPartNames, entry, globalVariables, configuredVariables);
         }
         if (part.has("slots")) {
-            parseSlotsArray(part.getAsJsonArray("slots"), partName, userConfig, registry, activeParts, entry, globalVariables, configuredVariables);
+            parseSlotsArray(part.getAsJsonArray("slots"), partName, slotPath, userConfig, registry, activeParts, untransformedPartNames, entry, globalVariables, configuredVariables);
         }
     }
 
-    private void parseSlotsArray(JsonArray slotsArray, String partName, Map<String, String> userConfig, Map<String, JsonObject> registry, List<PartEntry> activeParts, PartEntry parentEntry, Map<String, Double> globalVariables, Map<String, Double> configuredVariables) {
+    private static boolean isUntransformed(PartEntry entry) {
+        for (PartEntry current = entry; current != null; current = current.parent) {
+            if (current.slotModifier != null) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String resolveConfiguredPart(Map<String, String> userConfig, String slotPath,
+                                                String slotName, String defaultPart) {
+        String trailingSlashKey = slotPath + "/";
+        if (userConfig.containsKey(trailingSlashKey)) {
+            return userConfig.get(trailingSlashKey);
+        }
+        if (userConfig.containsKey(slotPath)) {
+            return userConfig.get(slotPath);
+        }
+        if (userConfig.containsKey(slotName)) {
+            return userConfig.get(slotName);
+        }
+        return defaultPart;
+    }
+
+    private void parseSlotsArray(JsonArray slotsArray, String partName, String parentSlotPath, Map<String, String> userConfig, Map<String, JsonObject> registry, List<PartEntry> activeParts, java.util.Set<String> untransformedPartNames, PartEntry parentEntry, Map<String, Double> globalVariables, Map<String, Double> configuredVariables) {
         boolean isHeader = true;
         int typeIdx = 0;
         int defaultIdx = 1;
@@ -629,7 +658,8 @@ public class JBeamAssembler {
 
                 String slotName = row.get(typeIdx).getAsString();
                 String defaultPart = row.get(defaultIdx).getAsString();
-                String partToLoad = userConfig.getOrDefault(slotName, defaultPart);
+                String childSlotPath = parentSlotPath + "/" + slotName;
+                String partToLoad = resolveConfiguredPart(userConfig, childSlotPath, slotName, defaultPart);
 
                 if (!partToLoad.equals("none") && !partToLoad.isEmpty()) {
                     JsonObject childPart = registry.get(partToLoad);
@@ -647,7 +677,7 @@ public class JBeamAssembler {
                             }
                         }
                         Map<String, Double> varSnapshot = mod != null ? new HashMap<>(globalVariables) : null;
-                        collectPartsRecursive(partToLoad, childPart, userConfig, registry, activeParts, parentEntry, mod, varSnapshot, globalVariables, configuredVariables);
+                        collectPartsRecursive(partToLoad, childPart, userConfig, registry, activeParts, untransformedPartNames, childSlotPath, parentEntry, mod, varSnapshot, globalVariables, configuredVariables);
                     } else {
                         System.err.println("🚨 Part [" + partName + "] slot [" + slotName + "] tried to load missing part: " + partToLoad);
                     }
