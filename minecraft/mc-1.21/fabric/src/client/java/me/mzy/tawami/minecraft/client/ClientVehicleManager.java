@@ -18,6 +18,8 @@ import me.mzy.tawami.simulation.physics.SoftBodyVehicle;
 import me.mzy.tawami.simulation.physics.PropRuntime;
 import me.mzy.tawami.minecraft.client.render.ComputeSkinningPipeline;
 import me.mzy.tawami.minecraft.client.render.FlexbodyGpuStore;
+import me.mzy.tawami.minecraft.client.render.LowBeamDecal;
+import me.mzy.tawami.minecraft.client.render.UnderbodyShadowRenderer;
 import me.mzy.tawami.minecraft.entity.PhysicsVehicleEntity;
 import me.mzy.tawami.simulation.util.Utility;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
@@ -539,6 +541,8 @@ public final class ClientVehicleManager {
 
     private static void clearVehicles() {
         LOAD_FAILURES.clear();
+        UnderbodyShadowRenderer.INSTANCE.clear();
+        LowBeamDecal.INSTANCE.clear();
         if (RETAINED_VEHICLES.isEmpty()) {
             TRACKED_VEHICLES.clear();
             return;
@@ -633,6 +637,7 @@ public final class ClientVehicleManager {
             // keeps publishing snapshots. Give each render frame a fresh key
             // so GPU skinning consumes them even while the world is paused.
             long renderMoment = ++renderFrameSequence;
+            UnderbodyShadowRenderer.INSTANCE.beginFrame(renderMoment);
 
             for (ManagedVehicle managed : TRACKED_VEHICLES.values()) {
                 if (!managed.active) {

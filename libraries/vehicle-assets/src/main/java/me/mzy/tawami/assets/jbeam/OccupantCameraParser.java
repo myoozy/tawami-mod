@@ -1,7 +1,6 @@
 package me.mzy.tawami.assets.jbeam;
 
 import me.mzy.tawami.simulation.physics.SeatCameraAnchor;
-import me.mzy.tawami.simulation.physics.SlotTransform;
 import me.mzy.tawami.simulation.physics.SoftBodyVehicle;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -31,14 +30,7 @@ final class OccupantCameraParser {
             if (!(type instanceof String name) || !name.startsWith("occupant.")) continue;
             Double x = number(row.get(1), context), y = number(row.get(2), context), z = number(row.get(3), context);
             if (x == null || y == null || z == null) continue;
-            // nodeRotate1 positions the authored camera on a reclined seat, before
-            // the existing parent/slot transform and JBeam-to-Minecraft axis conversion.
-            var rotation = new SlotTransform();
-            rotation.rotX = entry.transform.seatRotX;
-            rotation.rotY = entry.transform.seatRotY;
-            rotation.rotZ = entry.transform.seatRotZ;
-            double[] rotated = rotation.transformNode(x, y, z);
-            double[] point = entry.transform.transformNode(rotated[0], rotated[1], rotated[2]);
+            double[] point = entry.transform.transformSeatPoint(x, y, z);
             int ref = node(scope.get("occupant_camNodeRef"), vehicle);
             int left = node(scope.get("occupant_camNodeLeft"), vehicle);
             int back = node(scope.get("occupant_camNodeBack"), vehicle);

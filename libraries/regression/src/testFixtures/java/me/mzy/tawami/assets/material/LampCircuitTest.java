@@ -139,4 +139,98 @@ class LampCircuitTest {
         assertEquals("Additive", def.emission.blendOp());
         assertEquals(new RgbaColor(0, 0, 0, 1), MaterialRenderPlanner.plan(def).colorFactor());
     }
+
+    @Test
+    void customValuesFromComponentsDriveGlowMapAndSignalLookup() {
+        LampCircuit c = new LampCircuit();
+        GlowMapCompiler.load(JsonParser.parseString("""
+                {
+                  "components": {
+                    "electrics": {
+                      "customValues": [
+                        ["electricsName", "electricsFunction", "electricsDefault"],
+                        ["low_coil", "electrics.lowbeam * electrics.electricalLoadCoef", 0],
+                        ["high_coil", "electrics.highbeam * electrics.electricalLoadCoef", 0],
+                        ["electricsName", "electricsFunction", "electricsDefault"],
+                        ["combined_tail", "(electrics.brakelights * 0.75 + electrics.lowhighbeam * 0.25) * electrics.electricalLoadCoef", 0]
+                      ]
+                    }
+                  },
+                  "glowMap": {
+                    "lantern": {
+                      "simpleFunction": {"low_coil": 0.49, "high_coil": 1.0},
+                      "off": "slate",
+                      "on": "warm",
+                      "on_intense": "glare",
+                      "materialEmissiveScaling": {"on_max": 1.0}
+                    },
+                    "tail": {
+                      "simpleFunction": "combined_tail",
+                      "off": "dusk",
+                      "on": "amber",
+                      "on_intense": "crimson"
+                    }
+                  }
+                }
+                """).getAsJsonObject(), c);
+        c.advance(0, 0, false, false);
+        assertEquals(new LampCircuit.Output("slate", 0), c.lookup("lantern"));
+        assertEquals(0.0, c.signalValue("low_coil"));
+
+        c.press(Control.HEADLAMPS); // low beam
+        assertEquals(1.0, c.signalValue("low_coil"));
+        assertEquals(0.0, c.signalValue("high_coil"));
+        assertEquals("warm", c.lookup("lantern").material());
+        assertEquals(0.49f, c.lookup("lantern").strength(), 1e-5f);
+        assertEquals("amber", c.lookup("tail").material());
+
+        c.press(Control.HEADLAMPS); // high beam
+        assertEquals(0.0, c.signalValue("low_coil"));
+        assertEquals(1.0, c.signalValue("high_coil"));
+        assertEquals("glare", c.lookup("lantern").material());
+        assertEquals(1.0f, c.lookup("lantern").strength(), 1e-5f);
+
+        c.advance(0, 1.0, false, false); // braking + headlamps -> 0.75 + 0.25 = 1.0 >= 0.5
+        assertEquals("crimson", c.lookup("tail").material());
+
+        c.press(Control.HEADLAMPS); // off
+        c.advance(0, 0, false, false);
+        assertEquals("slate", c.lookup("lantern").material());
+        assertEquals("dusk", c.lookup("tail").material());
+    }
+
+    @Test
+    void customValuesRejectScriptsPreserveBuiltinsAndSupportPureMath() {
+        LampCircuit c = new LampCircuit();
+        GlowMapCompiler.load(JsonParser.parseString("""
+                {
+                  "electrics": {
+                    "customValues": [
+                      ["electricsName", "electricsFunction", "electricsDefault"],
+                      ["lowbeam", "99", 99],
+                      ["clamped_mix", "math.clamp(electrics.fog + electrics.missing_input, 0, 0.5)", 0],
+                      ["chained", "math.max(electrics.clamped_mix, electrics.reverse)", 0],
+                      ["scripted", "electrics.fog > 0 and 1 or 0", 0.25]
+                    ]
+                  },
+                  "glowMap": {
+                    "beacon": {"simpleFunction": "chained", "off": "off_m", "on": "on_m", "on_intense": "hi_m"},
+                    "fallback": {"simpleFunction": "scripted", "off": "off_f", "on": "on_f"}
+                  }
+                }
+                """).getAsJsonObject(), c);
+        c.advance(0, 0, false, false);
+        assertEquals(0.0, c.signalValue("lowbeam"));
+        assertEquals(0.25, c.signalValue("scripted"));
+        assertEquals("on_f", c.lookup("fallback").material());
+        assertEquals("off_m", c.lookup("beacon").material());
+
+        c.press(Control.FOG);
+        assertEquals(0.5, c.signalValue("clamped_mix"));
+        assertEquals("hi_m", c.lookup("beacon").material());
+
+        c.clear();
+        assertEquals(0.0, c.signalValue("clamped_mix"));
+        assertNull(c.lookup("beacon"));
+    }
 }
