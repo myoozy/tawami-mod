@@ -144,9 +144,10 @@ final class VehicleLightClusterer {
                 float a = tmp.dot(rex), b = tmp.dot(rey), c = tmp.dot(rez);
                 out.pos.set(nRef[0], nRef[1], nRef[2]).fma(a, ex).fma(b, ey).fma(c, ez);
             } else if (lights.hasBaseTrans[i]) {
+                // Local spotlight baseTranslation: x, y in fractions of (idX-idRef), (idY-idRef); z in meters along ez.
                 out.pos.set(nRef[0], nRef[1], nRef[2])
-                        .fma(lights.baseTransX[i], ex)
-                        .fma(lights.baseTransY[i], eyRaw)
+                        .fma(lights.baseTransX[i] * lx, ex)
+                        .fma(lights.baseTransY[i] * ly, eyRaw)
                         .fma(lights.baseTransZ[i], ez);
             } else {
                 out.pos.set(nRef[0], nRef[1], nRef[2]);
@@ -160,14 +161,14 @@ final class VehicleLightClusterer {
                 // world = liveMat * restMat^T * globalRot
                 restMat.transpose();
                 tmpMat.set(liveMat).mul(restMat).mul(rotMat);
-                // Default JBeam global spotlight: -Y_jbeam = engine +Z (0,0,1), up = +Z_jbeam = engine +Y (0,1,0)
-                tmpMat.getColumn(2, out.fwd).normalize();
+                // Default JBeam spotlight emits along +Y_jbeam = engine -Z (0,0,-1), up = +Z_jbeam = engine +Y (0,1,0)
+                tmpMat.getColumn(2, out.fwd).negate().normalize();
                 tmpMat.getColumn(1, out.up).normalize();
             } else {
                 localBaseRotationMatrix(lights.baseRotX[i], lights.baseRotY[i], lights.baseRotZ[i], rotMat);
                 tmpMat.set(liveMat).mul(rotMat);
-                // Default local prop spotlight: -ey = (0,-1,0), up = +ez = (0,0,1)
-                tmpMat.getColumn(1, out.fwd).negate().normalize();
+                // Default local prop spotlight emits along +ey = (0,1,0), up = +ez = (0,0,1)
+                tmpMat.getColumn(1, out.fwd).normalize();
                 tmpMat.getColumn(2, out.up).normalize();
             }
             out.up.cross(out.fwd, out.side);
@@ -203,7 +204,8 @@ final class VehicleLightClusterer {
             out.heightTan = heightTan;
             out.focusRatio = MathHelper.clamp(lights.innerAngleDeg[i] / Math.max(1f, lights.outerAngleDeg[i]), 0.1f, 0.9f);
             out.hasCutoff = isLow;
-            out.castShadows = !point && lights.castShadows[i] && effRange > 8.5f;
+            // Enable low-cost 32x16 occlusion for all long-range spotlights regardless of legacy GPU shadow-map flag.
+            out.castShadows = !point && effRange > 8.5f;
             out.isPointLight = point;
             activeCount++;
         }

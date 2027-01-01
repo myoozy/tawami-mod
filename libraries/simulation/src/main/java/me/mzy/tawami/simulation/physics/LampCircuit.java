@@ -26,6 +26,16 @@ public final class LampCircuit {
         for (Signal s : Signal.values()) {
             SIGNAL_BY_NAME.put(s.name().toLowerCase(Locale.ROOT), s);
         }
+        // Common JBeam spotlight function aliases
+        SIGNAL_BY_NAME.put("fog_lights", Signal.FOG);
+        SIGNAL_BY_NAME.put("foglights", Signal.FOG);
+        SIGNAL_BY_NAME.put("highbeam_wigwag_l", Signal.HIGHBEAM);
+        SIGNAL_BY_NAME.put("highbeam_wigwag_r", Signal.HIGHBEAM);
+        SIGNAL_BY_NAME.put("reverselight", Signal.REVERSE);
+        SIGNAL_BY_NAME.put("reverselights", Signal.REVERSE);
+        SIGNAL_BY_NAME.put("brakelight", Signal.BRAKELIGHTS);
+        SIGNAL_BY_NAME.put("taillight", Signal.LOWHIGHBEAM);
+        SIGNAL_BY_NAME.put("taillights", Signal.LOWHIGHBEAM);
     }
     private static final class Channel {
         final String off, on, intense;

@@ -12,17 +12,17 @@ class VehicleLightClustererTest {
     private static SoftBodyVehicle createSyntheticVehicle() {
         SoftBodyVehicle v = new SoftBodyVehicle("synthetic_car");
         // 3 chassis nodes defining an orthonormal prop frame:
-        // node 0 = origin (0, 0.75, 2), node 1 = +X left (1, 0.75, 2), node 2 = +Y backward (0, 0.75, 1)
-        // => ex = (1,0,0), ey = (0,0,-1) [backward], ez = ex x ey = (0,1,0) [up]
-        // Default spotlight forward = -ey = (0,0,+1) [forward]!
+        // node 0 = origin (0, 0.75, 2), node 1 = +X right (-1, 0.75, 2), node 2 = +Y forward (0, 0.75, 3)
+        // => ex = (-1,0,0), ey = (0,0,1) [forward], ez = ex x ey = (0,1,0) [up]
+        // Default spotlight forward = +ey = (0,0,+1) [forward]!
         v.nodes.count = 6;
         setNode(v, 0, 0f, 0.75f, 2f);
-        setNode(v, 1, 1f, 0.75f, 2f);
-        setNode(v, 2, 0f, 0.75f, 1f);
+        setNode(v, 1, -1f, 0.75f, 2f);
+        setNode(v, 2, 0f, 0.75f, 3f);
         // Second independent frame for a side-mounted lamp or bent lamp (starts identical)
         setNode(v, 3, -0.75f, 0.75f, 2f);
-        setNode(v, 4, 0.25f, 0.75f, 2f);
-        setNode(v, 5, -0.75f, 0.75f, 1f);
+        setNode(v, 4, -1.75f, 0.75f, 2f);
+        setNode(v, 5, -0.75f, 0.75f, 3f);
         return v;
     }
 
@@ -86,13 +86,13 @@ class VehicleLightClustererTest {
 
         // Bend the right headlight frame 35 deg sideways -> auto-splits into 2 clusters
         float rad = (float) Math.toRadians(35.0);
-        setNode(v, 4, -0.75f + (float) Math.cos(rad), 0.75f, 2f - (float) Math.sin(rad));
-        setNode(v, 5, -0.75f - (float) Math.sin(rad), 0.75f, 2f - (float) Math.cos(rad));
+        setNode(v, 4, -0.75f - (float) Math.cos(rad), 0.75f, 2f + (float) Math.sin(rad));
+        setNode(v, 5, -0.75f + (float) Math.sin(rad), 0.75f, 2f + (float) Math.cos(rad));
         assertEquals(2, clusterer.evaluateAndCluster(v, samplerFor(v)));
 
         // Restore alignment and break the left headlight via deformGroup -> 1 surviving lamp with new signature
-        setNode(v, 4, 0.25f, 0.75f, 2f);
-        setNode(v, 5, -0.75f, 0.75f, 1f);
+        setNode(v, 4, -1.75f, 0.75f, 2f);
+        setNode(v, 5, -0.75f, 0.75f, 3f);
         v.triggerDeformGroup("headlight_L");
         assertEquals(1, clusterer.evaluateAndCluster(v, samplerFor(v)));
         VehicleLightClusterer.Cluster single = clusterer.cluster(0);
