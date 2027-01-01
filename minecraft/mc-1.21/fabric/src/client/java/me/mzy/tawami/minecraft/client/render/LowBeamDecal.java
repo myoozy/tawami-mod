@@ -62,12 +62,12 @@ public final class LowBeamDecal {
     /** Eyes layer lacks VIEW_OFFSET_Z_LAYERING, so use a slightly wider normal bias to prevent Z-fighting. */
     private static final float EYES_SURFACE_BIAS = 0.01f;
 
-    /** Low-resolution projection-space depth buffer (32x16 = 2 KiB, fits in L1 cache). */
-    private static final int OCC_W = 32;
-    private static final int OCC_H = 16;
+    /** Low-resolution projection-space depth buffer (48x24 = 4.5 KiB, fits in L1 cache). */
+    private static final int OCC_W = 48;
+    private static final int OCC_H = 24;
     /** Depth bias (blocks) beyond an occluder's far corner to avoid self-occlusion. */
     private static final float OCC_BIAS = 0.65f;
-    private static final float OCC_FADE_SPAN = 0.5f;
+    private static final float OCC_FADE_SPAN = 0.75f;
     /** Only faces steeper than ~22 deg to the beam (walls/barriers, not grazing road) write occluders. */
     private static final float OCC_MIN_INCIDENCE = 0.38f;
 
@@ -396,7 +396,7 @@ public final class LowBeamDecal {
             return 0;
         }
 
-        // Pass 2: test against the occlusion mask (when enabled) and emit surviving quads.
+        // Pass 2: bilinear PCF lookup on the occlusion mask (when enabled) and emit surviving quads.
         VertexConsumer buffer = null;
         int emitted = 0;
         float invFadeSpan = 1f / OCC_FADE_SPAN;
@@ -410,17 +410,9 @@ public final class LowBeamDecal {
                     if (intensity <= 0.002f) {
                         continue;
                     }
-                    int gx = MathHelper.clamp((int) (visU[vi] * OCC_W), 0, OCC_W - 1);
-                    int gy = MathHelper.clamp((int) (visV[vi] * OCC_H), 0, OCC_H - 1);
-                    float over = visDepth[vi] - occDepth[gy * OCC_W + gx];
-                    if (over > 0f) {
-                        if (over >= OCC_FADE_SPAN) {
-                            visIntensity[vi] = 0f;
-                            continue;
-                        }
-                        intensity *= 1f - over * invFadeSpan;
-                        visIntensity[vi] = intensity;
-                    }
+                    float vis = sampleOcclusionPcf(visU[vi], visV[vi], visDepth[vi], invFadeSpan);
+                    intensity *= vis;
+                    visIntensity[vi] = intensity;
                     if (intensity > 0.002f) {
                         anyLit = true;
                     }
@@ -451,6 +443,40 @@ public final class LowBeamDecal {
             emitted++;
         }
         return emitted;
+    }
+
+    /** 2x2 bilinear PCF visibility in [0, 1] to soften shadow edges across cell boundaries. */
+    private float sampleOcclusionPcf(float u, float v, float depth, float invFadeSpan) {
+        float fx = u * OCC_W - 0.5f;
+        float fy = v * OCC_H - 0.5f;
+        int x0 = MathHelper.floor(fx);
+        int y0 = MathHelper.floor(fy);
+        float tx = fx - x0;
+        float ty = fy - y0;
+        int cx0 = MathHelper.clamp(x0, 0, OCC_W - 1);
+        int cx1 = MathHelper.clamp(x0 + 1, 0, OCC_W - 1);
+        int cy0 = MathHelper.clamp(y0, 0, OCC_H - 1);
+        int cy1 = MathHelper.clamp(y0 + 1, 0, OCC_H - 1);
+        int row0 = cy0 * OCC_W;
+        int row1 = cy1 * OCC_W;
+        float v00 = cellVisibility(depth, occDepth[row0 + cx0], invFadeSpan);
+        float v10 = cellVisibility(depth, occDepth[row0 + cx1], invFadeSpan);
+        float v01 = cellVisibility(depth, occDepth[row1 + cx0], invFadeSpan);
+        float v11 = cellVisibility(depth, occDepth[row1 + cx1], invFadeSpan);
+        float top = v00 + (v10 - v00) * tx;
+        float bot = v01 + (v11 - v01) * tx;
+        return top + (bot - top) * ty;
+    }
+
+    private static float cellVisibility(float depth, float occ, float invFadeSpan) {
+        float over = depth - occ;
+        if (over <= 0f) {
+            return 1f;
+        }
+        if (over >= OCC_FADE_SPAN) {
+            return 0f;
+        }
+        return 1f - over * invFadeSpan;
     }
 
     private void growVisibleScratch(int newCap) {
