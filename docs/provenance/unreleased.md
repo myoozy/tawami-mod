@@ -36,3 +36,16 @@ See the [source overview and versioned records](../../SOURCE_PROVENANCE.md).
   with existing `PropRuntime` local object-to-prop axis mapping so oblique and
   mirrored housing triangles aim consistently, and stabilized mirrored up-axis
   orientation against the vehicle up vector. Covered by synthetic clustering tests.
+
+## Lamp customValues expressions and engineRunning alias
+
+- **Logical/comparison `customValues` expressions and `engineRunning` alias.**
+  Informed by public
+  [electrics](https://documentation.beamng.com/modding/vehicle/vehicle_system/electrics/)
+  conventions and JBeam/materials-only inspection of a third-party vehicle mod
+  (no BeamNG or mod Lua was read). Extending `GlowMapCompiler` and
+  `LampCircuit.Expr` with side-effect-free Lua-truthy `and`/`or`/`not`,
+  comparisons (`==`, `~=`, `<`, `<=`, `>`, `>=`), `true`/`false`/`nil` literals,
+  and aliasing `engineRunning` to `RUNNING` is a Tawami design that keeps
+  per-step evaluation allocation-free without executing vehicle scripts.
+  Covered by synthetic `LampCircuitTest` cases.

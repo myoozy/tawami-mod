@@ -108,14 +108,15 @@ public final class GlowMapCompiler {
     }
 
     /**
-     * Parses a restricted side-effect-free arithmetic expression over {@code electrics.<name>}
-     * references, numeric literals, {@code + - * /}, parentheses, and {@code min/max/abs/clamp}.
-     * Returns {@code null} for any unsupported syntax.
+     * Parses a restricted side-effect-free expression over {@code electrics.<name>} references,
+     * numeric/boolean/{@code nil} literals, {@code + - * /}, comparisons
+     * ({@code == ~= < <= > >=}), Lua-truthy {@code and}/{@code or}/{@code not}, parentheses,
+     * and {@code min/max/abs/clamp}. Returns {@code null} for any unsupported syntax.
      */
     static Expr parseExpression(String source, LampCircuit lamps) {
         if (source == null || source.isBlank()) return null;
         ExprParser parser = new ExprParser(source, lamps);
-        Expr expr = parser.parseAddSub(0);
+        Expr expr = parser.parseOr(0);
         parser.skipWhitespace();
         return expr != null && parser.isAtEnd() ? expr : null;
     }
@@ -140,7 +141,45 @@ public final class GlowMapCompiler {
             }
         }
 
-        Expr parseAddSub(int depth) {
+        Expr parseOr(int depth) {
+            if (depth > MAX_EXPR_DEPTH) return null;
+            Expr left = parseAnd(depth);
+            if (left == null) return null;
+            while (consumeKeyword("or")) {
+                Expr right = parseAnd(depth);
+                if (right == null) return null;
+                left = new Expr.Or(left, right);
+            }
+            return left;
+        }
+
+        private Expr parseAnd(int depth) {
+            if (depth > MAX_EXPR_DEPTH) return null;
+            Expr left = parseComparison(depth);
+            if (left == null) return null;
+            while (consumeKeyword("and")) {
+                Expr right = parseComparison(depth);
+                if (right == null) return null;
+                left = new Expr.And(left, right);
+            }
+            return left;
+        }
+
+        private Expr parseComparison(int depth) {
+            if (depth > MAX_EXPR_DEPTH) return null;
+            Expr left = parseAddSub(depth);
+            if (left == null) return null;
+            while (true) {
+                skipWhitespace();
+                Expr.CmpOp op = consumeCompareOp();
+                if (op == null) return left;
+                Expr right = parseAddSub(depth);
+                if (right == null) return null;
+                left = new Expr.Compare(op, left, right);
+            }
+        }
+
+        private Expr parseAddSub(int depth) {
             if (depth > MAX_EXPR_DEPTH) return null;
             Expr left = parseMulDiv(depth);
             if (left == null) return null;
@@ -182,6 +221,10 @@ public final class GlowMapCompiler {
         private Expr parseUnary(int depth) {
             if (depth > MAX_EXPR_DEPTH) return null;
             skipWhitespace();
+            if (consumeKeyword("not")) {
+                Expr operand = parseUnary(depth + 1);
+                return operand == null ? null : new Expr.Not(operand);
+            }
             if (consume('+')) return parseUnary(depth + 1);
             if (consume('-')) {
                 Expr operand = parseUnary(depth + 1);
@@ -197,7 +240,7 @@ public final class GlowMapCompiler {
             char c = input.charAt(pos);
             if (c == '(') {
                 pos++;
-                Expr inner = parseAddSub(depth + 1);
+                Expr inner = parseOr(depth + 1);
                 skipWhitespace();
                 if (inner == null || !consume(')')) return null;
                 return inner;
@@ -258,9 +301,13 @@ public final class GlowMapCompiler {
                 second = readIdent();
             }
             skipWhitespace();
+            if (second == null && !peek('(')) {
+                if ("true".equals(first)) return new Expr.Const(1.0);
+                if ("false".equals(first) || "nil".equals(first)) return Expr.Nil.INSTANCE;
+            }
             if ("electrics".equals(first) && second != null && !peek('(')) {
                 int slot = lamps.resolveSignalSlot(second);
-                return slot >= 0 ? new Expr.Slot(slot) : new Expr.Const(0);
+                return slot >= 0 ? new Expr.Slot(slot) : Expr.Nil.INSTANCE;
             }
             String fn = null;
             if ("math".equals(first) && second != null) {
@@ -279,7 +326,7 @@ public final class GlowMapCompiler {
             skipWhitespace();
             if (!peek(')')) {
                 while (true) {
-                    Expr arg = parseAddSub(depth);
+                    Expr arg = parseOr(depth);
                     if (arg == null) return null;
                     args.add(arg);
                     skipWhitespace();
@@ -314,6 +361,33 @@ public final class GlowMapCompiler {
                 return true;
             }
             return false;
+        }
+
+        private boolean consumeKeyword(String keyword) {
+            skipWhitespace();
+            int len = keyword.length();
+            if (pos + len > input.length()) return false;
+            if (!input.regionMatches(pos, keyword, 0, len)) return false;
+            if (pos + len < input.length() && isIdentPart(input.charAt(pos + len))) return false;
+            pos += len;
+            return true;
+        }
+
+        private Expr.CmpOp consumeCompareOp() {
+            if (pos + 1 < input.length()) {
+                char a = input.charAt(pos);
+                char b = input.charAt(pos + 1);
+                if (a == '=' && b == '=') { pos += 2; return Expr.CmpOp.EQ; }
+                if (a == '~' && b == '=') { pos += 2; return Expr.CmpOp.NEQ; }
+                if (a == '<' && b == '=') { pos += 2; return Expr.CmpOp.LE; }
+                if (a == '>' && b == '=') { pos += 2; return Expr.CmpOp.GE; }
+            }
+            if (pos < input.length()) {
+                char a = input.charAt(pos);
+                if (a == '<') { pos++; return Expr.CmpOp.LT; }
+                if (a == '>') { pos++; return Expr.CmpOp.GT; }
+            }
+            return null;
         }
 
         private static boolean isIdentStart(char c) {

@@ -245,7 +245,8 @@ class LampCircuitTest {
                       ["lowbeam", "99", 99],
                       ["clamped_mix", "math.clamp(electrics.fog + electrics.missing_input, 0, 0.5)", 0],
                       ["chained", "math.max(electrics.clamped_mix, electrics.reverse)", 0],
-                      ["scripted", "electrics.fog > 0 and 1 or 0", 0.25]
+                      ["ternary", "electrics.fog > 0 and 1 or 0", 0],
+                      ["scripted", "function() return 1 end", 0.25]
                     ]
                   },
                   "glowMap": {
@@ -256,16 +257,72 @@ class LampCircuitTest {
                 """).getAsJsonObject(), c);
         c.advance(0, 0, false, false);
         assertEquals(0.0, c.signalValue("lowbeam"));
+        assertEquals(0.0, c.signalValue("ternary"));
         assertEquals(0.25, c.signalValue("scripted"));
         assertEquals("on_f", c.lookup("fallback").material());
         assertEquals("off_m", c.lookup("beacon").material());
 
         c.press(Control.FOG);
         assertEquals(0.5, c.signalValue("clamped_mix"));
+        assertEquals(1.0, c.signalValue("ternary"));
         assertEquals("hi_m", c.lookup("beacon").material());
 
         c.clear();
         assertEquals(0.0, c.signalValue("clamped_mix"));
         assertNull(c.lookup("beacon"));
+    }
+
+    @Test
+    void customValuesSupportLuaOrAndFallbackAndAliases() {
+        LampCircuit c = new LampCircuit();
+        GlowMapCompiler.load(JsonParser.parseString("""
+                {
+                  "components": {
+                    "electrics": {
+                      "customValues": [
+                        ["electricsName", "electricsFunction"],
+                        ["running_fade", "(electrics.engineRunning or 0)"],
+                        ["lowbeam_fade", "(electrics.lowbeam or 0)"],
+                        ["highbeam_fade", "(electrics.highbeam or 0)"],
+                        ["lowhighbeam_fade", "(electrics.lowhighbeam or 0)"],
+                        ["zero_is_truthy", "(electrics.lowbeam or 0.75)"],
+                        ["missing_uses_fallback", "(electrics.nonexistent or 0.75)"],
+                        ["negated_missing", "not electrics.nonexistent and 0.5 or 0"]
+                      ]
+                    }
+                  },
+                  "glowMap": {
+                    "drl": {"simpleFunction": {"running_fade": 0.49}, "off": "off", "on": "drl_on"},
+                    "low": {"simpleFunction": {"lowbeam_fade": 0.49, "highbeam_fade": 1}, "off": "off", "on": "low_on"},
+                    "high": {"simpleFunction": {"highbeam_fade": 1}, "off": "off", "on": "high_on"}
+                  }
+                }
+                """).getAsJsonObject(), c);
+        c.advance(0, 0, false, false);
+        assertEquals(0.0, c.signalValue("lowhighbeam_fade"));
+        assertEquals(0.0, c.signalValue("zero_is_truthy"));
+        assertEquals(0.75, c.signalValue("missing_uses_fallback"));
+        assertEquals(0.5, c.signalValue("negated_missing"));
+        assertEquals("off", c.lookup("drl").material());
+        assertEquals("off", c.lookup("low").material());
+        assertEquals("off", c.lookup("high").material());
+
+        c.advance(0, 0, false, true);
+        assertEquals(1.0, c.signalValue("running_fade"));
+        assertEquals("drl_on", c.lookup("drl").material());
+
+        c.press(Control.HEADLAMPS); // low beam
+        assertEquals(1.0, c.signalValue("lowbeam_fade"));
+        assertEquals(1.0, c.signalValue("lowhighbeam_fade"));
+        assertEquals(0.0, c.signalValue("highbeam_fade"));
+        assertEquals("low_on", c.lookup("low").material());
+        assertEquals("off", c.lookup("high").material());
+
+        c.press(Control.HEADLAMPS); // high beam
+        assertEquals(0.0, c.signalValue("lowbeam_fade"));
+        assertEquals(1.0, c.signalValue("highbeam_fade"));
+        assertEquals(1.0, c.signalValue("lowhighbeam_fade"));
+        assertEquals("low_on", c.lookup("low").material());
+        assertEquals("high_on", c.lookup("high").material());
     }
 }
