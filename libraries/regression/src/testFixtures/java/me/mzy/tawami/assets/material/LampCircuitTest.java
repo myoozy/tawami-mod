@@ -141,6 +141,31 @@ class LampCircuitTest {
     }
 
     @Test
+    void uniformEmissiveStageWithoutMapNormalizesHdrTintAndKeepsDarkBase() {
+        var hdr = JsonParser.parseString("""
+                {"Stages":[{"emissiveFactor":[60,30,0]},{"emissive":true,"glow":true}]}
+                """).getAsJsonObject();
+        var def = MaterialDefinition.fromJson("beacon_amber", hdr, "synthetic");
+        assertNotNull(def.emission);
+        assertFalse(def.emission.hasTexture());
+        assertEquals("Additive", def.emission.blendOp());
+        assertEquals(new RgbaColor(1f, 0.5f, 0f, 1f), def.emission.colorFactor());
+        assertEquals(new RgbaColor(0, 0, 0, 1), MaterialRenderPlanner.plan(def).colorFactor());
+
+        var dim = JsonParser.parseString("""
+                {"Stages":[{"emissive":true,"emissiveFactor":[0.4,0,0]}]}
+                """).getAsJsonObject();
+        var dimDef = MaterialDefinition.fromJson("marker_red", dim, "synthetic");
+        assertNotNull(dimDef.emission);
+        assertEquals(new RgbaColor(0.4f, 0f, 0f, 1f), dimDef.emission.colorFactor());
+
+        var disabled = JsonParser.parseString("""
+                {"Stages":[{"emissive":true,"emissiveFactor":[12,12,12],"emissiveIntensityNits":0}]}
+                """).getAsJsonObject();
+        assertNull(MaterialDefinition.fromJson("muted_lamp", disabled, "synthetic").emission);
+    }
+
+    @Test
     void customValuesFromComponentsDriveGlowMapAndSignalLookup() {
         LampCircuit c = new LampCircuit();
         GlowMapCompiler.load(JsonParser.parseString("""
