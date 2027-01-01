@@ -18,10 +18,11 @@ import java.util.Locale;
  */
 final class VehicleLightClusterer {
     static final int MAX_ACTIVE_LIGHTS = 32;
-    static final int MAX_CLUSTERS = 8;
+    static final int MAX_CLUSTERS = 12;
     static final int MAX_MEMBERS_PER_CLUSTER = 8;
-    static final float CLUSTER_MAX_DIST_SQ = 2.8f * 2.8f;
-    /** cos(18 deg): co-directional lamps merge; side/rear/bent lamps split automatically. */
+    /** Merge bulbs in the same lamp housing (<= 0.55 m), keeping left & right headlights as distinct cones. */
+    static final float CLUSTER_MAX_DIST_SQ = 0.55f * 0.55f;
+    /** cos(18 deg): co-directional bulbs in the same housing merge; angled/bent lamps split automatically. */
     static final float CLUSTER_MIN_COS = 0.9510565f;
 
     @FunctionalInterface
@@ -185,30 +186,21 @@ final class VehicleLightClusterer {
             out.side.normalize();
             out.fwd.cross(out.side, out.up).normalize();
 
-            // 3. Optical role & parameters derived directly from JBeam func + headlamp switch state
+            // 3. Optical role & unified range mapping from JBeam lightRange + color + func
             boolean point = lights.isPointLight[i];
             int beamState = vehicle.lamps.beamState();
-            OpticalRole role = classifyRole(func, point, beamState);
+            float rCol = lights.colorR[i], gCol = lights.colorG[i], bCol = lights.colorB[i];
+            float rawRange = lights.range[i];
+            OpticalRole role = classifyRole(func, point, beamState, rCol, gCol, bCol, rawRange);
 
-            // Dual-filament/bi-projector "lowhighbeam" lifts slightly when switched from low to high beam.
+            // Unified monotonic range mapping for all light types (taillights stay short, high beams reach farthest).
+            float effRange = MathHelper.clamp(rawRange * 0.45f, 2.5f, 28.0f);
+            // Dual-filament/bi-projector "lowhighbeam" lifts and extends when switched from low to high beam.
             if (role == OpticalRole.HIGH_BEAM && func != null
                     && func.toLowerCase(Locale.ROOT).contains("lowhighbeam")) {
                 out.fwd.fma(0.045f, out.up).normalize();
                 out.fwd.cross(out.side, out.up).normalize();
-            }
-
-            float rawRange = lights.range[i];
-            float effRange;
-            if (point || role == OpticalRole.AUX_SIGNAL) {
-                effRange = MathHelper.clamp(rawRange, 3.5f, 7.5f);
-            } else if (role == OpticalRole.HIGH_BEAM) {
-                effRange = MathHelper.clamp(18f + Math.max(0f, rawRange - 10f) * 0.22f, 22f, 28f);
-            } else if (role == OpticalRole.FOG) {
-                effRange = MathHelper.clamp(10f + Math.max(0f, rawRange - 10f) * 0.12f, 10f, 14f);
-            } else if (rawRange <= 10f) {
-                effRange = MathHelper.clamp(rawRange, 3.5f, 8.0f);
-            } else {
-                effRange = MathHelper.clamp(12f + (rawRange - 10f) * 0.14f, 12f, 17f);
+                effRange = MathHelper.clamp(effRange * 1.45f, 18.0f, 28.0f);
             }
 
             float halfRad = (float) Math.toRadians(MathHelper.clamp(lights.outerAngleDeg[i] * 0.5f, 16f, 54f));
@@ -222,29 +214,29 @@ final class VehicleLightClusterer {
                     heightTan = Math.min(widthTan * 0.42f, 0.30f);
                 }
                 default -> {
-                    // Wide soft vertical spread so near-horizontal taillights/brakes still wash the road gently.
-                    widthTan = Math.max(widthTan, 0.65f);
-                    heightTan = Math.max(Math.min(widthTan * 0.85f, 0.72f), 0.52f);
+                    // Soft wide vertical spread for short-range taillights/brakes/signals.
+                    widthTan = Math.max(widthTan, 0.60f);
+                    heightTan = Math.max(Math.min(widthTan * 0.80f, 0.68f), 0.48f);
                 }
             }
 
             float roleGain = switch (role) {
-                case HIGH_BEAM -> 1.45f;
-                case LOW_BEAM -> 0.92f;
-                case FOG -> 0.85f;
-                case AUX_SIGNAL -> 0.65f;
+                case HIGH_BEAM -> 1.35f;
+                case LOW_BEAM -> 0.82f;
+                case FOG -> 0.78f;
+                case AUX_SIGNAL -> 0.55f;
             };
 
-            out.r = lights.colorR[i];
-            out.g = lights.colorG[i];
-            out.b = lights.colorB[i];
+            out.r = rCol;
+            out.g = gCol;
+            out.b = bCol;
             out.brightness = (float) Math.min(1.0, sig) * MathHelper.clamp(lights.brightness[i], 0.15f, 1.8f) * roleGain;
             out.range = effRange;
             out.widthTan = widthTan;
             out.heightTan = heightTan;
             out.focusRatio = MathHelper.clamp(lights.innerAngleDeg[i] / Math.max(1f, lights.outerAngleDeg[i]), 0.1f, 0.9f);
             out.role = role;
-            // Enable low-cost 32x16 occlusion for all long-range spotlights regardless of legacy GPU shadow-map flag.
+            // Enable low-cost 32x16 occlusion for long-range main beams; skip for short-range aux/signal lights.
             out.castShadows = !point && role != OpticalRole.AUX_SIGNAL && effRange > 8.5f;
             out.isPointLight = point;
             activeCount++;
@@ -446,8 +438,14 @@ final class VehicleLightClusterer {
         }
     }
 
-    static OpticalRole classifyRole(String func, boolean isPointLight, int beamState) {
+    static OpticalRole classifyRole(String func, boolean isPointLight, int beamState,
+                                    float r, float g, float b, float rawRange) {
         if (isPointLight || func == null || func.isEmpty()) {
+            return OpticalRole.AUX_SIGNAL;
+        }
+        // Red taillights/brakes (even if driven by "lowhighbeam") are never white headlights.
+        boolean redLamp = r > 0.50f && r > g * 1.4f && r > b * 1.6f;
+        if (redLamp || rawRange <= 12.0f) {
             return OpticalRole.AUX_SIGNAL;
         }
         String f = func.toLowerCase(Locale.ROOT);

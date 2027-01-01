@@ -43,13 +43,18 @@ class VehicleLightClustererTest {
     }
 
     @Test
-    void dualHeadlightsMergeIntoOneClusterWithStackedCookieAndHandleBreakOrBend() {
+    void sameHousingBulbsMergeWhileLeftAndRightHeadlightsStayDistinctCones() {
         SoftBodyVehicle v = createSyntheticVehicle();
-        // Left lowbeam at x = +0.75, right lowbeam at x = -0.75
+        // Left headlight housing at x = +0.75 (ex = -X, so baseTransX = -0.75): lowbeam + fog stacked within 0.25 m
         v.lights.register(false, "lowbeam", "headlight_L", 0, 1, 2,
                 3f, 0f, 0f, 0f, 0f, 0f, false,
-                0.75f, 0f, 0f, true, 0f, 0f, 0f, false,
+                -0.75f, 0f, 0f, true, 0f, 0f, 0f, false,
                 1.0f, 0.93f, 0.80f, 35f, 0.8f, 25f, 65f, true, null);
+        v.lights.register(false, "fog", "headlight_L", 0, 1, 2,
+                5f, 0f, 0f, 0f, 0f, 0f, false,
+                -0.75f, 0f, -0.25f, true, 0f, 0f, 0f, false,
+                1.0f, 0.88f, 0.55f, 24f, 0.7f, 20f, 75f, true, null);
+        // Right headlight housing: 1.5 m across -> stays its own distinct cone!
         v.lights.register(false, "lowbeam", "headlight_R", 3, 4, 5,
                 3f, 0f, 0f, 0f, 0f, 0f, false,
                 0f, 0f, 0f, false, 0f, 0f, 0f, false,
@@ -60,44 +65,52 @@ class VehicleLightClustererTest {
         // Headlamps off -> 0 active clusters
         assertEquals(0, clusterer.evaluateAndCluster(v, samplerFor(v)));
 
-        // Turn on lowbeams -> both merge into 1 cluster with 2 members
+        // Turn on lowbeam + fog -> 2 distinct headlight clusters (left has 2 stacked bulbs, right has 1)
         v.lamps.press(LampCircuit.Control.HEADLAMPS);
-        assertEquals(1, clusterer.evaluateAndCluster(v, samplerFor(v)));
-        VehicleLightClusterer.Cluster dual = clusterer.cluster(0);
-        assertEquals(2, dual.memberCount);
-        assertTrue(dual.castShadows);
-        long dualSignature = dual.signature;
+        v.lamps.press(LampCircuit.Control.FOG);
+        assertEquals(2, clusterer.evaluateAndCluster(v, samplerFor(v)));
+        VehicleLightClusterer.Cluster left = clusterer.cluster(0);
+        assertEquals(2, left.memberCount);
+        assertEquals(1, clusterer.cluster(1).memberCount);
+        assertTrue(left.castShadows);
+        long stackedSignature = left.signature;
 
         // Bake stacked cookie: border must be strictly black and interior must be lit
         int size = 128;
         int[] eyes = new int[size * size];
         int[] shadow = new int[size * size];
-        VehicleLightClusterer.bakeClusterCookie(dual, size, eyes, shadow);
+        VehicleLightClusterer.bakeClusterCookie(left, size, eyes, shadow);
         for (int i = 0; i < size; i++) {
             assertEquals(0, eyes[i], "Top border must be black");
             assertEquals(0, eyes[(size - 1) * size + i], "Bottom border must be black");
             assertEquals(0, eyes[i * size], "Left border must be black");
             assertEquals(0, eyes[i * size + (size - 1)], "Right border must be black");
         }
-        int leftEnergy = regionRedSum(eyes, size, 16, size / 2 - 4, size / 2, size - 16);
-        int rightEnergy = regionRedSum(eyes, size, size / 2 + 4, size - 16, size / 2, size - 16);
-        assertTrue(leftEnergy > 5000 && rightEnergy > 5000,
-                "Both left and right halves should carry strong stacked beam energy: L=" + leftEnergy + " R=" + rightEnergy);
+        int centerEnergy = regionRedSum(eyes, size, 32, 96, 48, 112);
+        assertTrue(centerEnergy > 10000, "Stacked housing cookie should be bright: " + centerEnergy);
 
-        // Bend the right headlight frame 35 deg sideways -> auto-splits into 2 clusters
-        float rad = (float) Math.toRadians(35.0);
-        setNode(v, 4, -0.75f - (float) Math.cos(rad), 0.75f, 2f + (float) Math.sin(rad));
-        setNode(v, 5, -0.75f + (float) Math.sin(rad), 0.75f, 2f + (float) Math.cos(rad));
-        assertEquals(2, clusterer.evaluateAndCluster(v, samplerFor(v)));
-
-        // Restore alignment and break the left headlight via deformGroup -> 1 surviving lamp with new signature
-        setNode(v, 4, -1.75f, 0.75f, 2f);
-        setNode(v, 5, -0.75f, 0.75f, 3f);
+        // Break the left headlight via deformGroup -> only right headlight remains
         v.triggerDeformGroup("headlight_L");
         assertEquals(1, clusterer.evaluateAndCluster(v, samplerFor(v)));
-        VehicleLightClusterer.Cluster single = clusterer.cluster(0);
-        assertEquals(1, single.memberCount);
-        assertNotEquals(dualSignature, single.signature);
+        assertNotEquals(stackedSignature, clusterer.cluster(0).signature);
+    }
+
+    @Test
+    void redTaillightOnLowHighBeamStaysShortAuxSignal() {
+        SoftBodyVehicle v = createSyntheticVehicle();
+        // Red taillight driven by "lowhighbeam" with lightRange=12 -> must NOT become a 25-block highbeam!
+        v.lights.register(false, "lowhighbeam", null, 0, 1, 2,
+                0f, 0f, 180f, 0f, 0f, 0f, false,
+                0f, 0f, 0f, false, 0f, 0f, 0f, false,
+                1.0f, 0.08f, 0.05f, 12f, 0.7f, 30f, 90f, false, null);
+        v.lamps.press(LampCircuit.Control.HEADLAMPS);
+        v.lamps.press(LampCircuit.Control.HEADLAMPS); // highbeam state
+
+        VehicleLightClusterer clusterer = new VehicleLightClusterer();
+        assertEquals(1, clusterer.evaluateAndCluster(v, samplerFor(v)));
+        assertFalse(clusterer.cluster(0).castShadows);
+        assertTrue(clusterer.cluster(0).frame.range < 7.0f,
+                "Red taillight range must stay short, got " + clusterer.cluster(0).frame.range);
     }
 
     @Test

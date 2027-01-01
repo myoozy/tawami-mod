@@ -382,7 +382,7 @@ public final class LowBeamDecal {
         float coneRange = f.range;
         float coneWidth = f.width;
         float coneHeight = f.height;
-        float invFadeLen = 1f / Math.max(2.5f, coneRange * 0.44f);
+        float invRange = 1f / Math.max(1f, coneRange);
         float invWidth = 0.5f / coneWidth;
         float invHeight = 0.5f / coneHeight;
 
@@ -461,7 +461,10 @@ public final class LowBeamDecal {
                 if (v > vMax) vMax = v;
                 if (depth > dMax) dMax = depth;
 
-                float intensity = fade * MathHelper.clamp((coneRange - depth) * invFadeLen, 0f, 1f)
+                // Radial Euclidean distance gives a smooth round arc at the beam end instead of a flat line.
+                float dist = (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
+                float radial = MathHelper.clamp(1f - dist * invRange, 0f, 1f);
+                float intensity = fade * (radial * radial)
                         * MathHelper.clamp(depth - 0.35f, 0f, 1f)
                         * (0.35f + 0.17f * Math.min(1f, separation / Math.max(1f, depth)));
                 if (intensity > 0.002f) anyLit = true;
