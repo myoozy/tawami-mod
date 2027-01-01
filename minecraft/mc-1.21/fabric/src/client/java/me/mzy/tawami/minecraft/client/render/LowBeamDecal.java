@@ -1,12 +1,21 @@
 package me.mzy.tawami.minecraft.client.render;
 
 import me.mzy.tawami.minecraft.Tawami;
+import me.mzy.tawami.minecraft.client.ClientVehicleManager;
+import me.mzy.tawami.minecraft.client.TawamiClient;
+import me.mzy.tawami.minecraft.entity.PhysicsVehicleEntity;
+import me.mzy.tawami.simulation.physics.NodeContainer;
 import me.mzy.tawami.simulation.physics.SoftBodyVehicle;
+import me.mzy.tawami.simulation.physics.VehicleCameraData.RefNodes;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.block.BlockRenderType;
+import net.minecraft.client.render.Frustum;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.texture.NativeImageBackedTexture;
+import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
@@ -21,35 +30,131 @@ import java.util.WeakHashMap;
 
 import static me.mzy.tawami.minecraft.client.render.LowBeamFrame.*;
 
-/** Experimental single low beam. Shares AO's interpolated snapshot, lightmap and shadow-pass guard. */
-final class LowBeamDecal {
-    static final LowBeamDecal INSTANCE = new LowBeamDecal();
+/**
+ * Experimental single low beam decoupled from vehicle entity rendering via
+ * {@link WorldRenderEvents#AFTER_ENTITIES}, using independent light-cone frustum culling
+ * while sharing AO's decal vertex emission and Iris shadow-pass guard.
+ */
+public final class LowBeamDecal {
+    public static final LowBeamDecal INSTANCE = new LowBeamDecal();
+
+    private static final double MAX_RENDER_DISTANCE = 48.0;
+    private static final double MAX_RENDER_DISTANCE_SQ = MAX_RENDER_DISTANCE * MAX_RENDER_DISTANCE;
+    private static final double FADE_START_DISTANCE = 32.0;
+
     private static final Identifier COOKIE = Identifier.of(Tawami.MOD_ID, "dynamic/low_beam");
     private static final Direction[] FACES = Direction.values();
+
     private final WeakHashMap<SoftBodyVehicle, LowBeamFrame> frames = new WeakHashMap<>();
     private final BlockPos.Mutable pos = new BlockPos.Mutable(), neighbor = new BlockPos.Mutable();
     private final Vector3f p = new Vector3f(), lo = new Vector3f(), hi = new Vector3f();
     private final Vector3f min = new Vector3f(), max = new Vector3f();
+    private final float[] refSample = new float[3], backSample = new float[3], leftSample = new float[3];
     private boolean ready;
     private int samples, blocks, quads;
     private long nanos;
 
-    void render(World world, SoftBodyVehicle vehicle, Vec3d origin, Matrix4f matrix,
-                VertexConsumerProvider consumers, float fade, float[] x, float[] y, float[] z) {
+    private LowBeamDecal() {
+    }
+
+    public static void register() {
+        WorldRenderEvents.AFTER_ENTITIES.register(INSTANCE::renderWorld);
+    }
+
+    public void clear() {
+        frames.clear();
+    }
+
+    private void renderWorld(WorldRenderContext context) {
+        if (IrisCompat.isRenderingShadowPass()) {
+            return;
+        }
+        World world = context.world();
+        VertexConsumerProvider consumers = context.consumers();
+        MatrixStack stack = context.matrixStack();
+        if (world == null || consumers == null || stack == null) {
+            return;
+        }
+        Vec3d cameraPos = context.camera().getPos();
+        Frustum frustum = context.frustum();
+        float tickDelta = context.tickCounter().getTickDelta(true);
+
+        for (SoftBodyVehicle vehicle : TawamiClient.PHYSICS_WORLD.vehicles) {
+            PhysicsVehicleEntity entity = ClientVehicleManager.entityFor(vehicle);
+            if (entity == null || entity.isRemoved() || entity.getWorld() != world) {
+                continue;
+            }
+            RefNodes refs = vehicle.cameras.refNodes();
+            NodeContainer nodes = vehicle.nodes;
+            if (refs == null || nodes.count == 0) {
+                continue;
+            }
+            Vec3d origin = ClientVehicleManager.getRenderedEntityOrigin(entity, tickDelta);
+            if (!sampleRefNodes(entity, vehicle, refs, origin, tickDelta)) {
+                continue;
+            }
+            LowBeamFrame f = frames.computeIfAbsent(vehicle, ignored -> new LowBeamFrame());
+            if (!f.update(nodes, refs,
+                    refSample[0], refSample[1], refSample[2],
+                    backSample[0], backSample[1], backSample[2],
+                    leftSample[0], leftSample[1], leftSample[2])) {
+                continue;
+            }
+            f.computeBounds(lo, hi);
+            double minX = origin.x + lo.x, minY = origin.y + lo.y, minZ = origin.z + lo.z;
+            double maxX = origin.x + hi.x, maxY = origin.y + hi.y, maxZ = origin.z + hi.z;
+
+            double distSq = squaredDistanceToBox(cameraPos.x, cameraPos.y, cameraPos.z,
+                    minX, minY, minZ, maxX, maxY, maxZ);
+            if (distSq > MAX_RENDER_DISTANCE_SQ) {
+                continue;
+            }
+            float fade = computeDistanceFade(distSq);
+            if (fade <= 0.005f) {
+                continue;
+            }
+            if (frustum != null && !frustum.isVisible(new Box(minX, minY, minZ, maxX, maxY, maxZ))) {
+                continue;
+            }
+
+            stack.push();
+            stack.translate(origin.x - cameraPos.x, origin.y - cameraPos.y, origin.z - cameraPos.z);
+            renderCone(world, f, origin, stack.peek().getPositionMatrix(), consumers, fade);
+            stack.pop();
+        }
+    }
+
+    private boolean sampleRefNodes(PhysicsVehicleEntity entity, SoftBodyVehicle vehicle, RefNodes refs,
+                                   Vec3d origin, float tickDelta) {
+        NodeContainer nodes = vehicle.nodes;
+        return sampleNode(entity, vehicle, nodes, refs.ref(), origin, tickDelta, refSample)
+                && sampleNode(entity, vehicle, nodes, refs.back(), origin, tickDelta, backSample)
+                && sampleNode(entity, vehicle, nodes, refs.left(), origin, tickDelta, leftSample);
+    }
+
+    private static boolean sampleNode(PhysicsVehicleEntity entity, SoftBodyVehicle vehicle, NodeContainer nodes,
+                                      int index, Vec3d origin, float tickDelta, float[] out) {
+        if (index < 0 || index >= nodes.count) {
+            return false;
+        }
+        if (vehicle.renderTimeline.sampleNodeAtTickDeltaRelativeTo(
+                tickDelta, index, origin.x, origin.y, origin.z, out)) {
+            return true;
+        }
+        float ox = (float) (entity.getX() - origin.x);
+        float oy = (float) (entity.getY() - origin.y);
+        float oz = (float) (entity.getZ() - origin.z);
+        out[0] = (float) (nodes.renderSnapPrevX[index] + (nodes.renderSnapCurrX[index] - nodes.renderSnapPrevX[index]) * tickDelta) + ox;
+        out[1] = (float) (nodes.renderSnapPrevY[index] + (nodes.renderSnapCurrY[index] - nodes.renderSnapPrevY[index]) * tickDelta) + oy;
+        out[2] = (float) (nodes.renderSnapPrevZ[index] + (nodes.renderSnapCurrZ[index] - nodes.renderSnapPrevZ[index]) * tickDelta) + oz;
+        return true;
+    }
+
+    private void renderCone(World world, LowBeamFrame f, Vec3d origin, Matrix4f matrix,
+                            VertexConsumerProvider consumers, float fade) {
         long start = System.nanoTime();
-        LowBeamFrame f = frames.computeIfAbsent(vehicle, ignored -> new LowBeamFrame());
-        if (!f.update(vehicle.nodes, vehicle.cameras.refNodes(), x, y, z)) return;
         if (!ready) createCookie();
         VertexConsumer buffer = null;
-        lo.set(f.lamp);
-        hi.set(f.lamp);
-        for (int i = 0; i < 4; i++) {
-            p.set(f.lamp).fma(RANGE, f.forward)
-                    .fma((i % 2 == 0 ? WIDTH : -WIDTH) * RANGE, f.side)
-                    .fma((i < 2 ? HEIGHT : -HEIGHT) * RANGE, f.up);
-            lo.min(p);
-            hi.max(p);
-        }
         int x0 = MathHelper.floor(origin.x + lo.x), x1 = MathHelper.floor(origin.x + hi.x);
         int y0 = MathHelper.floor(origin.y + lo.y), y1 = MathHelper.floor(origin.y + hi.y);
         int z0 = MathHelper.floor(origin.z + lo.z), z1 = MathHelper.floor(origin.z + hi.z);
@@ -107,6 +212,27 @@ final class LowBeamDecal {
             samples = blocks = quads = 0;
             nanos = 0;
         }
+    }
+
+    static double squaredDistanceToBox(double px, double py, double pz,
+                                       double minX, double minY, double minZ,
+                                       double maxX, double maxY, double maxZ) {
+        double dx = px < minX ? minX - px : (px > maxX ? px - maxX : 0.0);
+        double dy = py < minY ? minY - py : (py > maxY ? py - maxY : 0.0);
+        double dz = pz < minZ ? minZ - pz : (pz > maxZ ? pz - maxZ : 0.0);
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    static float computeDistanceFade(double distSq) {
+        double dist = Math.sqrt(distSq);
+        if (dist <= FADE_START_DISTANCE) {
+            return 1.0f;
+        }
+        return MathHelper.clamp(
+                (float) ((MAX_RENDER_DISTANCE - dist) / (MAX_RENDER_DISTANCE - FADE_START_DISTANCE)),
+                0.0f,
+                1.0f
+        );
     }
 
     private void createCookie() {

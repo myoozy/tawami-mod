@@ -114,8 +114,6 @@ public final class UnderbodyShadowRenderer {
         }
 
         sampleInterpolatedNodes(entity, vehicle, entityOrigin, partialTicks);
-        LowBeamDecal.INSTANCE.render(world, vehicle, entityOrigin, matrixStack.peek().getPositionMatrix(),
-                vertexConsumers, distanceFade, interpX, interpY, interpZ);
         int islandCount = rasterizer.extractIslands(vehicle, interpX, interpY, interpZ, nodes.count);
         if (islandCount == 0) {
             return;
