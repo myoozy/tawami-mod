@@ -13,6 +13,7 @@ import me.mzy.tawami.simulation.physics.electrics.ElectricSignals;
 import net.minecraft.client.MinecraftClient;
 import me.mzy.tawami.minecraft.client.render.BeamDebugRenderer;
 import me.mzy.tawami.minecraft.client.render.LatchDebugRenderer;
+import me.mzy.tawami.minecraft.client.render.LowBeamDecal;
 import me.mzy.tawami.minecraft.network.VehicleSpawnPayload;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
@@ -70,7 +71,12 @@ public final class ClientVehicleCommands {
                                     .then(ClientCommandManager.literal("off").executes(context -> setBeamDebug(context, false))))
                             .then(ClientCommandManager.literal("handles")
                                     .then(ClientCommandManager.literal("on").executes(context -> setHandleDebug(context, true)))
-                                    .then(ClientCommandManager.literal("off").executes(context -> setHandleDebug(context, false))))));
+                                    .then(ClientCommandManager.literal("off").executes(context -> setHandleDebug(context, false))))
+                            .then(ClientCommandManager.literal("lowbeam")
+                                    .then(ClientCommandManager.literal("eyes").executes(context ->
+                                            setLowBeamMode(context, LowBeamDecal.BlendMode.EYES)))
+                                    .then(ClientCommandManager.literal("shadow").executes(context ->
+                                            setLowBeamMode(context, LowBeamDecal.BlendMode.SHADOW))))));
         });
     }
 
@@ -118,6 +124,12 @@ public final class ClientVehicleCommands {
         context.getSource().sendFeedback(Text.literal(enabled
                 ? "Door handle hitboxes shown. Aim at a green outline to use the handle."
                 : "Door handle hitboxes hidden."));
+        return 1;
+    }
+
+    private static int setLowBeamMode(CommandContext<FabricClientCommandSource> context, LowBeamDecal.BlendMode mode) {
+        LowBeamDecal.setBlendMode(mode);
+        context.getSource().sendFeedback(Text.literal("Tawami low beam layer: " + mode.name().toLowerCase(Locale.ROOT)));
         return 1;
     }
     private static int requestSpawn(CommandContext<FabricClientCommandSource> context, String pcFile, String color) {

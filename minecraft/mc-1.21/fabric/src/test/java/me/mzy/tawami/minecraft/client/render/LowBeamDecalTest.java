@@ -61,6 +61,7 @@ class LowBeamDecalTest {
 
     private static final class CountingConsumer implements VertexConsumer, VertexConsumerProvider {
         int vertices;
+        int minRed = 255, maxRed = 0;
 
         @Override
         public VertexConsumer getBuffer(RenderLayer layer) {
@@ -81,6 +82,8 @@ class LowBeamDecalTest {
 
         @Override
         public VertexConsumer color(int red, int green, int blue, int alpha) {
+            if (red < minRed) minRed = red;
+            if (red > maxRed) maxRed = red;
             return this;
         }
 
@@ -171,5 +174,51 @@ class LowBeamDecalTest {
                 avgUs, cache.count, totalQuads / iterations);
         assertEquals(totalQuads * 4, consumer.vertices);
         assertTrue(avgUs < 100.0, "Expected < 100 us/frame, measured " + avgUs + " us/frame");
+    }
+
+    @Test
+    void eyesCookieHasBlackBorderAndRgbFalloff() {
+        int size = 128;
+        for (int i = 0; i < size; i++) {
+            assertEquals(0, LowBeamDecal.eyesCookieAbgr(i, 0, size), "Top border must be black");
+            assertEquals(0, LowBeamDecal.eyesCookieAbgr(i, size - 1, size), "Bottom border must be black");
+            assertEquals(0, LowBeamDecal.eyesCookieAbgr(0, i, size), "Left border must be black");
+            assertEquals(0, LowBeamDecal.eyesCookieAbgr(size - 1, i, size), "Right border must be black");
+        }
+        // Above the horizontal cutoff (v < -0.16) must be black in RGB as well.
+        assertEquals(0, LowBeamDecal.eyesCookieAbgr(size / 2, size / 4, size));
+
+        // Center of beam lobe below horizon must carry warm-white RGB.
+        int peak = LowBeamDecal.eyesCookieAbgr(size / 2, (int) (size * 0.6), size);
+        int r = peak & 0xFF;
+        int g = (peak >>> 8) & 0xFF;
+        int b = (peak >>> 16) & 0xFF;
+        int a = (peak >>> 24) & 0xFF;
+        assertTrue(r > 180 && g > 160 && b > 140 && a > 180,
+                "Expected bright warm-white lobe, got RGBA=(" + r + "," + g + "," + b + "," + a + ")");
+        assertTrue(r >= g && g >= b, "Expected warm tint R >= G >= B");
+    }
+
+    @Test
+    void eyesModeAttenuatesRgbWhileShadowModeKeepsWhiteRgb() {
+        var f = createDefaultFrame();
+        var cache = buildFlatRoadAndWallCache(f, false);
+        var matrix = new Matrix4f();
+
+        var eyesConsumer = new CountingConsumer();
+        LowBeamDecal.INSTANCE.projectCachedFaces(
+                cache, f, -cache.baseX, -cache.baseY, -cache.baseZ,
+                matrix, () -> eyesConsumer, 0.5f, LowBeamDecal.BlendMode.EYES);
+        assertTrue(eyesConsumer.vertices > 0);
+        assertTrue(eyesConsumer.maxRed < 200,
+                "EYES mode must encode attenuation in RGB, maxRed=" + eyesConsumer.maxRed);
+
+        var shadowConsumer = new CountingConsumer();
+        LowBeamDecal.INSTANCE.projectCachedFaces(
+                cache, f, -cache.baseX, -cache.baseY, -cache.baseZ,
+                matrix, () -> shadowConsumer, 0.5f, LowBeamDecal.BlendMode.SHADOW);
+        assertTrue(shadowConsumer.vertices > 0);
+        assertEquals(255, shadowConsumer.minRed, "SHADOW mode keeps white RGB");
+        assertEquals(255, shadowConsumer.maxRed, "SHADOW mode keeps white RGB");
     }
 }

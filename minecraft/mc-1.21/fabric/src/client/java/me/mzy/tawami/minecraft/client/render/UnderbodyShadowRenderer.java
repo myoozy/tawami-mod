@@ -296,8 +296,13 @@ public final class UnderbodyShadowRenderer {
 
     static void emitDecalVertex(VertexConsumer buffer, Matrix4f matrix, float x, float y, float z,
                                 float u, float v, float alpha, Direction face) {
+        emitDecalVertex(buffer, matrix, x, y, z, u, v, 1.0f, 1.0f, 1.0f, alpha, face);
+    }
+
+    static void emitDecalVertex(VertexConsumer buffer, Matrix4f matrix, float x, float y, float z,
+                                float u, float v, float r, float g, float b, float alpha, Direction face) {
         buffer.vertex(matrix, x, y, z)
-                .color(1.0f, 1.0f, 1.0f, alpha)
+                .color(r, g, b, alpha)
                 .texture(u, v)
                 .overlay(OverlayTexture.DEFAULT_UV)
                 .light(LightmapTextureManager.MAX_LIGHT_COORDINATE)

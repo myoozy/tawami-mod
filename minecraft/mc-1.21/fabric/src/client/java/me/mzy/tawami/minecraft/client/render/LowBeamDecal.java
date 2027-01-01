@@ -46,12 +46,23 @@ import static me.mzy.tawami.minecraft.client.render.LowBeamSurfaceCache.FACE_SIG
 public final class LowBeamDecal {
     public static final LowBeamDecal INSTANCE = new LowBeamDecal();
 
+    public enum BlendMode {
+        /** Additive fullbright via {@link RenderLayer#getEyes}: RGB carries beam + falloff, border is black. */
+        EYES,
+        /** Legacy alpha-blended shadow layer via {@link RenderLayer#getEntityShadow} for A/B comparison. */
+        SHADOW
+    }
+
     private static final double MAX_RENDER_DISTANCE = 48.0;
     private static final double MAX_RENDER_DISTANCE_SQ = MAX_RENDER_DISTANCE * MAX_RENDER_DISTANCE;
     private static final double FADE_START_DISTANCE = 32.0;
-    private static final float SURFACE_BIAS = 0.006f;
+    private static final float SHADOW_SURFACE_BIAS = 0.006f;
+    /** Eyes layer lacks VIEW_OFFSET_Z_LAYERING, so use a slightly wider normal bias to prevent Z-fighting. */
+    private static final float EYES_SURFACE_BIAS = 0.01f;
 
-    private static final Identifier COOKIE = Identifier.of(Tawami.MOD_ID, "dynamic/low_beam");
+    private static final Identifier COOKIE_EYES = Identifier.of(Tawami.MOD_ID, "dynamic/low_beam_eyes");
+    private static final Identifier COOKIE_SHADOW = Identifier.of(Tawami.MOD_ID, "dynamic/low_beam");
+    private static volatile BlendMode blendMode = BlendMode.EYES;
 
     private static final class VehicleBeamState {
         final LowBeamFrame frame = new LowBeamFrame();
@@ -69,6 +80,14 @@ public final class LowBeamDecal {
     private long nanos;
 
     private LowBeamDecal() {
+    }
+
+    public static void setBlendMode(BlendMode mode) {
+        blendMode = mode != null ? mode : BlendMode.EYES;
+    }
+
+    public static BlendMode getBlendMode() {
+        return blendMode;
     }
 
     public static void register() {
@@ -185,13 +204,17 @@ public final class LowBeamDecal {
         float originOffX = (float) (origin.x - cache.baseX);
         float originOffY = (float) (origin.y - cache.baseY);
         float originOffZ = (float) (origin.z - cache.baseZ);
+        BlendMode mode = blendMode;
         quads += projectCachedFaces(cache, f, originOffX, originOffY, originOffZ, matrix,
-                () -> consumers.getBuffer(RenderLayer.getEntityShadow(COOKIE)), fade);
+                () -> consumers.getBuffer(mode == BlendMode.EYES
+                        ? RenderLayer.getEyes(COOKIE_EYES)
+                        : RenderLayer.getEntityShadow(COOKIE_SHADOW)),
+                fade, mode);
 
         nanos += System.nanoTime() - start;
         if (++samples == 600) {
-            Tawami.LOGGER.info("Low beam CPU per vehicle (600 draws): {} us, cache hit {}%, {} scanned blocks/frame, {} quads",
-                    nanos / 600000, (cacheHits * 100) / samples, scannedBlocks / samples, quads / samples);
+            Tawami.LOGGER.info("Low beam CPU per vehicle (600 draws, {}): {} us, cache hit {}%, {} scanned blocks/frame, {} quads",
+                    mode, nanos / 600000, (cacheHits * 100) / samples, scannedBlocks / samples, quads / samples);
             samples = cacheHits = scannedBlocks = quads = 0;
             nanos = 0;
         }
@@ -200,6 +223,13 @@ public final class LowBeamDecal {
     int projectCachedFaces(LowBeamSurfaceCache cache, LowBeamFrame f,
                            float originOffX, float originOffY, float originOffZ,
                            Matrix4f matrix, Supplier<VertexConsumer> bufferSupplier, float fade) {
+        return projectCachedFaces(cache, f, originOffX, originOffY, originOffZ, matrix, bufferSupplier, fade, blendMode);
+    }
+
+    int projectCachedFaces(LowBeamSurfaceCache cache, LowBeamFrame f,
+                           float originOffX, float originOffY, float originOffZ,
+                           Matrix4f matrix, Supplier<VertexConsumer> bufferSupplier, float fade,
+                           BlendMode mode) {
         int faceCount = cache.count;
         if (faceCount == 0) {
             return 0;
@@ -220,6 +250,8 @@ public final class LowBeamDecal {
 
         VertexConsumer buffer = null;
         int emitted = 0;
+        boolean additive = mode == BlendMode.EYES;
+        float surfaceBias = additive ? EYES_SURFACE_BIAS : SHADOW_SURFACE_BIAS;
 
         for (int idx = 0; idx < faceCount; idx++) {
             int fi = faceBits[idx] & FACE_MASK;
@@ -247,7 +279,7 @@ public final class LowBeamDecal {
                 continue;
             }
 
-            float biasedPlane = planeVal + sign * SURFACE_BIAS;
+            float biasedPlane = planeVal + sign * surfaceBias;
             boolean anyUIn0 = false, anyUIn1 = false;
             boolean anyVIn0 = false, anyVIn1 = false;
             boolean anyDepthVisible = false;
@@ -287,8 +319,17 @@ public final class LowBeamDecal {
                 buffer = bufferSupplier.get();
             }
             Direction face = FACES[fi];
-            for (int i = 0; i < 4; i++) {
-                UnderbodyShadowRenderer.emitDecalVertex(buffer, matrix, qx[i], qy[i], qz[i], qu[i], qv[i], qa[i], face);
+            if (additive) {
+                for (int i = 0; i < 4; i++) {
+                    float c = qa[i];
+                    UnderbodyShadowRenderer.emitDecalVertex(buffer, matrix, qx[i], qy[i], qz[i], qu[i], qv[i],
+                            c, c, c, c, face);
+                }
+            } else {
+                for (int i = 0; i < 4; i++) {
+                    UnderbodyShadowRenderer.emitDecalVertex(buffer, matrix, qx[i], qy[i], qz[i], qu[i], qv[i],
+                            qa[i], face);
+                }
             }
             emitted++;
         }
@@ -316,22 +357,54 @@ public final class LowBeamDecal {
         );
     }
 
+    static double cookiePattern(int x, int y, int size) {
+        if (x <= 0 || x >= size - 1 || y <= 0 || y >= size - 1) {
+            return 0.0;
+        }
+        double h = 2.0 * x / (size - 1) - 1.0;
+        double v = 2.0 * y / (size - 1) - 1.0;
+        // Soft horizontal cutoff just below the horizon, broad foreground spill.
+        double cutoff = MathHelper.clamp((v + 0.16) * 12.0, 0.0, 1.0);
+        double lobe = (1.0 - h * h) * (1.0 - v * v);
+        return MathHelper.clamp(cutoff * lobe * (1.0 - h * h), 0.0, 1.0);
+    }
+
+    /** Additive cookie texel (ABGR): premultiplied warm-white RGB with guaranteed black border. */
+    static int eyesCookieAbgr(int x, int y, int size) {
+        double intensity = cookiePattern(x, y, size);
+        if (intensity <= 0.0) {
+            return 0;
+        }
+        // Warm halogen tint (R=0xff, G=0xee, B=0xcc) scaled into RGB for GL_ONE, GL_ONE blending.
+        int r = (int) (255.0 * intensity);
+        int g = (int) (238.0 * intensity);
+        int b = (int) (204.0 * intensity);
+        int a = (int) (255.0 * intensity);
+        return (a << 24) | (b << 16) | (g << 8) | r;
+    }
+
+    /** Legacy entity-shadow cookie texel (ABGR): unpremultiplied RGB + pattern in alpha. */
+    static int shadowCookieAbgr(int x, int y, int size) {
+        int alpha = (int) (255.0 * cookiePattern(x, y, size));
+        return (alpha << 24) | 0x00cceeff;
+    }
+
     private void createCookie() {
         int size = 128;
-        var texture = new NativeImageBackedTexture(size, size, false);
-        var image = texture.getImage();
+        var eyesTex = new NativeImageBackedTexture(size, size, false);
+        var shadowTex = new NativeImageBackedTexture(size, size, false);
+        var eyesImg = eyesTex.getImage();
+        var shadowImg = shadowTex.getImage();
         for (int y = 0; y < size; y++) {
             for (int x = 0; x < size; x++) {
-                double h = 2.0*x/(size-1)-1, v = 2.0*y/(size-1)-1;
-                // Soft horizontal cutoff just below the horizon, broad foreground spill.
-                double cutoff = MathHelper.clamp((v+.16)*12, 0, 1);
-                double lobe = (1-h*h) * (1-v*v);
-                int alpha = (int)(255 * cutoff * lobe * (1-h*h));
-                image.setColor(x, y, alpha << 24 | 0x00cceeff);
+                eyesImg.setColor(x, y, eyesCookieAbgr(x, y, size));
+                shadowImg.setColor(x, y, shadowCookieAbgr(x, y, size));
             }
         }
-        UnderbodyShadowTexturePool.registerDecal(COOKIE, texture);
-        texture.upload();
+        UnderbodyShadowTexturePool.registerDecal(COOKIE_EYES, eyesTex);
+        eyesTex.upload();
+        UnderbodyShadowTexturePool.registerDecal(COOKIE_SHADOW, shadowTex);
+        shadowTex.upload();
         ready = true;
     }
 }
