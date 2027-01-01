@@ -53,6 +53,7 @@ final class CandidateTaskRunner {
                            boolean singleVehicleSerial,
                            boolean detailedTimings) {
         long started = detailedTimings ? System.nanoTime() : 0L;
+        collisionManager.edges.generate(targetVehicles);
         if (singleVehicleSerial && targetVehicles.size() == 1) {
             SoftBodyVehicle vehicle = targetVehicles.get(0);
             CollisionPipeline.clearCandidateStats(vehicle);

@@ -109,6 +109,7 @@ final class CollisionChunkIndex {
         splitTriangles(collidableTriangles, oversizedTriangleCount, collidableTriangles.length, meshlets);
         meshlets = refineLeavesByAtomicIsland(meshlets, true);
         triangleMembers = flatten(meshlets);
+        edgeIndex = null;
         triangleMeshletStart = starts(meshlets);
         regroupableMeshletCount = countMultiMemberLeaves(meshlets);
         refreshSuperIslandTags();
@@ -277,6 +278,7 @@ final class CollisionChunkIndex {
             }
         }
         allMeshletsMinX = totalMeshletMinX; allMeshletsMinY = totalMeshletMinY; allMeshletsMinZ = totalMeshletMinZ;
+        if (edgeIndex != null) edgeIndex.dirty = true;
         allMeshletsMaxX = totalMeshletMaxX; allMeshletsMaxY = totalMeshletMaxY; allMeshletsMaxZ = totalMeshletMaxZ;
         refitMeshletBoundsNanos = detailedTimings ? System.nanoTime() - stageStarted : 0L;
     }
@@ -900,6 +902,120 @@ final class CollisionChunkIndex {
             }
         }
         return result;
+    }
+
+    private EdgeIndex edgeIndex;
+
+    boolean surfaceOverlap(CollisionChunkIndex other) {
+        return overlaps(allMeshletsMinX, allMeshletsMinY, allMeshletsMinZ,
+                allMeshletsMaxX, allMeshletsMaxY, allMeshletsMaxZ,
+                other.allMeshletsMinX, other.allMeshletsMinY, other.allMeshletsMinZ,
+                other.allMeshletsMaxX, other.allMeshletsMaxY, other.allMeshletsMaxZ);
+    }
+
+    // Built only for overlapping vehicles. Reuse swept node bounds and meshlet membership.
+    private final class EdgeIndex {
+        final long[] keys = new long[triangleMeshletCount()];
+        final double[] prefix = new double[keys.length];
+        final int[] a = new int[3 * triangleMembers.length];
+        final int[] b = new int[a.length];
+        final int[] prior = new int[a.length];
+        final int[] members = new int[a.length];
+        final int[] start = new int[keys.length + 1];
+        boolean dirty = true;
+
+        EdgeIndex() {
+            Map<Long, Integer> last = new java.util.HashMap<>();
+            TriangleContainer t = vehicle.triangles;
+            for (int i = 0; i < triangleMembers.length; i++) {
+                int f = triangleMembers[i];
+                register(last, 3 * i, t.node1[f], t.node2[f]);
+                register(last, 3 * i + 1, t.node2[f], t.node3[f]);
+                register(last, 3 * i + 2, t.node3[f], t.node1[f]);
+            }
+        }
+
+        void register(Map<Long, Integer> last, int e, int u, int v) {
+            a[e] = Math.min(u, v);
+            b[e] = Math.max(u, v);
+            Integer p = last.put(((long) a[e] << 32) | b[e], e);
+            prior[e] = p == null ? -1 : p;
+        }
+
+        void refit() {
+            if (!dirty) return;
+            int n = 0;
+            for (int m = 0; m < keys.length; m++) {
+                keys[m] = sortKey(meshletMinX[m], m);
+                for (int e = 3 * triangleMeshletStart[m]; e < 3 * triangleMeshletStart[m + 1]; e++) {
+                    if (!active(e)) continue;
+                    int p = prior[e];
+                    while (p >= 0 && !active(p)) p = prior[p];
+                    if (p < 0) members[n++] = e;
+                }
+                start[m + 1] = n;
+            }
+            Arrays.sort(keys);
+            double max = Double.NEGATIVE_INFINITY;
+            for (int i = 0; i < keys.length; i++) {
+                max = Math.max(max, meshletMaxX[(int) keys[i]]);
+                prefix[i] = max;
+            }
+            dirty = false;
+        }
+
+        boolean active(int e) {
+            return triangleMinX[triangleMembers[e / 3]] != Double.POSITIVE_INFINITY;
+        }
+    }
+
+    private EdgeIndex edges() {
+        if (edgeIndex == null) edgeIndex = new EdgeIndex();
+        edgeIndex.refit();
+        return edgeIndex;
+    }
+
+    // A null output is an early-exit island connectivity query.
+    boolean appendEdges(CollisionChunkIndex other, EdgeContacts out) {
+        if (!surfaceOverlap(other)) return false;
+        EdgeIndex left = edges(), right = other.edges();
+        for (int m = 0; m < left.keys.length; m++) {
+            if (left.start[m] == left.start[m + 1]) continue;
+            int first = firstPrefixCandidate(right.prefix, 0, right.keys.length, meshletMinX[m]);
+            long limit = sortableLimit(meshletMaxX[m]);
+            for (int k = first; k < right.keys.length && right.keys[k] <= limit; k++) {
+                int j = (int) right.keys[k];
+                if (!overlaps(meshletMinX[m], meshletMinY[m], meshletMinZ[m],
+                        meshletMaxX[m], meshletMaxY[m], meshletMaxZ[m],
+                        other.meshletMinX[j], other.meshletMinY[j], other.meshletMinZ[j],
+                        other.meshletMaxX[j], other.meshletMaxY[j], other.meshletMaxZ[j])) continue;
+                if (out == null) return true;
+                for (int i = left.start[m]; i < left.start[m + 1]; i++) {
+                    int e = left.members[i], a = left.a[e], b = left.b[e];
+                    double r = CollisionPipeline.SOFT_CONTACT_THICKNESS;
+                    double x = Math.min(nodeMinX[a], nodeMinX[b]) - r;
+                    double y = Math.min(nodeMinY[a], nodeMinY[b]) - r;
+                    double z = Math.min(nodeMinZ[a], nodeMinZ[b]) - r;
+                    double X = Math.max(nodeMaxX[a], nodeMaxX[b]) + r;
+                    double Y = Math.max(nodeMaxY[a], nodeMaxY[b]) + r;
+                    double Z = Math.max(nodeMaxZ[a], nodeMaxZ[b]) + r;
+                    for (int l = right.start[j]; l < right.start[j + 1]; l++) {
+                        int f = right.members[l], c = right.a[f], d = right.b[f];
+                        if (overlaps(x, y, z, X, Y, Z,
+                                Math.min(other.nodeMinX[c], other.nodeMinX[d]),
+                                Math.min(other.nodeMinY[c], other.nodeMinY[d]),
+                                Math.min(other.nodeMinZ[c], other.nodeMinZ[d]),
+                                Math.max(other.nodeMaxX[c], other.nodeMaxX[d]),
+                                Math.max(other.nodeMaxY[c], other.nodeMaxY[d]),
+                                Math.max(other.nodeMaxZ[c], other.nodeMaxZ[d]))) {
+                            out.add(vehicle, a, b, triangleMembers[e / 3],
+                                    other.vehicle, c, d, other.triangleMembers[f / 3]);
+                        }
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private static long sortKey(double value, int original) {

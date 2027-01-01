@@ -48,7 +48,10 @@ public class SoftBodyCollisionManager {
         Arrays.fill(contactThickness, CollisionPipeline.SOFT_CONTACT_THICKNESS);
     }
 
+    final EdgeContacts edges = new EdgeContacts();
+
     public void clearContacts() {
+        edges.clear();
         contactCount.set(0);
     }
 

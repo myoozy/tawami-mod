@@ -166,7 +166,8 @@ final class VehicleIslandStepper {
             for (int j = i + 1; j < n; j++) {
                 if (dsuFind(i) == dsuFind(j)) continue;
                 CollisionChunkIndex cj = activeVehicles.get(j).collisionChunks;
-                if (ci.hasAnyChunkOverlap(cj) || cj.hasAnyChunkOverlap(ci)) {
+                if (ci.hasAnyChunkOverlap(cj) || cj.hasAnyChunkOverlap(ci)
+                        || (EdgeContacts.ENABLED && ci.appendEdges(cj, null))) {
                     dsuUnion(i, j);
                 }
             }
@@ -240,7 +241,7 @@ final class VehicleIslandStepper {
                 if (detailedTimings) ws.blockInternalNs += System.nanoTime() - tInt;
             }
 
-            ws.narrowChecks += ws.collisionManager.contactCount.get();
+            ws.narrowChecks += ws.collisionManager.contactCount.get() + ws.collisionManager.edges.count;
             ws.collisionManager.sweptResolvedCount.set(0);
             long tSoft = detailedTimings ? System.nanoTime() : 0L;
             long narrowStats = ws.collisionPipeline.solveSoftBodyContacts(ws.vehicles, subDt);

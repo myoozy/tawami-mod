@@ -147,7 +147,9 @@ public final class CollisionPipeline {
             bufferedVelocityHook.adjust(collisionManager, contactResults, count);
         }
         for (SoftBodyVehicle vehicle : activeVehicles) vehicle.nodes.applyCollisionDeltas();
-        return stats;
+        int edgeResponses = collisionManager.edges.solve();
+        if (observeInterVehicleResponses) observedInterVehicleResponses += edgeResponses;
+        return stats + ((long) edgeResponses << NARROW_STAT_BITS) + collisionManager.edges.count;
     }
 
     private long detectContactRange(int start, int end, float dt) {
