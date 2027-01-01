@@ -18,11 +18,11 @@ import java.util.Locale;
  */
 final class VehicleLightClusterer {
     static final int MAX_ACTIVE_LIGHTS = 32;
-    static final int MAX_CLUSTERS = 12;
+    static final int MAX_CLUSTERS = 8;
     static final int MAX_MEMBERS_PER_CLUSTER = 8;
-    /** Merge bulbs in the same lamp housing (<= 0.55 m), keeping left & right headlights as distinct cones. */
-    static final float CLUSTER_MAX_DIST_SQ = 0.55f * 0.55f;
-    /** cos(18 deg): co-directional bulbs in the same housing merge; angled/bent lamps split automatically. */
+    /** Merge nearby co-directional lamps (<= 2.8 m) into one solver cone; individual cones are baked into the cookie. */
+    static final float CLUSTER_MAX_DIST_SQ = 2.8f * 2.8f;
+    /** cos(18 deg): co-directional lamps merge; side/rear/bent lamps split automatically. */
     static final float CLUSTER_MIN_COS = 0.9510565f;
 
     @FunctionalInterface
@@ -207,11 +207,18 @@ final class VehicleLightClusterer {
             float widthTan = MathHelper.clamp((float) Math.tan(halfRad), 0.30f, 0.95f);
             float heightTan;
             switch (role) {
-                case LOW_BEAM -> heightTan = Math.min(widthTan * 0.52f, 0.34f);
-                case HIGH_BEAM -> heightTan = Math.min(widthTan * 0.72f, 0.52f);
+                case LOW_BEAM -> {
+                    // Focused horizontal cone (~32-38 deg) with deep vertical reach so near-bumper ground shows two separated cones.
+                    widthTan = MathHelper.clamp(widthTan * 0.48f, 0.25f, 0.34f);
+                    heightTan = 0.48f;
+                }
+                case HIGH_BEAM -> {
+                    widthTan = MathHelper.clamp(widthTan * 0.46f, 0.24f, 0.34f);
+                    heightTan = 0.50f;
+                }
                 case FOG -> {
-                    widthTan = Math.min(1.05f, widthTan * 1.15f);
-                    heightTan = Math.min(widthTan * 0.42f, 0.30f);
+                    widthTan = MathHelper.clamp(widthTan * 0.85f, 0.42f, 0.72f);
+                    heightTan = Math.min(widthTan * 0.45f, 0.30f);
                 }
                 default -> {
                     // Soft wide vertical spread for short-range taillights/brakes/signals.
@@ -221,9 +228,9 @@ final class VehicleLightClusterer {
             }
 
             float roleGain = switch (role) {
-                case HIGH_BEAM -> 1.35f;
-                case LOW_BEAM -> 0.82f;
-                case FOG -> 0.78f;
+                case HIGH_BEAM -> 1.15f;
+                case LOW_BEAM -> 0.72f;
+                case FOG -> 0.65f;
                 case AUX_SIGNAL -> 0.55f;
             };
 
@@ -307,8 +314,10 @@ final class VehicleLightClusterer {
         f.forward.cross(f.side, f.up).normalize();
 
         f.range = maxRange;
-        cluster.refDist = Math.min(maxRange * 0.45f, 7.0f);
-        float maxW = 0.30f, maxH = 0.24f;
+        // Use a near-field reference distance (3.0 m) when sizing the cluster cone envelope
+        // so widely spaced left/right lamps are never clipped near the bumper.
+        cluster.refDist = Math.min(maxRange * 0.35f, 3.0f);
+        float maxW = 0.34f, maxH = 0.26f;
         long sig = 0x9E3779B97F4A7C15L ^ n;
 
         for (int i = 0; i < n; i++) {
@@ -335,6 +344,10 @@ final class VehicleLightClusterer {
         }
 
         f.width = Math.min(1.15f, maxW);
+        // Ensure multi-lamp main beams reach steep enough downward angles to show separated left/right cones right in front of the bumper.
+        if (n >= 2 && cluster.castShadows && maxH < 0.48f) {
+            maxH = 0.48f;
+        }
         f.height = Math.min(0.85f, maxH);
         cluster.signature = mixHash(sig, Math.round(f.width * 20f) | (Math.round(f.height * 20f) << 8));
     }
@@ -375,11 +388,20 @@ final class VehicleLightClusterer {
         }
 
         double invSpan = 2.0 / (size - 1);
+        double assumedLampHeight = 0.75;
+        double farFallbackDist = Math.max(4.0, f.range * 0.65);
         for (int y = 0; y < size; y++) {
             int row = y * size;
             boolean yBorder = (y == 0 || y == size - 1);
-            double vNorm = y * invSpan - 1.0; // -1 top, +1 bottom
-            double pyUp = -vNorm * cHeight * refDist;
+            double vNorm = y * invSpan - 1.0; // -1 top (far/sky), +1 bottom (close to bumper)
+            double rayUp = -vNorm * cHeight;
+            // Per-row ground-intersection distance preserves true left/right parallax:
+            // near the bumper (bottom rows) lamps separate into distinct cones; farther out they overlap and brighten.
+            double dropPerMeter = -(f.forward.y + rayUp * f.up.y);
+            double rowDist = dropPerMeter > 0.04
+                    ? MathHelper.clamp(assumedLampHeight / dropPerMeter, 1.35, f.range)
+                    : farFallbackDist;
+            double pyUp = rayUp * rowDist;
             double edgeFadeY = yBorder ? 0.0 : MathHelper.clamp((1.0 - Math.abs(vNorm)) * 12.0, 0.0, 1.0);
 
             for (int x = 0; x < size; x++) {
@@ -389,13 +411,13 @@ final class VehicleLightClusterer {
                     continue;
                 }
                 double hNorm = x * invSpan - 1.0;
-                double pxSide = hNorm * cWidth * refDist;
+                double pxSide = hNorm * cWidth * rowDist;
                 double edgeFade = edgeFadeY * MathHelper.clamp((1.0 - Math.abs(hNorm)) * 12.0, 0.0, 1.0);
 
                 double sumR = 0.0, sumG = 0.0, sumB = 0.0;
                 for (int i = 0; i < n; i++) {
                     ActiveLight m = cluster.members[i];
-                    double df = refDist - mOffF[i];
+                    double df = rowDist - mOffF[i];
                     double ds = pxSide - mOffS[i];
                     double du = pyUp - mOffU[i];
                     double dm = df * mFwdF[i] + ds * mFwdS[i] + du * mFwdU[i];
@@ -414,10 +436,10 @@ final class VehicleLightClusterer {
                     sumB += lobe * m.b;
                 }
 
-                // Soft Reinhard-like compression preserves dual-hotspot peaks without flat clipping.
-                double rOut = 1.0 - Math.exp(-1.25 * sumR);
-                double gOut = 1.0 - Math.exp(-1.25 * sumG);
-                double bOut = 1.0 - Math.exp(-1.25 * sumB);
+                // Gentle shoulder preserves true additive brightening where two cones overlap.
+                double rOut = sumR / (1.0 + 0.18 * sumR);
+                double gOut = sumG / (1.0 + 0.18 * sumG);
+                double bOut = sumB / (1.0 + 0.18 * sumB);
                 int r8 = MathHelper.clamp((int) (rOut * 255.0 + 0.5), 0, 255);
                 int g8 = MathHelper.clamp((int) (gOut * 255.0 + 0.5), 0, 255);
                 int b8 = MathHelper.clamp((int) (bOut * 255.0 + 0.5), 0, 255);
@@ -479,13 +501,12 @@ final class VehicleLightClusterer {
                 double step = -0.06 - 0.09 * MathHelper.clamp((mh - 0.05) * 4.0, 0.0, 1.0);
                 double cutoff = MathHelper.clamp((mv - step) * 14.0, 0.0, 1.0);
                 if (cutoff <= 0.0) yield 0.0;
-                // Intense down-road hotspot tucked just below the cutoff line.
+                // Distinct per-lamp beam body with crisp outer edge so overlapping dual beams show clear V-overlap.
+                double hEdge = MathHelper.clamp((1.0 - Math.abs(mh)) * 4.0, 0.0, 1.0);
                 double dyHot = mv - (step + 0.14);
-                double hotspot = Math.exp(-(mh * mh / 0.16 + dyHot * dyHot / 0.055));
-                // Broad, gentler foreground road carpet below the hotspot.
-                double dyNear = mv - 0.42;
-                double carpet = Math.exp(-(mh * mh / 0.58 + dyNear * dyNear / 0.36));
-                yield cutoff * (0.72 * hotspot + 0.38 * carpet) * Math.sqrt(window);
+                double hotspot = Math.exp(-(mh * mh / 0.18 + dyHot * dyHot / 0.07));
+                double beamBody = hEdge * hEdge * (0.48 + 0.52 * (1.0 - mh * mh)) * Math.sqrt(1.0 - mv * mv);
+                yield cutoff * (0.62 * hotspot + 0.45 * beamBody);
             }
             case HIGH_BEAM -> {
                 // Punchy central driving-beam core + broad unclipped halo for distant illumination.

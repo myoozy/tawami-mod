@@ -43,18 +43,13 @@ class VehicleLightClustererTest {
     }
 
     @Test
-    void sameHousingBulbsMergeWhileLeftAndRightHeadlightsStayDistinctCones() {
+    void dualHeadlightsMergeIntoOneSolverConeWithParallaxSeparatedDualBeamsInCookie() {
         SoftBodyVehicle v = createSyntheticVehicle();
-        // Left headlight housing at x = +0.75 (ex = -X, so baseTransX = -0.75): lowbeam + fog stacked within 0.25 m
+        // Left lowbeam at x = +0.75 (ex = -X -> baseTransX = -0.75), right lowbeam at x = -0.75
         v.lights.register(false, "lowbeam", "headlight_L", 0, 1, 2,
                 3f, 0f, 0f, 0f, 0f, 0f, false,
                 -0.75f, 0f, 0f, true, 0f, 0f, 0f, false,
                 1.0f, 0.93f, 0.80f, 35f, 0.8f, 25f, 65f, true, null);
-        v.lights.register(false, "fog", "headlight_L", 0, 1, 2,
-                5f, 0f, 0f, 0f, 0f, 0f, false,
-                -0.75f, 0f, -0.25f, true, 0f, 0f, 0f, false,
-                1.0f, 0.88f, 0.55f, 24f, 0.7f, 20f, 75f, true, null);
-        // Right headlight housing: 1.5 m across -> stays its own distinct cone!
         v.lights.register(false, "lowbeam", "headlight_R", 3, 4, 5,
                 3f, 0f, 0f, 0f, 0f, 0f, false,
                 0f, 0f, 0f, false, 0f, 0f, 0f, false,
@@ -65,34 +60,48 @@ class VehicleLightClustererTest {
         // Headlamps off -> 0 active clusters
         assertEquals(0, clusterer.evaluateAndCluster(v, samplerFor(v)));
 
-        // Turn on lowbeam + fog -> 2 distinct headlight clusters (left has 2 stacked bulbs, right has 1)
+        // Turn on lowbeam -> BOTH merge into 1 solver cluster with 2 members
         v.lamps.press(LampCircuit.Control.HEADLAMPS);
-        v.lamps.press(LampCircuit.Control.FOG);
-        assertEquals(2, clusterer.evaluateAndCluster(v, samplerFor(v)));
-        VehicleLightClusterer.Cluster left = clusterer.cluster(0);
-        assertEquals(2, left.memberCount);
-        assertEquals(1, clusterer.cluster(1).memberCount);
-        assertTrue(left.castShadows);
-        long stackedSignature = left.signature;
+        assertEquals(1, clusterer.evaluateAndCluster(v, samplerFor(v)));
+        VehicleLightClusterer.Cluster dual = clusterer.cluster(0);
+        assertEquals(2, dual.memberCount);
+        assertTrue(dual.castShadows);
+        long dualSignature = dual.signature;
 
-        // Bake stacked cookie: border must be strictly black and interior must be lit
+        // Bake stacked parallax cookie: border must be strictly black
         int size = 128;
         int[] eyes = new int[size * size];
         int[] shadow = new int[size * size];
-        VehicleLightClusterer.bakeClusterCookie(left, size, eyes, shadow);
+        VehicleLightClusterer.bakeClusterCookie(dual, size, eyes, shadow);
         for (int i = 0; i < size; i++) {
             assertEquals(0, eyes[i], "Top border must be black");
             assertEquals(0, eyes[(size - 1) * size + i], "Bottom border must be black");
             assertEquals(0, eyes[i * size], "Left border must be black");
             assertEquals(0, eyes[i * size + (size - 1)], "Right border must be black");
         }
-        int centerEnergy = regionRedSum(eyes, size, 32, 96, 48, 112);
-        assertTrue(centerEnergy > 10000, "Stacked housing cookie should be bright: " + centerEnergy);
+        // Near-bumper rows (bottom of cookie): left & right beams separate with a darker center grille gap!
+        int nearLeft = regionRedSum(eyes, size, 24, 48, 96, 118);
+        int nearCenter = regionRedSum(eyes, size, 56, 72, 96, 118);
+        int nearRight = regionRedSum(eyes, size, 80, 104, 96, 118);
+        double avgSide = 0.5 * (nearLeft + nearRight) / (24.0 * 22.0);
+        double avgCenter = nearCenter / (16.0 * 22.0);
+        assertTrue(avgSide > avgCenter * 1.25,
+                "Near-bumper cookie should show two separated left/right beams with darker center gap: side="
+                        + avgSide + " center=" + avgCenter);
 
-        // Break the left headlight via deformGroup -> only right headlight remains
+        // Mid-road rows: overlapping center is brighter than a single lamp!
+        int midDualCenter = regionRedSum(eyes, size, 52, 76, 62, 78);
+
+        // Break the left headlight via deformGroup -> 1 surviving lamp with new signature & lower center overlap
         v.triggerDeformGroup("headlight_L");
         assertEquals(1, clusterer.evaluateAndCluster(v, samplerFor(v)));
-        assertNotEquals(stackedSignature, clusterer.cluster(0).signature);
+        assertNotEquals(dualSignature, clusterer.cluster(0).signature);
+        int[] singleEyes = new int[size * size];
+        VehicleLightClusterer.bakeClusterCookie(clusterer.cluster(0), size, singleEyes, null);
+        int midSingleCenter = regionRedSum(singleEyes, size, 52, 76, 62, 78);
+        assertTrue(midDualCenter > midSingleCenter * 1.3,
+                "Overlapping dual beams must brighten the center zone: dual=" + midDualCenter
+                        + " single=" + midSingleCenter);
     }
 
     @Test
