@@ -14,6 +14,7 @@ import me.mzy.tawami.minecraft.client.debug.PhysicsTraceController;
 import me.mzy.tawami.minecraft.client.physics.ClientPhysicsLoop;
 import me.mzy.tawami.minecraft.client.render.BeamDebugRenderer;
 import me.mzy.tawami.minecraft.client.render.LatchDebugRenderer;
+import me.mzy.tawami.minecraft.client.render.LowBeamDecal;
 import me.mzy.tawami.minecraft.client.render.PhysicsVehicleRenderer;
 import me.mzy.tawami.minecraft.client.render.VehicleTextureUploader;
 import me.mzy.tawami.minecraft.client.ui.VehicleThumbnailCache;
@@ -100,5 +101,6 @@ public class TawamiClient implements ClientModInitializer {
 		ClientVehicleHudRenderer.register();
 		BeamDebugRenderer.register();
 		LatchDebugRenderer.register();
+		LowBeamDecal.register();
 	}
 }

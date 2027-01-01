@@ -50,11 +50,9 @@ Already mixed several features? Keep your original branch. Start a fresh branch 
 
 ## Sources and assets
 
-For new compatibility rules, model changes or external inputs, add a short
-[provenance note](SOURCE_PROVENANCE.md). Name the behavior, actual inputs,
-supporting links or tests and any uncertainty. For a pure move, the previous
-path or commit in the PR description suffices. No private audit access is
-needed. See [model assumptions](docs/MODELS.md) and [dependency notices](THIRD_PARTY_NOTICES.md).
+If sources, attribution or uncertainty change, update the relevant
+[unreleased note](docs/provenance/unreleased.md) in 1–3 sentences with the actual
+inputs and gaps. Routine fixes, tuning and refactors need no provenance entry.
 
 Read [Source provenance](SOURCE_PROVENANCE.md) and [repository instructions](AGENTS.md). Use original implementations, public documentation and black-box observations. Do not consult BeamNG implementation code or retired source-derived adaptations, including through AI tools. Identify external references and licenses for any reused code. Preserve notices. Keep third-party vehicle assets, caches and private data out of commits and issue attachments.
 
@@ -82,9 +80,7 @@ Maintainer review time is limited. PRs that bundle too many changes, touch core 
 
 ## 中文指南
 
-新增兼容规则、修改物理模型或引入外部资料时，请在[来源记录](SOURCE_PROVENANCE.md)简述涉及的行为、实际依据、可核对的链接或测试，以及尚不确定的部分。纯搬移只需在 PR 里注明原路径或提交。无需访问私有审计仓库。模型假设写在[模型文档](docs/MODELS.md)，依赖许可写在[第三方声明](THIRD_PARTY_NOTICES.md)。
-
-感谢你对 Tawami 的兴趣！这是早期实验项目，欢迎随时 fork 自己折腾。如果想把改动合入主仓库，请遵守以下几点：
+仅在来源、归属或不确定性发生变化时，用一到三句话更新[未发布记录](docs/provenance/unreleased.md)中的对应条目，写明实际依据和疑点。日常修复、调参和重构无需另写审计文档。
 
 1. **先聊再写：** 中英文任选。先查已有 Issue 和最新主线。小修复、文档改进可以直接提 PR。新功能或核心改动请先开 Issue，说明遇到的问题、最小改动和验证方法，等维护者确认范围。自己的 fork 随时可以试验。
 2. **一个 PR 只做一件事：** 保持改动小而清晰，不要把多个无关功能打包成一个大 PR。

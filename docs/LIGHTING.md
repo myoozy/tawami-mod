@@ -8,8 +8,14 @@ switches. Controls are local to the driven vehicle.
 ## Data and timing
 
 The selected JBeam parts are merged before GlowMapCompiler binds simpleFunction
-strings and signed numeric weights to LampCircuit signals. Unknown terms contribute
-zero. Scripts, custom electrics and smoothers are not executed. The public
+strings and signed numeric weights to LampCircuit signals. Arithmetic
+`electrics.customValues` rows (top-level or under `components.electrics`) are
+compiled into side-effect-free derived expressions over `electrics.<name>`
+references (`+`, `-`, `*`, `/`, parentheses, and `min`/`max`/`abs`/`clamp`);
+unsupported expressions fall back to `electricsDefault`, and built-in signal
+names cannot be overridden. Unknown terms contribute zero. Arbitrary scripts
+and `smoothers` are not executed; `electricalLoadCoef` is fixed at `1.0` since
+there is no battery or voltage-sag model. The public
 [glow map tables](https://documentation.beamng.com/modding/vehicle/sections/glowmaps/)
 give the boundaries. A sum at or below 0.0001 selects off. At 0.5 or higher
 on_intense takes priority over on. A positive on_max scales the emission

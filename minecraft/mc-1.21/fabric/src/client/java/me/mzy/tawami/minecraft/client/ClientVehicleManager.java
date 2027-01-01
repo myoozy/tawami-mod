@@ -18,6 +18,7 @@ import me.mzy.tawami.simulation.physics.SoftBodyVehicle;
 import me.mzy.tawami.simulation.physics.PropRuntime;
 import me.mzy.tawami.minecraft.client.render.ComputeSkinningPipeline;
 import me.mzy.tawami.minecraft.client.render.FlexbodyGpuStore;
+import me.mzy.tawami.minecraft.client.render.LowBeamDecal;
 import me.mzy.tawami.minecraft.client.render.UnderbodyShadowRenderer;
 import me.mzy.tawami.minecraft.entity.PhysicsVehicleEntity;
 import me.mzy.tawami.simulation.util.Utility;
@@ -541,6 +542,7 @@ public final class ClientVehicleManager {
     private static void clearVehicles() {
         LOAD_FAILURES.clear();
         UnderbodyShadowRenderer.INSTANCE.clear();
+        LowBeamDecal.INSTANCE.clear();
         if (RETAINED_VEHICLES.isEmpty()) {
             TRACKED_VEHICLES.clear();
             return;
