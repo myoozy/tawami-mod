@@ -10,3 +10,10 @@ See the [source overview and versioned records](../../SOURCE_PROVENANCE.md).
   deduplication in `JBeamAssembler`, and idempotent cross-part device
   deduplication in `PowertrainInputAssembler` are original Tawami designs
   covered by synthetic regression tests.
+
+## COLLADA mesh naming
+
+- **Exact-name precedence over cleaned suffixes.** Informed by black-box
+  observations of COLLADA scenes containing both exact and `.NNN`-suffixed
+  sibling nodes; `PureJavaColladaLoader` retains exact-named geometry over
+  later suffixed aliases while keeping raw names addressable.

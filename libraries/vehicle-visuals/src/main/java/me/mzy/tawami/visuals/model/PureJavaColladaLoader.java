@@ -17,8 +17,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Pure-Java streaming COLLADA ({@code .dae}) mesh loader.
@@ -83,6 +85,7 @@ final class PureJavaColladaLoader {
 
         long bakeStart = LoadTiming.start();
         Map<String, DaeMeshLoader.RawGeometry> results = new HashMap<>();
+        Set<String> exactCleanKeys = new HashSet<>();
         VisualScene activeScene = selectVisualScene(doc);
         if (activeScene != null) {
             Matrix4f rootTransform = new Matrix4f().identity();
@@ -90,7 +93,7 @@ final class PureJavaColladaLoader {
                 rootTransform.scale(doc.unitMeter);
             }
             for (SceneNode rootNode : activeScene.nodes) {
-                bakeNodeRecursively(rootNode, doc, namespace, rootTransform, results, 0);
+                bakeNodeRecursively(rootNode, doc, namespace, rootTransform, results, exactCleanKeys, 0);
             }
         }
         LoadTiming.log("    pure-java scene bake", bakeStart);
@@ -487,6 +490,7 @@ final class PureJavaColladaLoader {
             String namespace,
             Matrix4f parentTransform,
             Map<String, DaeMeshLoader.RawGeometry> results,
+            Set<String> exactCleanKeys,
             int recursionDepth
     ) {
         if (node == null || recursionDepth > 64) {
@@ -508,9 +512,15 @@ final class PureJavaColladaLoader {
         if (!node.geometryInstances.isEmpty() && !cleanNodeName.isEmpty()) {
             DaeMeshLoader.RawGeometry baked = bakeNodeGeometries(node.geometryInstances, doc, globalTransform, normalTransform);
             if (baked != null) {
-                results.put(namespace + ":" + cleanNodeName, baked);
-                if (!cleanNodeName.equals(rawNodeName)) {
+                String cleanKey = namespace + ":" + cleanNodeName;
+                if (cleanNodeName.equals(rawNodeName)) {
+                    exactCleanKeys.add(cleanKey);
+                    results.put(cleanKey, baked);
+                } else {
                     results.put(namespace + ":" + rawNodeName, baked);
+                    if (!exactCleanKeys.contains(cleanKey)) {
+                        results.put(cleanKey, baked);
+                    }
                 }
             }
         }
@@ -518,11 +528,11 @@ final class PureJavaColladaLoader {
         for (String refId : node.instanceNodeIds) {
             SceneNode referenced = doc.libraryNodes.get(refId);
             if (referenced != null) {
-                bakeNodeRecursively(referenced, doc, namespace, globalTransform, results, recursionDepth + 1);
+                bakeNodeRecursively(referenced, doc, namespace, globalTransform, results, exactCleanKeys, recursionDepth + 1);
             }
         }
         for (SceneNode child : node.children) {
-            bakeNodeRecursively(child, doc, namespace, globalTransform, results, recursionDepth + 1);
+            bakeNodeRecursively(child, doc, namespace, globalTransform, results, exactCleanKeys, recursionDepth + 1);
         }
     }
 
