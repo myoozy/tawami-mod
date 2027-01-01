@@ -13,3 +13,5 @@ replay_*.log
 __pycache__/
 *.py[cod]
 tmp/
+
+/Play-Tawami.cmd

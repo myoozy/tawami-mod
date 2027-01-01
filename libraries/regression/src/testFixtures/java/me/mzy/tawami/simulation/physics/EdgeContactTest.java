@@ -129,6 +129,63 @@ public class EdgeContactTest {
         assertEquals(0, manager.edges.count);
     }
 
+    @Test void diagonalBoxesRejectEmptyCornersButKeepSweptApproach() {
+        setup(1, 0, 0);
+        for (var v : pair) {
+            var n = v.nodes;
+            for (int i = 0; i < 3; i++) {
+                n.posY[i] = n.prevPosY[i] = n.posX[i] + (v == x ? 0 : 0.1f);
+            }
+        }
+        rebuild();
+        assertTrue(x.collisionChunks.surfaceOverlap(y.collisionChunks));
+        assertEquals(0, manager.edges.count);
+        Arrays.fill(y.nodes.velY, 0, 3, -20f);
+        rebuild();
+        assertTrue(manager.edges.count > 0);
+        Arrays.fill(y.nodes.velY, 0, 3, 0);
+        for (int i = 0; i < 3; i++) y.nodes.prevPosY[i] -= 0.1f;
+        rebuild();
+        assertTrue(manager.edges.count > 0);
+    }
+
+    @Test void nearThicknessContactSurvivesDiagonalProjectionInEveryPlane() {
+        setup(1, 0, 0);
+        float shift = CollisionPipeline.SOFT_CONTACT_THICKNESS * 0.707f;
+        for (int plane = 0; plane < 3; plane++) {
+            for (int sign : new int[]{-1, 1}) {
+                for (var v : pair) {
+                    var n = v.nodes;
+                    float[][] pos = {n.posX, n.posY, n.posZ};
+                    float[][] prev = {n.prevPosX, n.prevPosY, n.prevPosZ};
+                    for (int i = 0; i < 3; i++) {
+                        float l = i == 2 ? 0 : i - 0.5f;
+                        int j = (plane + 1) % 3, k = (plane + 2) % 3;
+                        pos[plane][i] = prev[plane][i] = l + (v == x ? 0 : shift);
+                        pos[j][i] = prev[j][i] = sign * (l - (v == x ? 0 : shift));
+                        pos[k][i] = prev[k][i] = i == 2 ? 1 : 0;
+                    }
+                }
+                rebuild();
+                assertTrue(manager.edges.count > 0);
+            }
+        }
+    }
+
+    @Test void targetSweepIsFilteredPerQueryNotPerRefit() {
+        setup(36, 1.1, 0.01f);
+        y.collisionChunks.refit(0);
+        var probe = new EdgeContactTest();
+        probe.setup(1, 0, 0.01f);
+        for (double offset : new double[]{0, 6, 0}) {
+            probe.x.entityX = offset;
+            probe.x.collisionChunks.refit(0);
+            manager.edges.clear();
+            probe.x.collisionChunks.appendEdges(y.collisionChunks, manager.edges);
+            assertTrue(manager.edges.count > 0);
+        }
+    }
+
     @Test void parallelAndDegenerate() {
         setup(1, 0, 0.01f);
         x.nodes.posX[1] = x.nodes.posX[0];
