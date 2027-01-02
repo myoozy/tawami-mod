@@ -111,6 +111,198 @@ final class VehicleStabilityAllocator {
             anisotropicBeams.dampExpansion[i] = Math.min(
                     anisotropicBeams.dampExpansion[i], ceilings.maxDamping());
         }
+
+        allocateSlideNodes(vehicle, invDt, safetyFraction);
+    }
+
+    /**
+     * Computes each slidenode's radial spring cap from the directional stability
+     * headroom remaining after all beams have been clamped.
+     *
+     * <p>Unlike a scalar {@code degree + slideDegree} divisor, projecting post-limit
+     * beam stiffness onto the plane perpendicular to each rail axis preserves full
+     * radial stiffness for light coilover nodes whose incident beams are mostly
+     * axial, while still bounding slidenodes that share a node with stiff radial
+     * beams or other slidenodes.</p>
+     */
+    private static void allocateSlideNodes(SoftBodyVehicle vehicle, float invDt, float safetyFraction) {
+        SlideNodeContainer slidenodes = vehicle.slidenodes;
+        if (slidenodes.count == 0) return;
+
+        NodeContainer nodes = vehicle.nodes;
+        int nodeCount = nodes.count;
+        float dt = 1.0f / invDt;
+
+        // Accumulate each node's post-limiter 3x3 directional stiffness tensor q * g * g^T.
+        double[] a00 = new double[nodeCount];
+        double[] a01 = new double[nodeCount];
+        double[] a02 = new double[nodeCount];
+        double[] a11 = new double[nodeCount];
+        double[] a12 = new double[nodeCount];
+        double[] a22 = new double[nodeCount];
+
+        accumulateAxialBeams(nodes, vehicle.normalBeams, vehicle.normalBeams.spring,
+                vehicle.normalBeams.damp, invDt, dt, a00, a01, a02, a11, a12, a22);
+        accumulateAxialBeams(nodes, vehicle.supportBeams, vehicle.supportBeams.spring,
+                vehicle.supportBeams.damp, invDt, dt, a00, a01, a02, a11, a12, a22);
+
+        BoundedBeamContainer bounded = vehicle.boundedBeams;
+        for (int i = 0; i < bounded.count; i++) {
+            float k = Math.max(Utility.positive(bounded.spring[i]),
+                    Utility.positive(bounded.limitSpring[i]));
+            float c = Utility.maxPositive(
+                    bounded.damp[i], bounded.limitDamp[i],
+                    bounded.limitDampRebound[i], bounded.dampFast[i],
+                    bounded.dampRebound[i], bounded.dampReboundFast[i]);
+            accumulateAxialBeam(nodes, bounded, i, k, stabilityDamping(nodes, bounded, i, c, invDt, dt),
+                    invDt, a00, a01, a02, a11, a12, a22);
+        }
+
+        AnisotropicBeamContainer aniso = vehicle.anisotropicBeams;
+        for (int i = 0; i < aniso.count; i++) {
+            float k = Math.max(Utility.positive(aniso.spring[i]),
+                    Utility.positive(aniso.springExpansion[i]));
+            float c = Math.max(Utility.positive(aniso.damp[i]),
+                    Utility.positive(aniso.dampExpansion[i]));
+            accumulateAxialBeam(nodes, aniso, i, k, stabilityDamping(nodes, aniso, i, c, invDt, dt),
+                    invDt, a00, a01, a02, a11, a12, a22);
+        }
+
+        // Accumulate squared endpoint weights per node so multiple slidenodes sharing
+        // a node or rail endpoint partition its remaining radial budget.
+        double[] sumW2 = new double[nodeCount];
+        double[] wAAll = new double[slidenodes.count];
+        double[] wBAll = new double[slidenodes.count];
+        double[] uxAll = new double[slidenodes.count];
+        double[] uyAll = new double[slidenodes.count];
+        double[] uzAll = new double[slidenodes.count];
+        boolean[] valid = new boolean[slidenodes.count];
+
+        for (int i = 0; i < slidenodes.count; i++) {
+            int nId = slidenodes.nodeId[i];
+            int aId = slidenodes.railA[i];
+            int bId = slidenodes.railB[i];
+            double abx = nodes.posX[bId] - nodes.posX[aId];
+            double aby = nodes.posY[bId] - nodes.posY[aId];
+            double abz = nodes.posZ[bId] - nodes.posZ[aId];
+            double abSq = abx * abx + aby * aby + abz * abz;
+            if (abSq < KINDA_SMALL_NUMBER) continue;
+            double abLen = Math.sqrt(abSq);
+            double anx = nodes.posX[nId] - nodes.posX[aId];
+            double any = nodes.posY[nId] - nodes.posY[aId];
+            double anz = nodes.posZ[nId] - nodes.posZ[aId];
+            double t = Math.clamp((anx * abx + any * aby + anz * abz) / abSq, 0.0, 1.0);
+            double wA = 1.0 - t;
+            double wB = t;
+
+            valid[i] = true;
+            wAAll[i] = wA;
+            wBAll[i] = wB;
+            uxAll[i] = abx / abLen;
+            uyAll[i] = aby / abLen;
+            uzAll[i] = abz / abLen;
+            sumW2[nId] += 1.0;
+            sumW2[aId] += wA * wA;
+            sumW2[bId] += wB * wB;
+        }
+
+        double budgetScale = 2.0 * invDt * invDt * safetyFraction;
+        for (int i = 0; i < slidenodes.count; i++) {
+            if (!valid[i]) {
+                slidenodes.stabilitySpringCap[i] = Float.POSITIVE_INFINITY;
+                continue;
+            }
+            int nId = slidenodes.nodeId[i];
+            int aId = slidenodes.railA[i];
+            int bId = slidenodes.railB[i];
+            double ux = uxAll[i], uy = uyAll[i], uz = uzAll[i];
+
+            double capN = radialCapAtNode(nId, nodes.mass[nId], budgetScale, sumW2[nId],
+                    ux, uy, uz, a00[nId], a01[nId], a02[nId], a11[nId], a12[nId], a22[nId]);
+            double capA = radialCapAtNode(aId, nodes.mass[aId], budgetScale, sumW2[aId],
+                    ux, uy, uz, a00[aId], a01[aId], a02[aId], a11[aId], a12[aId], a22[aId]);
+            double capB = radialCapAtNode(bId, nodes.mass[bId], budgetScale, sumW2[bId],
+                    ux, uy, uz, a00[bId], a01[bId], a02[bId], a11[bId], a12[bId], a22[bId]);
+
+            double cap = Math.min(capN, Math.min(capA, capB));
+            slidenodes.stabilitySpringCap[i] = (float) Math.min(Float.MAX_VALUE, Math.max(0.0, cap));
+        }
+    }
+
+    private static void accumulateAxialBeams(NodeContainer nodes, BeamContainer beams,
+                                             float[] stiffness, float[] damping,
+                                             float invDt, float dt,
+                                             double[] a00, double[] a01, double[] a02,
+                                             double[] a11, double[] a12, double[] a22) {
+        for (int i = 0; i < beams.count; i++) {
+            accumulateAxialBeam(nodes, beams, i, stiffness[i],
+                    stabilityDamping(nodes, beams, i, damping[i], invDt, dt),
+                    invDt, a00, a01, a02, a11, a12, a22);
+        }
+    }
+
+    private static void accumulateAxialBeam(NodeContainer nodes, BeamContainer beams, int i,
+                                            float stiffness, float damping, float invDt,
+                                            double[] a00, double[] a01, double[] a02,
+                                            double[] a11, double[] a12, double[] a22) {
+        double q = Math.max(0.0, stiffness) + 2.0 * invDt * Math.max(0.0, damping);
+        if (q <= 0.0 || !Double.isFinite(q)) return;
+        int n1 = beams.node1[i];
+        int n2 = beams.node2[i];
+        double dx = nodes.posX[n2] - nodes.posX[n1];
+        double dy = nodes.posY[n2] - nodes.posY[n1];
+        double dz = nodes.posZ[n2] - nodes.posZ[n1];
+        double length = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (length < KINDA_SMALL_NUMBER) {
+            a00[n1] += q; a11[n1] += q; a22[n1] += q;
+            a00[n2] += q; a11[n2] += q; a22[n2] += q;
+            return;
+        }
+        double gx = dx / length, gy = dy / length, gz = dz / length;
+        double qxx = q * gx * gx, qxy = q * gx * gy, qxz = q * gx * gz;
+        double qyy = q * gy * gy, qyz = q * gy * gz, qzz = q * gz * gz;
+        a00[n1] += qxx; a01[n1] += qxy; a02[n1] += qxz;
+        a11[n1] += qyy; a12[n1] += qyz; a22[n1] += qzz;
+        a00[n2] += qxx; a01[n2] += qxy; a02[n2] += qxz;
+        a11[n2] += qyy; a12[n2] += qyz; a22[n2] += qzz;
+    }
+
+    private static double radialCapAtNode(int node, float mass, double budgetScale, double sumW2,
+                                          double ux, double uy, double uz,
+                                          double m00, double m01, double m02,
+                                          double m11, double m12, double m22) {
+        if (mass <= KINDA_SMALL_NUMBER || sumW2 <= 0.0) return 0.0;
+        double budget = budgetScale * mass;
+
+        // Orthonormal basis (e1, e2) for the plane perpendicular to unit rail axis u.
+        double rx = Math.abs(ux) < 0.9 ? 1.0 : 0.0;
+        double ry = Math.abs(ux) < 0.9 ? 0.0 : 1.0;
+        double e1x = ry * uz;
+        double e1y = -rx * uz;
+        double e1z = rx * uy - ry * ux;
+        double e1Len = Math.sqrt(e1x * e1x + e1y * e1y + e1z * e1z);
+        if (e1Len < KINDA_SMALL_NUMBER) return Math.max(0.0, budget / sumW2);
+        e1x /= e1Len; e1y /= e1Len; e1z /= e1Len;
+        double e2x = uy * e1z - uz * e1y;
+        double e2y = uz * e1x - ux * e1z;
+        double e2z = ux * e1y - uy * e1x;
+
+        // Project 3x3 symmetric beam stiffness tensor onto (e1, e2).
+        double ae1x = m00 * e1x + m01 * e1y + m02 * e1z;
+        double ae1y = m01 * e1x + m11 * e1y + m12 * e1z;
+        double ae1z = m02 * e1x + m12 * e1y + m22 * e1z;
+        double ae2x = m00 * e2x + m01 * e2y + m02 * e2z;
+        double ae2y = m01 * e2x + m11 * e2y + m12 * e2z;
+        double ae2z = m02 * e2x + m12 * e2y + m22 * e2z;
+
+        double p11 = e1x * ae1x + e1y * ae1y + e1z * ae1z;
+        double p12 = e1x * ae2x + e1y * ae2y + e1z * ae2z;
+        double p22 = e2x * ae2x + e2y * ae2y + e2z * ae2z;
+        double diff = p11 - p22;
+        double lambdaMaxPerp = 0.5 * ((p11 + p22) + Math.sqrt(diff * diff + 4.0 * p12 * p12));
+
+        double remaining = Math.max(0.0, budget - lambdaMaxPerp);
+        return remaining / sumW2;
     }
 
     private static Registration register(SoftBodyVehicle vehicle, float invDt, float safetyFraction) {

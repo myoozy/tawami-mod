@@ -87,4 +87,46 @@ class SlideNodeStabilityTest {
         assertEquals(1, vehicle.slidenodes.count);
         assertEquals(250000.0f, vehicle.slidenodes.spring[0], 1e-3f);
     }
+
+    @Test
+    void axialBeamsDoNotCrushSlidenodeRadialStiffnessCap() {
+        SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
+        // Light coilover-like slider (2 kg) riding a vertical rail [rTop, rBot] with
+        // several stiff axial beams attached along the rail direction.
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("rTop", 0.0f, 1.0f, 0.0f, 2.0f, 1.0f, 1.0f, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("rBot", 0.0f, 0.0f, 0.0f, 2.0f, 1.0f, 1.0f, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("collar", 0.0f, 0.85f, 0.0f, 2.0f, 1.0f, 1.0f, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("mid", 0.0f, 0.55f, 0.0f, 2.0f, 1.0f, 1.0f, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("low", 0.0f, 0.15f, 0.0f, 2.0f, 1.0f, 1.0f, 1, false, false, List.of()));
+
+        String[][] axialPairs = {{"rTop", "collar"}, {"collar", "mid"}, {"mid", "low"}, {"low", "rBot"}};
+        for (String[] pair : axialPairs) {
+            vehicle.addBeam(new PhysicsSpecs.BeamSpec(
+                    BeamContainer.BEAM_NORMAL, pair[0], pair[1], null,
+                    List.of(), Float.POSITIVE_INFINITY, List.of(), 0, false,
+                    2_001_000.0f, 50.0f, -1.0f, 100_000.0f, 500_000.0f,
+                    1.0f, 0.0f, false, 0.0f,
+                    1.0f, 1.0f, -1.0f, -1.0f, 1.0f,
+                    0.0f, 0.0f, 0.0f, -1.0f, -1.0f, 0.0f, 0.0f, 0.0f,
+                    0.0f, 0.0f, 0.0f, Float.MAX_VALUE, null));
+        }
+
+        // Support beam parallel to the rail (collar-mid) plus two extra slidenodes on the same rail.
+        vehicle.addBeam(new PhysicsSpecs.BeamSpec(
+                BeamContainer.BEAM_SUPPORT, "collar", "mid", null,
+                List.of(), Float.POSITIVE_INFINITY, List.of(), 0, false,
+                1_501_000.0f, 50.0f, -1.0f, 100_000.0f, 500_000.0f,
+                1.0f, 0.0f, false, 0.0f,
+                1.0f, 1.0f, -1.0f, -1.0f, 1.0f,
+                0.0f, 0.0f, 0.0f, -1.0f, -1.0f, 0.0f, 0.0f, 0.0f,
+                0.0f, 0.0f, 0.0f, Float.MAX_VALUE, null));
+
+        vehicle.addSlideNode(new PhysicsSpecs.SlideNodeSpec("collar", new String[]{"rTop", "rBot"}, 1_001_000.0f, 0.0f));
+        vehicle.addSlideNode(new PhysicsSpecs.SlideNodeSpec("mid", new String[]{"rTop", "rBot"}, 1_001_000.0f, 0.0f));
+        vehicle.addSlideNode(new PhysicsSpecs.SlideNodeSpec("low", new String[]{"rTop", "rBot"}, 1_001_000.0f, 0.0f));
+        vehicle.finalizePhysicsSetup();
+
+        assertTrue(vehicle.slidenodes.stabilitySpringCap[0] >= 1_001_000.0f,
+                "Expected collar radial cap >= 1001000, got " + vehicle.slidenodes.stabilitySpringCap[0]);
+    }
 }

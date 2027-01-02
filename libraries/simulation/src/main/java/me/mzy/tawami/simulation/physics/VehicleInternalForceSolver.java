@@ -943,18 +943,16 @@ public final class VehicleInternalForceSolver {
             double mB = nodes.mass[bId];
             if (mN < KINDA_SMALL_NUMBER || mA < KINDA_SMALL_NUMBER || mB < KINDA_SMALL_NUMBER) continue;
 
-            // Exact endpoint-weighted effective mass shared across all beams and slidenodes
-            // incident on the sliding node and rail endpoints, keeping explicit integration
-            // strictly inside the stability boundary even when layered onto stiff beam meshes.
             double wA = 1.0 - t;
             double wB = t;
-            double cN = Math.max(1, nodes.degree[nId] + nodes.slideDegree[nId]);
-            double cA = Math.max(1, nodes.degree[aId] + nodes.slideDegree[aId]);
-            double cB = Math.max(1, nodes.degree[bId] + nodes.slideDegree[bId]);
-            double invEffMass = (cN / mN) + (wA * wA * cA / mA) + (wB * wB * cB / mB);
+            double invEffMass = (1.0 / mN) + (wA * wA / mA) + (wB * wB / mB);
             double effMass = 1.0 / invEffMass;
 
-            double maxSafeSpring = 0.20 * effMass * invDt * invDt;
+            double directionalCap = slidenodes.stabilitySpringCap[i];
+            double singleConstraintCap = 0.50 * effMass * invDt * invDt;
+            double maxSafeSpring = Double.isFinite(directionalCap)
+                    ? Math.min(directionalCap, singleConstraintCap)
+                    : singleConstraintCap;
             double activeSpring = Math.min(slidenodes.spring[i], maxSafeSpring);
 
             // Keep original rest offset, no forced snap
