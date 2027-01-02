@@ -1,6 +1,7 @@
 package me.mzy.tawami.minecraft.client.minecraft;
 
 import java.util.List;
+import me.mzy.tawami.minecraft.entity.PhysicsVehicleEntity;
 import me.mzy.tawami.minecraft.client.ClientVehicleManager;
 import me.mzy.tawami.simulation.physics.*;
 import me.mzy.tawami.assets.jbeam.*;
@@ -37,11 +38,15 @@ public final class MinecraftPhysicsHost implements PhysicsStepHost {
                     vehicle.entityZ + vehicle.localOriginShift[2]);
             boolean isEye = vehicle.resolveRiderAnchor(riderAnchor);
             entity.setRiderAnchor(riderAnchor[0], riderAnchor[1], riderAnchor[2], isEye);
-            if (ClientPlayNetworking.canSend(VehicleSyncPayload.ID)) {
-                ClientPlayNetworking.send(new VehicleSyncPayload(entity.getId(),
-                        entity.getX(), entity.getY(), entity.getZ(), entity.getYaw(),
-                        new VehicleSyncPayload.RiderAnchor(riderAnchor[0], riderAnchor[1], riderAnchor[2], isEye)));
-            }
+            sendVehicleState(entity, isEye);
+        }
+    }
+
+    private void sendVehicleState(PhysicsVehicleEntity entity, boolean isEye) {
+        if (ClientPlayNetworking.canSend(VehicleSyncPayload.ID)) {
+            ClientPlayNetworking.send(new VehicleSyncPayload(entity.getId(),
+                    entity.getX(), entity.getY(), entity.getZ(), entity.getYaw(),
+                    new VehicleSyncPayload.RiderAnchor(riderAnchor[0], riderAnchor[1], riderAnchor[2], isEye)));
         }
     }
 }

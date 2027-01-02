@@ -62,13 +62,25 @@ public final class ClientVehicleManager {
     private static final VehicleLoadFailureCache LOAD_FAILURES = new VehicleLoadFailureCache();
     private static ClientWorld managedWorld;
 
+    enum Activity {
+        HIDDEN, DISPLAY_ONLY, SIMULATED;
+
+        boolean renders() {
+            return this != HIDDEN;
+        }
+
+        boolean simulates() {
+            return this == SIMULATED;
+        }
+    }
+
     private static final class ManagedVehicle {
         final UUID uuid;
         final String rootPart;
         final String pcFile;
         final SoftBodyVehicle softBody;
         PhysicsVehicleEntity entity;
-        boolean active;
+        Activity activity = Activity.HIDDEN;
         long estimatedRetainedBytes;
         long lastUseOrder;
 
@@ -148,7 +160,8 @@ public final class ClientVehicleManager {
             managed.lastUseOrder = ++cacheUseSequence;
             TRACKED_VEHICLES.put(entityId, managed);
             updateEntityBounds(managed.softBody);
-            setActive(managed, hasRequiredChunks(client.world, managed.softBody));
+            setActivity(managed, hasRequiredChunks(client.world, managed.softBody)
+                    ? Activity.SIMULATED : Activity.HIDDEN);
         }
 
         // Leaving vanilla's tracking view must not destroy the expensive client
@@ -160,7 +173,7 @@ public final class ClientVehicleManager {
                 continue;
             }
             TRACKED_VEHICLES.remove(entry.getKey(), managed);
-            setActive(managed, false);
+            setActivity(managed, Activity.HIDDEN);
             if (managed.entity != null && managed.entity.getId() == entry.getKey()) {
                 managed.entity = null;
 
@@ -283,13 +296,16 @@ public final class ClientVehicleManager {
         managed.softBody.setWorldOrigin(entity.getX(), entity.getY(), entity.getZ());
     }
 
-    private static void setActive(ManagedVehicle managed, boolean active) {
-        active &= managed.entity != null;
-        if (managed.active == active) {
+    private static void setActivity(ManagedVehicle managed, Activity next) {
+        if (managed.entity == null) {
+            next = Activity.HIDDEN;
+        }
+        Activity previous = managed.activity;
+        managed.activity = next;
+        if (previous.simulates() == next.simulates()) {
             return;
         }
-        managed.active = active;
-        if (active) {
+        if (next.simulates()) {
             TawamiClient.PHYSICS_WORLD.addVehicle(managed.softBody);
         } else {
             TawamiClient.PHYSICS_WORLD.suspendVehicle(managed.softBody);
@@ -303,7 +319,7 @@ public final class ClientVehicleManager {
             // A tracked vehicle waiting for neighbouring chunks cannot be evicted:
             // doing so would reload and evict it again every tick. Only genuinely
             // untracked sleeping vehicles belong to the retained cache budget.
-            if (!managed.active && managed.entity == null) {
+            if (!managed.activity.simulates() && managed.entity == null) {
                 candidates.add(new VehicleCachePolicy.Candidate<>(
                         managed,
                         managed.estimatedRetainedBytes,
@@ -693,7 +709,7 @@ public final class ClientVehicleManager {
         if (managed.entity != null) {
             TRACKED_VEHICLES.remove(managed.entity.getId(), managed);
         }
-        managed.active = false;
+        managed.activity = Activity.HIDDEN;
         SoftBodyVehicle vehicle = managed.softBody;
         DaeMeshLoader.releaseVehicleModels(vehicle.flexbodies.vehicleNamespace);
         MaterialLibrary.releaseMaterials(vehicle.flexbodies.vehicleNamespace);
@@ -704,7 +720,12 @@ public final class ClientVehicleManager {
 
     public static SoftBodyVehicle getVehicle(int entityId) {
         ManagedVehicle managed = TRACKED_VEHICLES.get(entityId);
-        return managed != null && managed.active ? managed.softBody : null;
+        return managed != null && managed.activity.simulates() ? managed.softBody : null;
+    }
+
+    public static SoftBodyVehicle getRenderableVehicle(int entityId) {
+        ManagedVehicle managed = TRACKED_VEHICLES.get(entityId);
+        return managed != null && managed.activity.renders() ? managed.softBody : null;
     }
 
     public record LatchTarget(SoftBodyVehicle vehicle, SoftBodyVehicle.LatchHandle handle,
@@ -720,7 +741,7 @@ public final class ClientVehicleManager {
         float[] position = new float[3];
         for (ManagedVehicle managed : TRACKED_VEHICLES.values()) {
             PhysicsVehicleEntity entity = managed.entity;
-            if (!managed.active || entity == null || entity.isRemoved()
+            if (!managed.activity.simulates() || entity == null || entity.isRemoved()
                     || entity.getWorld() != player.getWorld()
                     || (entity.hasPassengers() && !entity.hasPassenger(player))) continue;
             SoftBodyVehicle vehicle = managed.softBody;
@@ -772,7 +793,7 @@ public final class ClientVehicleManager {
             UnderbodyShadowRenderer.INSTANCE.beginFrame(renderMoment);
 
             for (ManagedVehicle managed : TRACKED_VEHICLES.values()) {
-                if (!managed.active) {
+                if (!managed.activity.renders()) {
                     continue;
                 }
                 SoftBodyVehicle vehicle = managed.softBody;
@@ -792,45 +813,7 @@ public final class ClientVehicleManager {
                 }
 
                 ensureInterpolationCapacity(renderNodeCount);
-                Vec3d renderedEntityOrigin = getRenderedEntityOrigin(entityFor(vehicle), tickDelta);
-                boolean sampledTimeline = vehicle.renderTimeline.sampleAtTickDeltaRelativeTo(
-                        tickDelta,
-                        renderedEntityOrigin.x,
-                        renderedEntityOrigin.y,
-                        renderedEntityOrigin.z,
-                        sharedInterpX,
-                        sharedInterpY,
-                        sharedInterpZ,
-                        nodes.count
-                );
-                if (!sampledTimeline) {
-                    for (int node = 0; node < nodes.count; node++) {
-                        sharedInterpX[node] = interpolate(
-                                nodes.renderSnapPrevX[node],
-                                nodes.renderSnapCurrX[node],
-                                tickDelta
-                        );
-                        sharedInterpY[node] = interpolate(
-                                nodes.renderSnapPrevY[node],
-                                nodes.renderSnapCurrY[node],
-                                tickDelta
-                        );
-                        sharedInterpZ[node] = interpolate(
-                                nodes.renderSnapPrevZ[node],
-                                nodes.renderSnapCurrZ[node],
-                                tickDelta
-                        );
-                    }
-                    offsetNodesFromCurrentToRenderedOrigin(
-                            entityFor(vehicle).getPos(),
-                            renderedEntityOrigin,
-                            sharedInterpX,
-                            sharedInterpY,
-                            sharedInterpZ,
-                            nodes.count
-                    );
-                }
-
+                sampleRenderPose(vehicle, tickDelta);
                 PropRuntime.appendRenderNodes(
                         vehicle.props, vehicle, sharedInterpX, sharedInterpY, sharedInterpZ, nodes.count);
 
@@ -843,6 +826,48 @@ public final class ClientVehicleManager {
                 );
             }
         });
+    }
+
+    private static void sampleRenderPose(SoftBodyVehicle vehicle, float tickDelta) {
+        NodeContainer nodes = vehicle.nodes;
+        Vec3d renderedEntityOrigin = getRenderedEntityOrigin(entityFor(vehicle), tickDelta);
+        boolean sampledTimeline = vehicle.renderTimeline.sampleAtTickDeltaRelativeTo(
+                tickDelta,
+                renderedEntityOrigin.x,
+                renderedEntityOrigin.y,
+                renderedEntityOrigin.z,
+                sharedInterpX,
+                sharedInterpY,
+                sharedInterpZ,
+                nodes.count
+        );
+        if (!sampledTimeline) {
+            for (int node = 0; node < nodes.count; node++) {
+                sharedInterpX[node] = interpolate(
+                        nodes.renderSnapPrevX[node],
+                        nodes.renderSnapCurrX[node],
+                        tickDelta
+                );
+                sharedInterpY[node] = interpolate(
+                        nodes.renderSnapPrevY[node],
+                        nodes.renderSnapCurrY[node],
+                        tickDelta
+                );
+                sharedInterpZ[node] = interpolate(
+                        nodes.renderSnapPrevZ[node],
+                        nodes.renderSnapCurrZ[node],
+                        tickDelta
+                );
+            }
+            offsetNodesFromCurrentToRenderedOrigin(
+                    entityFor(vehicle).getPos(),
+                    renderedEntityOrigin,
+                    sharedInterpX,
+                    sharedInterpY,
+                    sharedInterpZ,
+                    nodes.count
+            );
+        }
     }
 
     private static float interpolate(double previous, double current, float tickDelta) {

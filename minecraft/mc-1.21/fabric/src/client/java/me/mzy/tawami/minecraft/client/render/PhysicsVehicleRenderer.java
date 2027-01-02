@@ -134,7 +134,7 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
             VertexConsumerProvider vertexConsumers,
             int packedLight
     ) {
-        SoftBodyVehicle vehicle = ClientVehicleManager.getVehicle(entity.getId());
+        SoftBodyVehicle vehicle = ClientVehicleManager.getRenderableVehicle(entity.getId());
         if (vehicle == null) {
             return;
         }
