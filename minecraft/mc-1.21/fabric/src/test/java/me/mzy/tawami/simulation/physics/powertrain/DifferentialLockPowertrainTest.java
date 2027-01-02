@@ -77,4 +77,110 @@ class DifferentialLockPowertrainTest {
             assertTrue(BaselinePowertrainCompiler.compile(rows,v.wheels).drives().isEmpty());
         }
     }
+    @Test void asymmetricCentralLockDistributesWeightedShareAndEngagesAcrossBackends() {
+        double split=.55;
+        var simple=CenterPowertrainTest.rig(Map.of("diffType","activeLock","lockTorque",10000,"diffTorqueSplit",split),true,1,1);
+        simple.powertrain.requestShiftUp(); simple.powertrain.engineState(0).angularVelocity=100;
+        simple.powertrain.solve(.01f);
+        double input=4*simple.powertrain.debugClutchTorque();
+        assertTrue(input>0);
+        assertEquals(input*split*3,CenterPowertrainTest.torque(simple,0)+CenterPowertrainTest.torque(simple,1),1e-3);
+        assertEquals(input*(1-split)*5,CenterPowertrainTest.torque(simple,2)+CenterPowertrainTest.torque(simple,3),1e-3);
+        assertEquals(0,LsdPowertrainRuntimeTest.moment(simple,0,simple.nodes.count-1),1e-2);
+
+        simple.powertrain.reset();
+        SplitPowertrainRuntimeTest.clearForces(simple);
+        simple.powertrain.setDifferentialLockRatio(0,1);
+        CenterPowertrainTest.speed(simple,0,12); CenterPowertrainTest.speed(simple,1,12);
+        CenterPowertrainTest.speed(simple,2,2); CenterPowertrainTest.speed(simple,3,2);
+        double before=HydraulicCoupledPowertrainTest.energy(simple);
+        simple.powertrain.solve(.01f);
+        SplitPowertrainRuntimeTest.integrate(simple);
+        assertEquals(CenterPowertrainTest.axle(simple,0,3),CenterPowertrainTest.axle(simple,1,5),1e-3);
+        assertTrue(HydraulicCoupledPowertrainTest.energy(simple)<=before+1e-4);
+
+        var coupledRows=new ArrayList<>(CenterPowertrainTest.devices(
+                Map.of("diffType","activeLock","lockTorque",10000,"diffTorqueSplit",split),true,1,1));
+        for(int i=0;i<coupledRows.size();i++) {
+            Device axle=coupledRows.get(i);
+            if("axle0".equals(axle.name()) || "axle1".equals(axle.name())) {
+                coupledRows.set(i,new Device(axle.type(),axle.name(),axle.inputName(),axle.inputIndex(),
+                        Map.of("diffType","lsd","lsdPreload",20,"lsdLockCoef",.2,"lsdRevLockCoef",.1)));
+            }
+        }
+        var coupled=SplitPowertrainRuntimeTest.body();
+        coupled.powertrain.addSpecs(coupledRows); coupled.powertrain.finalizeSetup();
+        assertEquals(1,coupled.powertrain.driveCount(),coupled.powertrain.configurationDiagnostics().toString());
+        coupled.powertrain.requestShiftUp(); coupled.powertrain.engineState(0).angularVelocity=100;
+        coupled.powertrain.solve(.01f);
+        double coupledInput=4*coupled.powertrain.debugClutchTorque();
+        assertTrue(coupledInput>0);
+        assertEquals(coupledInput*split*3,CenterPowertrainTest.torque(coupled,0)+CenterPowertrainTest.torque(coupled,1),1e-3);
+        assertEquals(coupledInput*(1-split)*5,CenterPowertrainTest.torque(coupled,2)+CenterPowertrainTest.torque(coupled,3),1e-3);
+        assertEquals(0,LsdPowertrainRuntimeTest.moment(coupled,0,coupled.nodes.count-1),1e-2);
+
+        coupled.powertrain.reset();
+        SplitPowertrainRuntimeTest.clearForces(coupled);
+        coupled.powertrain.setDifferentialLockRatio(0,1);
+        CenterPowertrainTest.speed(coupled,0,12); CenterPowertrainTest.speed(coupled,1,12);
+        CenterPowertrainTest.speed(coupled,2,2); CenterPowertrainTest.speed(coupled,3,2);
+        coupled.powertrain.solve(.01f);
+        assertTrue(CenterPowertrainTest.torque(coupled,0)<0);
+        assertTrue(CenterPowertrainTest.torque(coupled,2)>0);
+        assertEquals(0,LsdPowertrainRuntimeTest.moment(coupled,0,coupled.nodes.count-1),1e-2);
+
+        var coupledRigidRows=new ArrayList<>(CenterPowertrainTest.devices(
+                Map.of("diffType","activeLock","lockTorque",10000,"diffTorqueSplit",split),false,2,3));
+        for(int i=0;i<coupledRigidRows.size();i++) {
+            Device axle=coupledRigidRows.get(i);
+            if("axle0".equals(axle.name()) || "axle1".equals(axle.name())) {
+                coupledRigidRows.set(i,new Device(axle.type(),axle.name(),axle.inputName(),axle.inputIndex(),
+                        Map.of("diffType","lsd","lsdPreload",20,"lsdLockCoef",.2,"lsdRevLockCoef",.1)));
+            }
+        }
+        var coupledRigid=SplitPowertrainRuntimeTest.body();
+        coupledRigid.powertrain.addSpecs(coupledRigidRows); coupledRigid.powertrain.finalizeSetup();
+        coupledRigid.powertrain.setDifferentialLockRatio(0,1);
+        CenterPowertrainTest.speed(coupledRigid,0,12); CenterPowertrainTest.speed(coupledRigid,1,12);
+        CenterPowertrainTest.speed(coupledRigid,2,2); CenterPowertrainTest.speed(coupledRigid,3,2);
+        double coupledEnergy=mechanicalEnergy(coupledRigid);
+        coupledRigid.powertrain.solve(.01f);
+        assertTrue(CenterPowertrainTest.torque(coupledRigid,0)<0);
+        assertTrue(CenterPowertrainTest.torque(coupledRigid,2)>0);
+        assertEquals(0,LsdPowertrainRuntimeTest.moment(coupledRigid,0,coupledRigid.nodes.count-1),1e-2);
+        SplitPowertrainRuntimeTest.integrate(coupledRigid);
+        assertTrue(mechanicalEnergy(coupledRigid)<=coupledEnergy+1e-3);
+        SplitPowertrainRuntimeTest.clearForces(coupledRigid);
+        coupledRigid.powertrain.solve(.01f);
+        assertEquals(0,CenterPowertrainTest.torque(coupledRigid,0),1e-3);
+        assertEquals(0,CenterPowertrainTest.torque(coupledRigid,2),1e-3);
+
+        var hydraulic=HydraulicCoupledPowertrainTest.rig(CenterPowertrainTest.devices(
+                Map.of("diffType","locked","lockTorque",100,"diffTorqueSplit",.65),true,1,1));
+        hydraulic.powertrain.selectGear(0,2); hydraulic.powertrain.engineState(0).angularVelocity=200;
+        for(int w=0;w<4;w++) CenterPowertrainTest.speed(hydraulic,w,w<2?25:5);
+        hydraulic.powertrain.solve(.01f);
+        assertTrue(CenterPowertrainTest.torque(hydraulic,2)>0);
+        assertEquals(0,LsdPowertrainRuntimeTest.moment(hydraulic,0,hydraulic.nodes.count-1),2e-2);
+    }
+    @Test void asymmetricCentralLockRejectsOutOfRangeSplit() {
+        for(String mode:List.of("locked","activeLock")) {
+            for(double bad:new double[]{0,1,-.2,1.2,Double.NaN}) {
+                var rows=CenterPowertrainTest.devices(
+                        Map.of("diffType",mode,"lockTorque",100,"diffTorqueSplit",bad),false,1,1);
+                var result=BaselinePowertrainCompiler.compile(rows,SplitPowertrainRuntimeTest.body().wheels);
+                assertTrue(result.drives().isEmpty(),mode+" "+bad);
+                assertTrue(result.diagnostics().toString().contains("diffTorqueSplit must be finite strictly between 0 and 1"),
+                        result.diagnostics().toString());
+            }
+        }
+    }
+    private static double mechanicalEnergy(SoftBodyVehicle v) {
+        double e=.5*Math.pow(v.powertrain.engineAngularVelocity(0),2);
+        for(int i=0;i<v.nodes.count;i++) {
+            double vx=v.nodes.velX[i],vy=v.nodes.velY[i],vz=v.nodes.velZ[i];
+            e+=.5*v.nodes.mass[i]*(vx*vx+vy*vy+vz*vz);
+        }
+        return e;
+    }
 }
