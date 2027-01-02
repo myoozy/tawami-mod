@@ -25,6 +25,7 @@ final class DrivingShiftController {
     private static final float SHIFT_PEDAL_DEADZONE = 0.05f;
     private static final double SHIFT_PEDAL_RAMP_SECONDS = 0.15;
     private static final double SHIFT_RPM_MARGIN = 0.97;
+    private static final double AT_REDLINE_UPSHIFT_FRACTION = 0.96;
     private static final double LAUNCH_INPUT = 0.05;
     private static final double LAUNCH_START_IDLE_FACTOR = 1.25;
     private static final double LAUNCH_TARGET_IDLE_FACTOR = 2.0;
@@ -191,7 +192,7 @@ final class DrivingShiftController {
             }
         } else if ((pending < 0 || automaticPending) && sport && !holding && running
                 && !pedalOverride && cooldown == 0 && !atShifting()) {
-            int target = automaticTarget(current, speed, outputRpmPerMps, outputRpm,
+            int target = automaticTarget(current, speed, outputRpmPerMps, outputRpm, rpm,
                     smoothedThrottle, upDemand, smoothedBrake, canUpshift);
             if (target != current) {
                 if (kind == Kind.MANUAL) {
@@ -277,7 +278,7 @@ final class DrivingShiftController {
         }
     }
 
-    private int automaticTarget(int current, double speed, double outputRpmPerMps, double outputRpm,
+    private int automaticTarget(int current, double speed, double outputRpmPerMps, double outputRpm, double rpm,
                                 double downDemand, double upDemand, double brake, boolean canUpshift) {
         if (gearbox.ratio() <= 0 || !Double.isFinite(speed)
                 || !Double.isFinite(outputRpmPerMps) || outputRpmPerMps <= 0) return current;
@@ -295,9 +296,16 @@ final class DrivingShiftController {
             target = gear;
         }
         if (target != current) return target;
-        if (canUpshift && coupledOutputRpm * gearbox.ratio() >= interpolate(lowUp[current], highUp[current], upDemand)) {
+        double upThreshold = interpolate(lowUp[current], highUp[current], upDemand);
+        boolean speedUpshift = coupledOutputRpm * gearbox.ratio() >= upThreshold;
+        boolean redlineUpshift = kind == Kind.AT && rpm >= Math.max(upThreshold, max * AT_REDLINE_UPSHIFT_FRACTION);
+        if (canUpshift && (speedUpshift || redlineUpshift)) {
             for (int gear = current + 1; gear < gearbox.gearCount(); gear++) {
-                if (gearbox.ratioAt(gear) > 0 && allowsGear(gear, outputRpm, true)) return gear;
+                double nextRatio = gearbox.ratioAt(gear);
+                if (nextRatio <= 0 || !allowsGear(gear, outputRpm, true)) continue;
+                if (!speedUpshift && coupledOutputRpm * nextRatio < interpolate(lowDown[gear], highDown[gear], downDemand))
+                    break;
+                return gear;
             }
         }
         return current;
