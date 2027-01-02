@@ -216,8 +216,9 @@ final class HydraulicDriveline {
                 capacity = LsdCouplingSolver.capacity(preload, driveCoef, coastCoef, predicted, carrierSpeed);
             }
         }
+        double conductance = gear == 0 ? 0 : active.conductance(u.engine.angularVelocity, speed, m);
         try {
-            MixedPassiveCouplingSolver.solve(dt, a, v, gear == 0 ? 0 : active.coefficient(),
+            MixedPassiveCouplingSolver.solveLinearFluid(dt, a, v, conductance,
                     gear == 0 ? 0 : active.fluidTorqueCapacity(),
                     gear == 0 ? 0 : active.lockupTorqueCapacity() * lockupCommand,
                     dry, coefficient, exponent, capacity, joint);
@@ -282,9 +283,10 @@ final class HydraulicDriveline {
         dryCapacities[0] = gear == 0 ? 0 : active.lockupTorqueCapacity() * lockupCommand;
         for (int channel = 0; channel < dryChannels.length; channel++)
             dryCapacities[channel + 1] = dryChannels[channel].capacity(u.splitCommand);
+        double conductance = gear == 0 ? 0 : active.conductance(u.engine.angularVelocity, speed, multiplier);
         try {
-            MixedPassiveCouplingSolver.solveFluidWithDryChannels(dt, count, response, slip,
-                    gear == 0 ? 0 : active.coefficient(), gear == 0 ? 0 : active.fluidTorqueCapacity(),
+            MixedPassiveCouplingSolver.solveLinearFluidWithDryChannels(dt, count, response, slip,
+                    conductance, gear == 0 ? 0 : active.fluidTorqueCapacity(),
                     dryCapacities, joint);
         } catch (IllegalArgumentException | ArithmeticException error) { u.couplingFailure(); return; }
         double fluid = joint.torque[0], lock = joint.torque[1], output = multiplier * fluid + lock;

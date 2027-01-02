@@ -30,6 +30,19 @@ public final class MixedPassiveCouplingSolver {
     public static void solveFluidWithDryChannels(double dt,int count,double[] response,double[] freeSlip,
                                                   double fluidCoefficient,double fluidCapacity,
                                                   double[] dryCapacities,Workspace w) {
+        solveFluidWithDryChannels(dt,count,response,freeSlip,fluidCoefficient,fluidCapacity,false,dryCapacities,w);
+    }
+
+    /** One linear-conductance fluid channel coupled implicitly to zero through four bounded dry channels. */
+    public static void solveLinearFluidWithDryChannels(double dt,int count,double[] response,double[] freeSlip,
+                                                       double fluidConductance,double fluidCapacity,
+                                                       double[] dryCapacities,Workspace w) {
+        solveFluidWithDryChannels(dt,count,response,freeSlip,fluidConductance,fluidCapacity,true,dryCapacities,w);
+    }
+
+    private static void solveFluidWithDryChannels(double dt,int count,double[] response,double[] freeSlip,
+                                                  double fluidCoefficient,double fluidCapacity,boolean linearFluid,
+                                                  double[] dryCapacities,Workspace w) {
         if(count<1||count>JointCouplingSolver.MAX_CHANNELS||response.length<count*count||freeSlip.length<count
                 ||dryCapacities.length<count-1||!Double.isFinite(dt)||dt<=0
                 ||!nonnegative(fluidCoefficient)||Double.isNaN(fluidCapacity)||fluidCapacity<0)
@@ -44,7 +57,7 @@ public final class MixedPassiveCouplingSolver {
         }
         double fluidSlipAtZero=solveDryAtFluidTorque(0,dt,count,response,freeSlip,w);
         double sign=Math.signum(fluidSlipAtZero);
-        double magnitude=fluidCapacity==0||fluidCoefficient==0||sign==0?0:Math.abs(fluidDemand(fluidSlipAtZero,fluidCoefficient,fluidCapacity));
+        double magnitude=fluidCapacity==0||fluidCoefficient==0||sign==0?0:Math.abs(fluidDemand(fluidSlipAtZero,fluidCoefficient,fluidCapacity,linearFluid));
         double fluidTorque=0;
         if(magnitude>0) {
             double ceiling=Double.isFinite(fluidCapacity)?fluidCapacity:Double.MAX_VALUE;
@@ -53,17 +66,17 @@ public final class MixedPassiveCouplingSolver {
             if(!(hi>0)||!Double.isFinite(hi))hi=Math.min(ceiling,scale);
             if(!(hi>0)||!Double.isFinite(hi))hi=Math.min(ceiling,magnitude);
             if(!(hi>0)||!Double.isFinite(hi))hi=Math.min(ceiling,1);
-            double residual=fluidResidual(sign*hi,sign,dt,count,response,freeSlip,fluidCoefficient,fluidCapacity,w);
+            double residual=fluidResidual(sign*hi,sign,dt,count,response,freeSlip,fluidCoefficient,fluidCapacity,linearFluid,w);
             for(int i=0;residual<0&&hi<ceiling&&i<1074;i++) {
                 lo=hi;
                 hi=hi<=ceiling/2?hi*2:ceiling;
-                residual=fluidResidual(sign*hi,sign,dt,count,response,freeSlip,fluidCoefficient,fluidCapacity,w);
+                residual=fluidResidual(sign*hi,sign,dt,count,response,freeSlip,fluidCoefficient,fluidCapacity,linearFluid,w);
             }
             if(residual<0) {
                 if(!Double.isFinite(fluidCapacity))throw new ArithmeticException("Fluid torque root is unbounded");
                 fluidTorque=sign*ceiling;
             }
-            else fluidTorque=sign*bisectFluid(lo,hi,sign,dt,count,response,freeSlip,fluidCoefficient,fluidCapacity,w);
+            else fluidTorque=sign*bisectFluid(lo,hi,sign,dt,count,response,freeSlip,fluidCoefficient,fluidCapacity,linearFluid,w);
         }
         solveDryAtFluidTorque(fluidTorque,dt,count,response,freeSlip,w);
         w.torque[0]=fluidTorque;
@@ -77,18 +90,18 @@ public final class MixedPassiveCouplingSolver {
     }
 
     private static double bisectFluid(double lo,double hi,double sign,double dt,int count,double[] response,double[] freeSlip,
-                                      double coefficient,double capacity,Workspace w) {
+                                      double coefficient,double capacity,boolean linearFluid,Workspace w) {
         for(int i=0;i<96&&lo<hi;i++) {
             double mid=lo+(hi-lo)*.5;
             if(mid==lo||mid==hi)break;
-            if(fluidResidual(sign*mid,sign,dt,count,response,freeSlip,coefficient,capacity,w)>0)hi=mid;else lo=mid;
+            if(fluidResidual(sign*mid,sign,dt,count,response,freeSlip,coefficient,capacity,linearFluid,w)>0)hi=mid;else lo=mid;
         }
         return lo+(hi-lo)*.5;
     }
     private static double fluidResidual(double torque,double sign,double dt,int count,double[] response,double[] freeSlip,
-                                        double coefficient,double capacity,Workspace w) {
+                                        double coefficient,double capacity,boolean linearFluid,Workspace w) {
         double slip=solveDryAtFluidTorque(torque,dt,count,response,freeSlip,w);
-        return Math.abs(torque)-sign*fluidDemand(slip,coefficient,capacity);
+        return Math.abs(torque)-sign*fluidDemand(slip,coefficient,capacity,linearFluid);
     }
     private static double solveDryAtFluidTorque(double fluidTorque,double dt,int count,double[] response,double[] freeSlip,Workspace w) {
         int n=count-1;
@@ -99,8 +112,9 @@ public final class MixedPassiveCouplingSolver {
         for(int i=0;i<n;i++)slip-=dt*response[i+1]*w.dry.torque[i];
         return slip;
     }
-    private static double fluidDemand(double slip,double coefficient,double capacity) {
+    private static double fluidDemand(double slip,double coefficient,double capacity,boolean linearFluid) {
         if(slip==0||coefficient==0||capacity==0)return 0;
+        if(linearFluid)return Math.copySign(Math.min(coefficient*Math.abs(slip),capacity),slip);
         double log=Math.log(coefficient)+2*Math.log(Math.abs(slip));
         return Math.copySign(log>=Math.log(capacity)?capacity:Math.exp(log),slip);
     }
@@ -156,10 +170,27 @@ public final class MixedPassiveCouplingSolver {
                              double fluidCoefficient, double fluidCapacity, double lockupCapacity,
                              boolean extraDry, double extraCoefficient, double extraExponent,
                              double extraCapacity, Workspace w) {
+        solveInternal(dt, response, freeSlip, fluidCoefficient, fluidCapacity, false, lockupCapacity,
+                extraDry, extraCoefficient, extraExponent, extraCapacity, w);
+    }
+
+    /** Same three-channel joint solve with a linear-conductance fluid channel (T = clamp(g*s, -C, C)). */
+    public static void solveLinearFluid(double dt, double[] response, double[] freeSlip,
+                                        double fluidConductance, double fluidCapacity, double lockupCapacity,
+                                        boolean extraDry, double extraCoefficient, double extraExponent,
+                                        double extraCapacity, Workspace w) {
+        solveInternal(dt, response, freeSlip, fluidConductance, fluidCapacity, true, lockupCapacity,
+                extraDry, extraCoefficient, extraExponent, extraCapacity, w);
+    }
+
+    private static void solveInternal(double dt, double[] response, double[] freeSlip,
+                                      double fluidCoefficient, double fluidCapacity, boolean linearFluid,
+                                      double lockupCapacity, boolean extraDry, double extraCoefficient,
+                                      double extraExponent, double extraCapacity, Workspace w) {
         validate(dt, response, freeSlip, fluidCoefficient, fluidCapacity, lockupCapacity,
                 extraCoefficient, extraExponent, extraCapacity);
         double slipZero = eliminate(0, dt, response, freeSlip, fluidCoefficient, fluidCapacity,
-                lockupCapacity, w);
+                linearFluid, lockupCapacity, w);
         double bound = extraDry ? Math.copySign(extraCapacity, slipZero)
                 : demand(slipZero, extraCoefficient, extraExponent, extraCapacity);
         if (slipZero == 0) bound = 0;
@@ -172,7 +203,7 @@ public final class MixedPassiveCouplingSolver {
                 for (int i = 0; i < 1074; i++) {
                     double trial = Math.copySign(radius, bound);
                     double slip = eliminate(trial, dt, response, freeSlip, fluidCoefficient,
-                            fluidCapacity, lockupCapacity, w);
+                            fluidCapacity, linearFluid, lockupCapacity, w);
                     double residual = extraDry ? -slip
                             : trial-demand(slip, extraCoefficient, extraExponent, extraCapacity);
                     if (Math.copySign(1, bound)*residual >= 0 || radius == Math.abs(bound)) {
@@ -191,13 +222,13 @@ public final class MixedPassiveCouplingSolver {
             double t = lo + (hi-lo)*.5;
             if (t == lo || t == hi) break;
             double slip = eliminate(t, dt, response, freeSlip, fluidCoefficient, fluidCapacity,
-                    lockupCapacity, w);
+                    linearFluid, lockupCapacity, w);
             double residual = extraDry ? -slip
                     : t - demand(slip, extraCoefficient, extraExponent, extraCapacity);
             if (residual > 0) hi = t; else lo = t;
         }
         double t = lo + (hi-lo)*.5;
-        eliminate(t, dt, response, freeSlip, fluidCoefficient, fluidCapacity, lockupCapacity, w);
+        eliminate(t, dt, response, freeSlip, fluidCoefficient, fluidCapacity, linearFluid, lockupCapacity, w);
         w.torque[2] = t;
         for (int i = 0; i < 3; i++) {
             w.nextSlip[i] = freeSlip[i] - dt*(response[3*i]*w.torque[0]
@@ -209,24 +240,25 @@ public final class MixedPassiveCouplingSolver {
     }
 
     private static double eliminate(double t, double dt, double[] a, double[] v,
-                                    double coefficient, double capacity, double lockCapacity, Workspace w) {
+                                    double coefficient, double capacity, boolean linearFluid,
+                                    double lockCapacity, Workspace w) {
         double x = v[0]-dt*a[2]*t, y = v[1]-dt*a[5]*t;
         double f, lock;
         if (lockCapacity == 0) {
-            f = quadratic(x, dt*a[0], coefficient, capacity); lock = 0;
+            f = fluidScalar(x, dt*a[0], coefficient, capacity, linearFluid); lock = 0;
         } else if (a[4] == 0) {
             // A PSD zero diagonal has a zero row. Dry friction is then a bounded
             // load against a prescribed speed, including the all-zero response.
-            f = quadratic(x, dt*a[0], coefficient, capacity);
+            f = fluidScalar(x, dt*a[0], coefficient, capacity, linearFluid);
             lock = y == 0 ? 0 : Math.copySign(lockCapacity, y);
         } else {
             double ratio = a[1]/a[4];
             double schur = Math.max(0, a[0]-ratio*a[3]);
-            f = quadratic(x-ratio*y, dt*schur, coefficient, capacity);
+            f = fluidScalar(x-ratio*y, dt*schur, coefficient, capacity, linearFluid);
             lock = (y/dt-a[3]*f)/a[4];
             if (Math.abs(lock) > lockCapacity) {
                 lock = Math.copySign(lockCapacity, lock);
-                f = quadratic(x-dt*a[1]*lock, dt*a[0], coefficient, capacity);
+                f = fluidScalar(x-dt*a[1]*lock, dt*a[0], coefficient, capacity, linearFluid);
             }
         }
         w.torque[0] = f; w.torque[1] = lock;
@@ -234,6 +266,14 @@ public final class MixedPassiveCouplingSolver {
         if (!Double.isFinite(f) || !Double.isFinite(lock) || !Double.isFinite(slip))
             throw new ArithmeticException("Mixed passive elimination overflow");
         return slip;
+    }
+
+    private static double fluidScalar(double b, double alpha, double coefficient, double capacity, boolean linearFluid) {
+        if (!linearFluid) return quadratic(b, alpha, coefficient, capacity);
+        if (b == 0 || coefficient == 0 || capacity == 0) return 0;
+        double denominator = 1 + alpha * coefficient;
+        double magnitude = Double.isFinite(denominator) ? coefficient * Math.abs(b) / denominator : Math.abs(b) / alpha;
+        return Math.copySign(Math.min(magnitude, capacity), b);
     }
 
     /** T=c*s*abs(s), s=b-alpha*T. The quadratic slip root uses logs to avoid

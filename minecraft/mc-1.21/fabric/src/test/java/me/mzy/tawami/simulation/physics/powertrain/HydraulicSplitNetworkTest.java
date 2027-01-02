@@ -101,7 +101,8 @@ class HydraulicSplitNetworkTest {
             double pumpEnd=200-DT*pt.transmittedTorque(0)/1.1;
             double turbineEnd=pt.debugActiveRatio()*ratio[p]*(end[2*p]+end[2*p+1]);
             double fluidSlip=pumpEnd-multiplier*turbineEnd;
-            assertEquals(Math.clamp(parameters.coefficient()*fluidSlip*Math.abs(fluidSlip),
+            double conductance=parameters.conductance(200,initialSpeed,multiplier);
+            assertEquals(Math.clamp(conductance*fluidSlip,
                     -parameters.fluidTorqueCapacity(),parameters.fluidTorqueCapacity()),fluid,3e-3);
             coulomb(lock,pumpEnd-turbineEnd,parameters.lockupTorqueCapacity()*.5);
             double before=HydraulicCoupledPowertrainTest.energy(v);

@@ -39,10 +39,25 @@ class HydrodynamicCouplingSolverTest {
         double dt = .1, inertia = .5, compliance = .25, freeSlip = 10;
         HydrodynamicCouplingSolver.solve(dt, 13, 3, inertia, compliance, 0, p, out);
         double response = 1 / inertia + compliance;
-        // Post-slip x solves dt*A*K*x²+x-freeSlip=0; rationalized positive root.
-        double x = 2 * freeSlip / (1 + Math.sqrt(1 + 4 * dt * response * p.coefficient() * freeSlip));
-        assertEquals(p.coefficient() * x * x, out.fluidTorque, 1e-11);
+        double conductance = p.conductance(13, 3, 1);
+        // Post-slip x solves x + dt*A*g*x = freeSlip.
+        double x = freeSlip / (1 + dt * response * conductance);
+        assertEquals(conductance * x, out.fluidTorque, 1e-11);
         assertEquals(x, out.nextPumpAV - out.nextTurbineAV, 1e-11);
+    }
+
+    @Test
+    void highSpeedSmallSlipTransfersTurbomachineryTorqueRatherThanPureSlipSquared() {
+        var p = parameters(Double.POSITIVE_INFINITY, 0);
+        var out = new HydrodynamicCouplingSolver.Result();
+        double pumpAV = 5000 * Math.PI / 30;
+        double turbineAV = 4500 * Math.PI / 30;
+        HydrodynamicCouplingSolver.solve(.0005, pumpAV, turbineAV, 1000, 0, 0, p, out);
+        // Euler/Föttinger scaling: T ~ K * (pumpAV^2 - turbineAV^2) >> K * (pumpAV - turbineAV)^2.
+        double slip = pumpAV - turbineAV;
+        double expected = p.coefficient() * (pumpAV * pumpAV - turbineAV * turbineAV);
+        assertEquals(expected, out.fluidTorque, 1.0);
+        assertTrue(out.fluidTorque > 15 * p.coefficient() * slip * slip);
     }
 
     @Test
@@ -68,7 +83,8 @@ class HydrodynamicCouplingSolverTest {
             var p = parameters(random.nextDouble() * 1000, random.nextDouble() * 1000);
             HydrodynamicCouplingSolver.solve(dt, pump, turbine, inertia, compliance, command, p, out);
             double slip = out.nextPumpAV - out.multiplier * out.nextTurbineAV;
-            double expectedFluid = Math.copySign(Math.min(p.coefficient() * slip * slip, p.fluidTorqueCapacity()), slip);
+            double conductance = p.conductance(pump, turbine, out.multiplier);
+            double expectedFluid = Math.copySign(Math.min(conductance * Math.abs(slip), p.fluidTorqueCapacity()), slip);
             assertEquals(expectedFluid, out.fluidTorque, 2e-8);
             double lockSlip = out.nextPumpAV - out.nextTurbineAV;
             assertTrue(Math.abs(out.lockupTorque) <= command * p.lockupTorqueCapacity() + 1e-9);

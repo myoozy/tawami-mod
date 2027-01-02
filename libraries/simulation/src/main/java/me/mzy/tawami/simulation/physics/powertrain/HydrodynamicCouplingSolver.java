@@ -7,11 +7,14 @@ package me.mzy.tawami.simulation.physics.powertrain;
  *
  * Original passive three-port hydraulic surrogate, with a parallel dry lockup clutch.
  * This is not a measured converter characteristic or a reproduction of another engine.
- * A step freezes the selected turbine/pump torque multiplier m, then solves both
- * fluid torque and bounded lockup torque together using backward Euler.
- * Pump torque opposes delta = pumpAV - m*turbineAV; turbine torque is m times pump
- * fluid torque. The stator/housing receives (1-m)*fluidTorque, conserving angular
- * momentum. Fluid dissipation is fluidTorque*delta >= 0, lockup dissipation is
+ * A step freezes the selected turbine/pump torque multiplier m and Euler/Föttinger speed
+ * scale (|pumpAV| + m*|turbineAV|) on free endpoint speeds, then solves both fluid
+ * torque and bounded lockup torque together using backward Euler.
+ * Pump torque opposes delta = pumpAV - m*turbineAV with conductance
+ * g = coefficient * (|pumpAV| + m*|turbineAV|), reducing to coefficient*pumpAV^2 at stall
+ * and coefficient*(pumpAV^2 - (m*turbineAV)^2) in forward operation. Turbine torque is
+ * m times pump fluid torque. The stator/housing receives (1-m)*fluidTorque, conserving
+ * angular momentum. Fluid dissipation is fluidTorque*delta >= 0, lockup dissipation is
  * lockTorque*(pumpAV-turbineAV) >= 0 at the end of the step.
  */
 public final class HydrodynamicCouplingSolver {
@@ -51,6 +54,11 @@ public final class HydrodynamicCouplingSolver {
         public static Parameters projectDefaults() {
             return calibrated(.30, 10, 1.8, .9, Double.POSITIVE_INFINITY, 0);
         }
+
+        /** Frozen Euler/Föttinger step conductance: coefficient * (|pumpAV| + m*|turbineAV|). */
+        public double conductance(double pumpAV, double turbineAV, double multiplier) {
+            return coefficient * (Math.abs(pumpAV) + multiplier * Math.abs(turbineAV));
+        }
     }
 
     public static final class Result {
@@ -89,6 +97,7 @@ public final class HydrodynamicCouplingSolver {
             throw new IllegalArgumentException("Invalid hydraulic endpoint state");
         double inversePump = 1 / pumpInertia;
         double m = multiplier(pumpAV, turbineAV, p);
+        double conductance = p.conductance(pumpAV, turbineAV, m);
         double a11 = inversePump + m * m * turbineCompliance;
         double a12 = inversePump + m * turbineCompliance;
         double a22 = inversePump + turbineCompliance;
@@ -97,8 +106,9 @@ public final class HydrodynamicCouplingSolver {
         double lockCapacity = p.lockupTorqueCapacity * lockupCommand;
         double initialLock = lockTorque(0, dt, lockSlip, a12, a22, lockCapacity);
         double fluidOnlySlip = weightedSlip - dt * a12 * initialLock;
-        double bound = demand(fluidOnlySlip, p);
+        double bound = demand(fluidOnlySlip, conductance, p.fluidTorqueCapacity);
         if (!Double.isFinite(a11) || !Double.isFinite(a12) || !Double.isFinite(a22)
+                || !Double.isFinite(conductance)
                 || !Double.isFinite(weightedSlip) || !Double.isFinite(fluidOnlySlip) || !Double.isFinite(bound))
             throw new IllegalArgumentException("Hydraulic response overflow");
         double lower = Math.min(0, bound), upper = Math.max(0, bound);
@@ -109,7 +119,7 @@ public final class HydrodynamicCouplingSolver {
             if (torque == lower || torque == upper) break;
             double lock = lockTorque(torque, dt, lockSlip, a12, a22, lockCapacity);
             double postSlip = weightedSlip - dt * (a11 * torque + a12 * lock);
-            double residual = torque - demand(postSlip, p);
+            double residual = torque - demand(postSlip, conductance, p.fluidTorqueCapacity);
             if (residual > 0) upper = torque;
             else lower = torque;
         }
@@ -150,10 +160,10 @@ public final class HydrodynamicCouplingSolver {
         return Math.clamp((slip / dt - a12 * fluid) / a22, -capacity, capacity);
     }
 
-    private static double demand(double slip, Parameters p) {
-        if (p.coefficient == 0 || p.fluidTorqueCapacity == 0) return 0;
-        double magnitude = p.coefficient * Math.abs(slip) * Math.abs(slip);
-        return Math.copySign(Math.min(magnitude, p.fluidTorqueCapacity), slip);
+    private static double demand(double slip, double conductance, double fluidCapacity) {
+        if (conductance == 0 || fluidCapacity == 0 || slip == 0) return 0;
+        double magnitude = conductance * Math.abs(slip);
+        return Math.copySign(Math.min(magnitude, fluidCapacity), slip);
     }
 
     private static boolean finiteNonnegative(double value) { return Double.isFinite(value) && value >= 0; }

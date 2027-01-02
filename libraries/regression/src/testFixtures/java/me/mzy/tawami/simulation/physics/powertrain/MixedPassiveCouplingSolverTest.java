@@ -20,8 +20,8 @@ class MixedPassiveCouplingSolverTest {
             double m=HydrodynamicCouplingSolver.multiplier(pump,turbine,p), ip=1/inertia;
             double[] a={ip+m*m*compliance,ip+m*compliance,0,
                     ip+m*compliance,ip+compliance,0,0,0,0};
-            MixedPassiveCouplingSolver.solve(dt,a,new double[]{pump-m*turbine,pump-turbine,0},
-                    p.coefficient(),p.fluidTorqueCapacity(),p.lockupTorqueCapacity(),false,0,1,0,w);
+            MixedPassiveCouplingSolver.solveLinearFluid(dt,a,new double[]{pump-m*turbine,pump-turbine,0},
+                    p.conductance(pump,turbine,m),p.fluidTorqueCapacity(),p.lockupTorqueCapacity(),false,0,1,0,w);
             HydrodynamicCouplingSolver.solve(dt,pump,turbine,inertia,compliance,1,p,old);
             assertEquals(old.fluidTorque,w.torque[0],1e-7);
             assertEquals(old.lockupTorque,w.torque[1],1e-7);
