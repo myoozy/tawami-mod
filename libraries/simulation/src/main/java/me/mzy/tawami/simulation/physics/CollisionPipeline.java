@@ -552,6 +552,7 @@ public final class CollisionPipeline {
                             if (self && triangleVehicle.excludesSelfContact(node, nA, nB, nC)) continue;
                             float thickness = self ? triangleVehicle.selfContactClearance.thickness(triangle, node)
                                     : SOFT_CONTACT_THICKNESS;
+                            if (thickness <= 0.0f) continue;
                             buffer.add(nodeVehicle, node, triangleVehicle, nA, nB, nC, thickness);
                         }
                     }
