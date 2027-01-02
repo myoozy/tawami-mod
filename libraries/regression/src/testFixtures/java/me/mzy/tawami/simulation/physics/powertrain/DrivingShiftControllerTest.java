@@ -194,6 +194,23 @@ class DrivingShiftControllerTest {
         assertTrue(controller.lockup() > 0);
     }
 
+    @Test void automaticUpshiftsAtRedlineUnderConverterSlipWithoutHuntingAtStandstill() {
+        var controller = controller(Kind.AT, Map.of("highShiftUpRPM", 5600, "highShiftDownRPM", 2600));
+        gears.select(2);
+        // At standstill (speed = 0), converter stall near redline must not prematurely upshift into 2nd.
+        step(controller, .20, 0, 0, 1, 0, 5850, 0, 0, 0, 0);
+        assertEquals(2, gears.index());
+        // With wheelspin hold active, redline must still hold the gear.
+        step(controller, .20, 0, 0, 1, 0, 5850, 1500, 15, 0, 6);
+        assertEquals(2, gears.index());
+        // Once rolling above 2nd gear's downshift threshold without slip hold, redline engine RPM upshifts even
+        // while ground-speed turbine RPM (15 * 100 * 3 = 4500) is still below highShiftUpRPM (5600).
+        controller.reset();
+        gears.select(2);
+        step(controller, .20, 0, 0, 1, 0, 5850, 1500, 15, 0, 0);
+        assertEquals(3, gears.index());
+    }
+
     private DrivingShiftController controller(Kind kind, Map<String, Object> authored) {
         return new DrivingShiftController(kind, gears, 800, 6000, authored, Map.of());
     }

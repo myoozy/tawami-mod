@@ -190,6 +190,106 @@ class PressureWheelReactionTest {
         assertForcesZero(vehicle.nodes, ARM);
     }
 
+    @Test
+    void brakeConstraintUsesRelativeAngularVelocityBetweenHubAndReactionArm() {
+        SoftBodyVehicle vehicle = reactionRig(false);
+        NodeContainer nodes = vehicle.nodes;
+        WheelContainer wheels = vehicle.wheels;
+        wheels.nodeArmNode[0] = ARM;
+        wheels.nodeCouplingNode[0] = -1; // defaults to AXLE_INNER
+        wheels.brakeTorque[0] = 1200.0f;
+        wheels.brakeSpring[0] = 125.0f;
+        wheels.brakeInputSplit[0] = 1.0f;
+        wheels.brakeSplitCoef[0] = 1.0f;
+
+        // Rotate both the hub ring and the (AXLE_INNER, ARM) brake lever at the same
+        // angular velocity about the +X axle: relative speed is zero, so no brake torque
+        // should build.
+        float omega = 5.0f;
+        spinWheelForward(nodes, omega);
+        float dy = nodes.posY[ARM] - nodes.posY[AXLE_INNER];
+        float dz = nodes.posZ[ARM] - nodes.posZ[AXLE_INNER];
+        nodes.velY[ARM] = -omega * dz;
+        nodes.velZ[ARM] = omega * dy;
+
+        wheels.applyServiceBrakes(1.0f, 0.0005f);
+
+        assertEquals(0.0f, wheels.brakeAngle[0], 1e-6f,
+                "rigid-body co-rotation of hub and brake lever must not wind up brakeAngle");
+        double[] hubMoment = moment(nodes, HUB0, HUB1, HUB2, HUB3);
+        double[] reactionMoment = moment(nodes, AXLE_INNER, ARM);
+        assertEquals(0.0, hubMoment[0], 1e-2, "co-rotation must not generate hub brake torque");
+        assertEquals(0.0, reactionMoment[0], 1e-2, "co-rotation must not generate reaction torque");
+    }
+
+    @Test
+    void highBrakeSpringWithBrakeReactionStaysPassiveAndDampsOut() {
+        SoftBodyVehicle vehicle = reactionRig(false);
+        NodeContainer nodes = vehicle.nodes;
+        WheelContainer wheels = vehicle.wheels;
+        wheels.nodeArmNode[0] = ARM;
+        wheels.nodeCouplingNode[0] = -1;
+        wheels.brakeTorque[0] = 1200.0f;
+        wheels.brakeSpring[0] = 125.0f;
+        wheels.brakeInputSplit[0] = 1.0f;
+        wheels.brakeSplitCoef[0] = 1.0f;
+
+        // Small initial hub spin on a free-floating hub + brake lever; without
+        // relative-velocity integration and damping, applyBrakeReaction pumps energy
+        // into the coupled hub/arm mode. With a passive internal constraint, total
+        // kinetic energy must not grow and hub/arm must lock to a common angular speed.
+        spinWheelForward(nodes, 1.0f);
+        double initialKineticEnergy = kineticEnergy(nodes);
+
+        float dt = 0.0005f;
+        float maxSpeed = 0.0f;
+        for (int step = 0; step < 400; step++) {
+            for (int i = 0; i < nodes.count; i++) {
+                nodes.forceX[i] = nodes.forceY[i] = nodes.forceZ[i] = 0.0f;
+            }
+            wheels.applyServiceBrakes(1.0f, dt);
+            integrateForces(nodes, dt);
+            for (int i = 0; i < nodes.count; i++) {
+                nodes.posX[i] += nodes.velX[i] * dt;
+                nodes.posY[i] += nodes.velY[i] * dt;
+                nodes.posZ[i] += nodes.velZ[i] * dt;
+                float speed = (float) Math.sqrt(
+                        nodes.velX[i] * nodes.velX[i]
+                        + nodes.velY[i] * nodes.velY[i]
+                        + nodes.velZ[i] * nodes.velZ[i]);
+                if (speed > maxSpeed) maxSpeed = speed;
+            }
+        }
+
+        double finalKineticEnergy = kineticEnergy(nodes);
+        double dx = nodes.posX[ARM] - nodes.posX[AXLE_INNER];
+        double dy = nodes.posY[ARM] - nodes.posY[AXLE_INNER];
+        double dz = nodes.posZ[ARM] - nodes.posZ[AXLE_INNER];
+        double dvx = nodes.velX[ARM] - nodes.velX[AXLE_INNER];
+        double dvy = nodes.velY[ARM] - nodes.velY[AXLE_INNER];
+        double dvz = nodes.velZ[ARM] - nodes.velZ[AXLE_INNER];
+        double armOmega = (dy * dvz - dz * dvy) / (dx * dx + dy * dy + dz * dz);
+        double relativeOmega = wheels.getAngularVelocity(0) - armOmega;
+
+        assertTrue(maxSpeed < 1.0f, "coupled brake spring must not amplify speeds: maxSpeed=" + maxSpeed);
+        assertTrue(finalKineticEnergy <= initialKineticEnergy + 1e-3,
+                "passive brake constraint must not inject kinetic energy: initial="
+                        + initialKineticEnergy + ", final=" + finalKineticEnergy);
+        assertTrue(Math.abs(relativeOmega) < 0.05,
+                "hub and brake lever must lock together smoothly: relOmega=" + relativeOmega);
+    }
+
+    private static double kineticEnergy(NodeContainer nodes) {
+        double ke = 0.0;
+        for (int i = 0; i < nodes.count; i++) {
+            double v2 = (double) nodes.velX[i] * nodes.velX[i]
+                    + (double) nodes.velY[i] * nodes.velY[i]
+                    + (double) nodes.velZ[i] * nodes.velZ[i];
+            ke += 0.5 * nodes.mass[i] * v2;
+        }
+        return ke;
+    }
+
     /**
      * Builds a single-wheel vehicle. When {@code mirrored} is true the axle is placed on the
      * opposite side with wheelDir = -1, so the wheel reports the same forward-positive axis.

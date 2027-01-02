@@ -8,6 +8,7 @@ package me.mzy.tawami.simulation.physics.powertrain;
 public final class ProjectSuperchargerPreparedDriver {
     public static final double MAX_STEP_SECONDS = (double)(float).0005;
     private static final double PSI_RATIO = 6894.757293168 / 101325;
+    private static final double AIR_ADIABATIC_EXPONENT = 1.4;
 
     /** Typed roots/always-engaged inputs, not a selected-JBeam admission mapper. */
     public static final class Inputs {
@@ -71,7 +72,7 @@ public final class ProjectSuperchargerPreparedDriver {
 
     public static double combustionGain(double pressurePSI) {
         nonnegative(pressurePSI);
-        double gain=1+pressurePSI*PSI_RATIO; finite(gain); return gain;
+        double gain=Math.pow(1+pressurePSI*PSI_RATIO,1/AIR_ADIABATIC_EXPONENT); finite(gain); return gain;
     }
 
     /** SC04 target; callers must distinguish unsupported speed from valid zero. */

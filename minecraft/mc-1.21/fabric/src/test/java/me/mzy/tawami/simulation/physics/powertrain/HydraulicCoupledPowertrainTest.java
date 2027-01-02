@@ -53,6 +53,7 @@ class HydraulicCoupledPowertrainTest {
         for(var rows:List.of(SplitPowertrainRuntimeTest.devices(Map.of("splitType","locked","lockTorque",100),true,1,1),
                 CenterPowertrainTest.devices(Map.of("diffType","activeLock","lockTorque",100),true,1,1))) {
             var v=rig(rows); v.powertrain.selectGear(0,2);
+            v.powertrain.engineState(0).angularVelocity=200;
             if(v.powertrain.hasDifferentialLock(0)) v.powertrain.setDifferentialLockRatio(0,1);
             for(int w=0;w<4;w++) CenterPowertrainTest.speed(v,w,w<2?30:0);
             v.powertrain.solve(.01f);
