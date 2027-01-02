@@ -271,8 +271,9 @@ final class VehicleStabilityAllocator {
                                           double ux, double uy, double uz,
                                           double m00, double m01, double m02,
                                           double m11, double m12, double m22) {
-        if (mass <= KINDA_SMALL_NUMBER || sumW2 <= 0.0) return 0.0;
+        if (mass <= KINDA_SMALL_NUMBER) return 0.0;
         double budget = budgetScale * mass;
+        double divisor = sumW2 > KINDA_SMALL_NUMBER ? sumW2 : 1.0;
 
         // Orthonormal basis (e1, e2) for the plane perpendicular to unit rail axis u.
         double rx = Math.abs(ux) < 0.9 ? 1.0 : 0.0;
@@ -281,7 +282,7 @@ final class VehicleStabilityAllocator {
         double e1y = -rx * uz;
         double e1z = rx * uy - ry * ux;
         double e1Len = Math.sqrt(e1x * e1x + e1y * e1y + e1z * e1z);
-        if (e1Len < KINDA_SMALL_NUMBER) return Math.max(0.0, budget / sumW2);
+        if (e1Len < KINDA_SMALL_NUMBER) return Math.max(0.0, budget / divisor);
         e1x /= e1Len; e1y /= e1Len; e1z /= e1Len;
         double e2x = uy * e1z - uz * e1y;
         double e2y = uz * e1x - ux * e1z;
@@ -302,7 +303,7 @@ final class VehicleStabilityAllocator {
         double lambdaMaxPerp = 0.5 * ((p11 + p22) + Math.sqrt(diff * diff + 4.0 * p12 * p12));
 
         double remaining = Math.max(0.0, budget - lambdaMaxPerp);
-        return remaining / sumW2;
+        return remaining / divisor;
     }
 
     private static Registration register(SoftBodyVehicle vehicle, float invDt, float safetyFraction) {

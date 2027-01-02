@@ -167,4 +167,37 @@ class SlideNodeStabilityTest {
         assertTrue(radialOffset < 0.02f,
                 "Expected bs2 to stay attached to rail, radialOffset=" + radialOffset);
     }
+
+    @Test
+    void endpointSlidenodeKeepsRadialCapAndFixToRailZerosRestOffset() {
+        JsonObject root = JsonParser.parseString("""
+                {
+                  "nodes": [
+                    ["id", "posX", "posY", "posZ"],
+                    {"nodeWeight": 3.0},
+                    ["rA", 0.0, 1.0, 0.0],
+                    ["rB", 0.0, 0.0, 0.0],
+                    ["sFixed", 0.0, -0.03, 0.0],
+                    ["sOffset", 0.05, 0.5, 0.0]
+                  ],
+                  "rails": {
+                    "rail_0": {"links:": ["rA", "rB"]}
+                  },
+                  "slidenodes": [
+                    ["id:", "railName", "attached", "fixToRail", "tolerance", "spring", "strength", "capStrength"],
+                    ["sFixed", "rail_0", true, true, 0.0, 2001000, "FLT_MAX", "FLT_MAX"],
+                    ["sOffset", "rail_0", true, false, 0.0, 2001000, "FLT_MAX", "FLT_MAX"]
+                  ]
+                }
+                """).getAsJsonObject();
+        SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
+        assertTrue(new JBeamAssembler().assembleVehicle("root", Map.of(), Map.of("root", root), vehicle));
+        assertEquals(2, vehicle.slidenodes.count);
+        // sFixed starts 3cm past rB (t=1, wA=0): fixToRail=true must zero restDist and keep full radial cap.
+        assertEquals(0.0f, vehicle.slidenodes.restDist[0], 1e-6f);
+        assertTrue(vehicle.slidenodes.stabilitySpringCap[0] >= 2_001_000.0f,
+                "Inactive rail endpoint must not zero slidenode cap, got " + vehicle.slidenodes.stabilitySpringCap[0]);
+        // sOffset has fixToRail=false: preserves its 5cm rest distance from the rail.
+        assertEquals(0.05f, vehicle.slidenodes.restDist[1], 1e-5f);
+    }
 }

@@ -182,8 +182,13 @@ public final class PhysicsSpecs {
             String node,
             String[] railNodes,
             float spring,
-            float damp
-    ) {}
+            float damp,
+            boolean fixToRail
+    ) {
+        public SlideNodeSpec(String node, String[] railNodes, float spring, float damp) {
+            this(node, railNodes, spring, damp, true);
+        }
+    }
 
     public record WheelHubSpec(
             String wheelName,

@@ -488,7 +488,8 @@ public class SoftBodyVehicle {
             nodes.slideDegree[nId]++;
             nodes.slideDegree[bestA]++;
             nodes.slideDegree[bestB]++;
-            slidenodes.addSlideNode(spec, nId, bestA, bestB, (float) bestRestDist);
+            float restDist = spec.fixToRail() ? 0.0f : (float) bestRestDist;
+            slidenodes.addSlideNode(spec, nId, bestA, bestB, restDist);
         }
     }
 
