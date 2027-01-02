@@ -12,6 +12,16 @@ See the [source overview and versioned records](../../SOURCE_PROVENANCE.md).
   deduplication across mounts of the same source part are Tawami designs.
   Synthetic tests cover separate child selections and one shared physical mount.
 
+- **Unconnected off-port branches on single-output ideal connectors.** Informed
+  by public JBeam `outputPortOverride` single-output connector conventions and
+  JBeam-only inspection of an FWD vehicle configuration that leaves an unused
+  rear driveline mounted on port 1 of a port-2 transfer-case shaft (no BeamNG
+  or mod Lua was read). Pruning error-free off-port subtrees under
+  `CompilePolicy.DIAGNOSED_FALLBACK` when the active output port has a
+  wheel-bearing branch (while keeping `CompilePolicy.STRICT` and miswired
+  connectors strict) is a Tawami design covered by synthetic
+  `PowertrainFallbackTest` cases.
+
 ## COLLADA mesh naming
 
 - **Exact-name precedence over cleaned suffixes.** Informed by black-box

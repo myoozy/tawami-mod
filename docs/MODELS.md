@@ -65,6 +65,11 @@ bounded fallback rules are:
   cannot reach any prime mover even through unresolved duplicates) drop the
   disconnected variant row(s) (genuinely ambiguous duplicates where zero or
   multiple declarations are potentially reachable still reject);
+- unconnected off-port branches (no prime mover, no parser or validation
+  errors) attached to a single-output ideal connector (`shaft`,
+  `torsionReactor`, or `rangeBox`) on a port other than its active
+  `outputPortOverride` / default port 1, whenever the active port has a
+  wheel-bearing branch, are pruned;
 - unloaded dead-end branches (no wheel reference, no prime mover, no parser or
   validation errors) attached to a multi-output carrier or sharing a port with
   a wheel-bearing sibling are pruned;
