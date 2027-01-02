@@ -506,7 +506,8 @@ public final class BaselinePowertrainCompiler {
             }
             if (drive.center() != null && DifferentialLockPolicy.applies(drive.center().device().parameters())) {
                 Device device = drive.center().device();
-                diagnostics.add(device.name() + ": Tawami finite Coulomb central lock, activeLock initial release / locked initial full; explicit setDifferentialLockRatio only;"
+                diagnostics.add(device.name() + ": Tawami finite Coulomb central lock, diffTorqueSplit is port 1 share (default 0.5);"
+                        + " activeLock initial release / locked initial full; explicit setDifferentialLockRatio only;"
                         + " missing capacity calibrated from rated base-engine carrier moment, not an upstream default; spring/automatic DSE control not modeled");
             }
             if(drive.branchCarrier()!=null) diagnostics.add(drive.branchCarrier().device().name()
@@ -767,11 +768,6 @@ public final class BaselinePowertrainCompiler {
                             && (!finite(device.parameters().get("diffTorqueSplit"))
                             || number(device, "diffTorqueSplit", 0) <= 0 || number(device, "diffTorqueSplit", 1) >= 1)) {
                         failures.add(device.name() + " central diffTorqueSplit must be finite strictly between 0 and 1");
-                        return;
-                    }
-                    if (DifferentialLockPolicy.applies(device.parameters())
-                            && device.parameters().containsKey("diffTorqueSplit") && number(device, "diffTorqueSplit", .5) != .5) {
-                        failures.add(device.name() + " central lock supports only symmetric diffTorqueSplit=0.5");
                         return;
                     }
                     double weight = number(device, "diffTorqueSplit", .5);

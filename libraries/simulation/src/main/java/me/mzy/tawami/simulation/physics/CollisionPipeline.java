@@ -552,6 +552,7 @@ public final class CollisionPipeline {
                             if (self && triangleVehicle.excludesSelfContact(node, nA, nB, nC)) continue;
                             float thickness = self ? triangleVehicle.selfContactClearance.thickness(triangle, node)
                                     : SOFT_CONTACT_THICKNESS;
+                            if (thickness <= 0.0f) continue;
                             buffer.add(nodeVehicle, node, triangleVehicle, nA, nB, nC, thickness);
                         }
                     }
@@ -751,7 +752,7 @@ public final class CollisionPipeline {
             double worldY = entityY + nodes.posY[i];
             double worldZ = entityZ + nodes.posZ[i];
 
-            if (worldY < 320 && worldY > -70 && snapshot.isSolid(worldX, worldY, worldZ)) {
+            if (worldY < 320 && worldY > -70 && snapshot.surfaceAt(worldX, worldY, worldZ) != VoxelSnapshot.SURFACE_NONE) {
 
                 float oldLocalX = nodes.prevPosX[i];
                 float oldLocalY = nodes.prevPosY[i];
@@ -761,15 +762,17 @@ public final class CollisionPipeline {
                 double oldWorldY = entityY + oldLocalY;
                 double oldWorldZ = entityZ + oldLocalZ;
 
-                boolean hitX = snapshot.isSolid(worldX, oldWorldY, oldWorldZ);
-                boolean hitY = snapshot.isSolid(oldWorldX, worldY, oldWorldZ);
-                boolean hitZ = snapshot.isSolid(oldWorldX, oldWorldY, worldZ);
+                byte surfX = snapshot.surfaceAt(worldX, oldWorldY, oldWorldZ);
+                byte surfY = snapshot.surfaceAt(oldWorldX, worldY, oldWorldZ);
+                byte surfZ = snapshot.surfaceAt(oldWorldX, oldWorldY, worldZ);
+                boolean hitX = surfX != VoxelSnapshot.SURFACE_NONE;
+                boolean hitY = surfY != VoxelSnapshot.SURFACE_NONE;
+                boolean hitZ = surfZ != VoxelSnapshot.SURFACE_NONE;
 
                 if (hitY || hitX || hitZ) {
                     double invDt = 1.0 / dt;
 
                     double reboundCoef = PhysicsWorld.BLOCK_REBOUND;
-                    double blockFriction = PhysicsWorld.BLOCK_FRICTION;
 
                     double gravityImpulse = nodes.mass[i] * Math.abs(PhysicsWorld.GRAVITY) * dt;
 
@@ -783,11 +786,15 @@ public final class CollisionPipeline {
                     double minGravityLoad = nodes.mass[i] * Math.abs(PhysicsWorld.GRAVITY);
                     if (equivalentLoadN < minGravityLoad) equivalentLoadN = minGravityLoad;
 
-                    double mu_s = nodes.friction[i] * blockFriction;
-                    double mu_k = nodes.slidingFriction[i] * blockFriction;
+                    double baseMuS = nodes.friction[i];
+                    double baseMuK = nodes.slidingFriction[i];
+                    boolean isTire = false;
+                    float treadCoef = 0.0f;
 
                     int wIdx = nodes.wheelId[i];
                     if (0 <= wIdx && wIdx < wheels.count) {
+                        isTire = true;
+                        treadCoef = wheels.treadCoef[wIdx];
                         double staticBase  = wheels.frictionCoef[wIdx];
                         double slidingBase = wheels.slidingFrictionCoef[wIdx];
                         double noLoad      = wheels.noLoadCoef[wIdx];
@@ -810,31 +817,42 @@ public final class CollisionPipeline {
                         }
 
                         double dynamicMuMultiplier = slidingBase + (staticBase - slidingBase) * speedFactor;
-                        // Tread interacts with surface roughness. Block contacts have no roughness model.
-                        mu_s = staticBase * loadFactor * blockFriction;
-                        mu_k = dynamicMuMultiplier * loadFactor * blockFriction;
+                        baseMuS = staticBase * loadFactor;
+                        baseMuK = dynamicMuMultiplier * loadFactor;
                     }
 
                     if (hitY) {
+                        double groundMuS = isTire ? GroundSurface.tireStaticFriction(surfY, treadCoef)
+                                : GroundSurface.bodyStaticFriction(surfY);
+                        double groundMuK = isTire ? GroundSurface.tireSlidingFriction(surfY, treadCoef)
+                                : GroundSurface.bodySlidingFriction(surfY);
                         resolveEnvironmentAxisHit(i, nodes.mass[i],
                                 nodes.posY, nodes.velY, oldLocalY,
                                 nodes.posX, nodes.velX, oldLocalX,
                                 nodes.posZ, nodes.velZ, oldLocalZ,
-                                reboundCoef, gravityImpulse, mu_s, mu_k, invDt);
+                                reboundCoef, gravityImpulse, baseMuS * groundMuS, baseMuK * groundMuK, invDt);
                     }
                     if (hitX) {
+                        double groundMuS = isTire ? GroundSurface.tireStaticFriction(surfX, treadCoef)
+                                : GroundSurface.bodyStaticFriction(surfX);
+                        double groundMuK = isTire ? GroundSurface.tireSlidingFriction(surfX, treadCoef)
+                                : GroundSurface.bodySlidingFriction(surfX);
                         resolveEnvironmentAxisHit(i, nodes.mass[i],
                                 nodes.posX, nodes.velX, oldLocalX,
                                 nodes.posY, nodes.velY, oldLocalY,
                                 nodes.posZ, nodes.velZ, oldLocalZ,
-                                reboundCoef, gravityImpulse, mu_s, mu_k, invDt);
+                                reboundCoef, gravityImpulse, baseMuS * groundMuS, baseMuK * groundMuK, invDt);
                     }
                     if (hitZ) {
+                        double groundMuS = isTire ? GroundSurface.tireStaticFriction(surfZ, treadCoef)
+                                : GroundSurface.bodyStaticFriction(surfZ);
+                        double groundMuK = isTire ? GroundSurface.tireSlidingFriction(surfZ, treadCoef)
+                                : GroundSurface.bodySlidingFriction(surfZ);
                         resolveEnvironmentAxisHit(i, nodes.mass[i],
                                 nodes.posZ, nodes.velZ, oldLocalZ,
                                 nodes.posX, nodes.velX, oldLocalX,
                                 nodes.posY, nodes.velY, oldLocalY,
-                                reboundCoef, gravityImpulse, mu_s, mu_k, invDt);
+                                reboundCoef, gravityImpulse, baseMuS * groundMuS, baseMuK * groundMuK, invDt);
                     }
                 }
             }

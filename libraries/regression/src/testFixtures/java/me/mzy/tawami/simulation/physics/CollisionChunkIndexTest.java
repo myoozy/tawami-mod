@@ -380,6 +380,17 @@ class CollisionChunkIndexTest {
         assertEquals(CollisionPipeline.SOFT_CONTACT_THICKNESS, separationX(vehicle), 1.0e-6f);
     }
 
+    @Test
+    void flushAssembledNodeOnTriangleSkipsSelfCollisionCandidate() {
+        SoftBodyVehicle vehicle = assembledSelfCollisionVehicle(0.0f);
+        refit(vehicle);
+        SoftBodyCollisionManager manager = new SoftBodyCollisionManager();
+        CollisionPipeline pipeline = new CollisionPipeline(new VoxelSnapshot(), manager);
+        pipeline.generateChunkCollisionCandidates(vehicle, List.of(vehicle));
+
+        assertEquals(0, manager.contactCount.get());
+    }
+
     private static SoftBodyVehicle assembledSelfCollisionVehicle(float gap) {
         SoftBodyVehicle vehicle = selfCollisionVehicle(-1, -1);
         setNode(vehicle, 3, gap, 0.25f, 0.25f, true);

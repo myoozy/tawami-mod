@@ -24,9 +24,10 @@ at the threshold. A missing mode uses hard limiting. Unsupported modes such as
 intermediate rotors (optional JBeam `defaultVirtualInertia` fields are retained
 as unmodeled). Velocity Jacobians and their negative transpose route wheel and
 mount torque. Supported manual/sequential/DCT and hydraulic paths use shared
-passive kernels; ideal ratios, open differentials (with optional finite
-`diffTorqueSplit` in `(0, 1)` as port 1 share on central/branch carriers; leaf
-axle differentials remain symmetric at `0.5`), and `multiShaft` devices
+passive kernels; ideal ratios, central/branch differentials (open, LSD,
+viscous, `locked`, and `activeLock` with optional finite `diffTorqueSplit` in
+`(0, 1)` as port 1 share; leaf axle differentials remain symmetric at `0.5`),
+and `multiShaft` devices
 (modeled as an equal-share splitter across connected ports) compile to maps.
 
 Single-engine recursive branching trees (including multi-axle 6×6/8×8 layouts,

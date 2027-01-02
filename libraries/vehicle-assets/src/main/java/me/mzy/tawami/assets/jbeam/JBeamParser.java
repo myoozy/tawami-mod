@@ -1182,6 +1182,7 @@ public class JBeamParser {
                     float inlineDamp = currentDamp;
                     boolean inlineDisabled = currentDisabled;
                     boolean attached = true;
+                    boolean fixToRail = true;
 
                     boolean hasInlineObj = row.get(row.size() - 1).isJsonObject();
                     int positionalCount = hasInlineObj ? row.size() - 1 : row.size();
@@ -1190,6 +1191,9 @@ public class JBeamParser {
                     // ["id:", "railName", "attached", "fixToRail", "tolerance", "spring", "strength", "capStrength"]
                     if (positionalCount > 2 && row.get(2).isJsonPrimitive() && row.get(2).getAsJsonPrimitive().isBoolean()) {
                         attached = row.get(2).getAsBoolean();
+                    }
+                    if (positionalCount > 3 && row.get(3).isJsonPrimitive() && row.get(3).getAsJsonPrimitive().isBoolean()) {
+                        fixToRail = row.get(3).getAsBoolean();
                     }
                     if (positionalCount > 5 && !row.get(5).isJsonNull()) {
                         double colSpring = getDoubleCell(row.get(5), Double.NaN, entry.expressionContext());
@@ -1206,6 +1210,9 @@ public class JBeamParser {
                         if (inline.has("attached")) {
                             attached = getBooleanSafe(inline, "attached", attached);
                         }
+                        if (inline.has("fixToRail")) {
+                            fixToRail = getBooleanSafe(inline, "fixToRail", fixToRail);
+                        }
                         inlineSpring = getFloatSafe(inline, "spring", inlineSpring, entry.expressionContext());
                         inlineDamp = getFloatSafe(inline, "damp", inlineDamp, entry.expressionContext());
                     } else if (inlineDisabled) {
@@ -1216,7 +1223,7 @@ public class JBeamParser {
                     // 绑定到轨道
                     String[] links = globalRailMap.get(railName);
                     if (links != null && links.length >= 2) {
-                        vehicle.addSlideNode(new PhysicsSpecs.SlideNodeSpec(nodeId, links, inlineSpring, inlineDamp));
+                        vehicle.addSlideNode(new PhysicsSpecs.SlideNodeSpec(nodeId, links, inlineSpring, inlineDamp, fixToRail));
                     }
                 }
             }

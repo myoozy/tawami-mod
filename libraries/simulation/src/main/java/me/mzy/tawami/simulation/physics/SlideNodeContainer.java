@@ -12,6 +12,13 @@ public class SlideNodeContainer {
     public float[] spring = new float[INIT_SLIDENODE_CAP];
     public float[] damp = new float[INIT_SLIDENODE_CAP];
     public float[] restDist = new float[INIT_SLIDENODE_CAP];
+    public float[] stabilitySpringCap = initCap();
+
+    private static float[] initCap() {
+        float[] cap = new float[INIT_SLIDENODE_CAP];
+        java.util.Arrays.fill(cap, Float.POSITIVE_INFINITY);
+        return cap;
+    }
 
     private void ensureCapacity() {
         if (count >= nodeId.length) {
@@ -22,6 +29,9 @@ public class SlideNodeContainer {
             spring = Utility.expand(spring, newSize);
             damp = Utility.expand(damp, newSize);
             restDist = Utility.expand(restDist, newSize);
+            int oldSize = stabilitySpringCap.length;
+            stabilitySpringCap = Utility.expand(stabilitySpringCap, newSize);
+            java.util.Arrays.fill(stabilitySpringCap, oldSize, newSize, Float.POSITIVE_INFINITY);
             System.out.println("⚠️ [SlideNodeContainer] Resized to: " + newSize);
         }
     }
@@ -34,6 +44,7 @@ public class SlideNodeContainer {
         spring[count] = spec.spring();
         damp[count] = spec.damp();
         restDist[count] = slideRestDist;
+        stabilitySpringCap[count] = Float.POSITIVE_INFINITY;
         count++;
     }
 

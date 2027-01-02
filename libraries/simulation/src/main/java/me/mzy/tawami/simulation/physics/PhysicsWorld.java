@@ -425,7 +425,6 @@ public class PhysicsWorld {
         long t3 = detailedTimings ? System.nanoTime() : 0L;
         activeVehicles.parallelStream().forEach(vehicle -> {
             vehicle.updateLocalOriginCache();
-            vehicle.updateBeamPrecompression(dt);
             vehicle.sampleMotion(dt);
         });
         long t4 = detailedTimings ? System.nanoTime() : 0L;

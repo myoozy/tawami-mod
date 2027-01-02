@@ -74,13 +74,13 @@ final class SelfContactClearance {
                         || vehicle.excludesSelfContact(node, a, b, c)) continue;
                 float px = x - ax, py = y - ay, pz = z - az;
                 float gap = Math.abs(px * nx + py * ny + pz * nz) * inverseLength;
-                if (!(gap > ASSEMBLY_SLACK && gap < THICKNESS)) continue;
+                if (!(gap < THICKNESS)) continue;
                 // Include projections within one contact thickness of a face edge.
                 float distanceSq = CollisionPipeline.pointTriangleDistanceSquared(
                         px, py, pz, abx, aby, abz, acx, acy, acz);
                 if (distanceSq <= gap * gap + THICKNESS * THICKNESS) {
                     nearbyNodes.add(node);
-                    overrides.add(gap - ASSEMBLY_SLACK);
+                    overrides.add(Math.max(0.0f, gap - ASSEMBLY_SLACK));
                 }
             }
         }
