@@ -951,18 +951,19 @@ public final class VehicleInternalForceSolver {
             }
             double absElasticTorque = Math.abs(elasticTorque);
             if (activeSpring > KINDA_SMALL_NUMBER && absElasticTorque > torsionbars.deform[i]) {
-                double maxDeform = torsionbars.strength[i];
                 if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(PLASTIC_CANDIDATES);
-                double permanentDelta = plasticDeltaFromExcess(absElasticTorque - torsionbars.deform[i],
-                        torsionbars.deform[i], maxDeform,
-                        activeSpring, plasticRelaxation);
+                // Ideal-plastic yield (no work-hardening of deform): friction dampers such as
+                // classic lever-arm shocks rely on constant slip torque at deform with FLT_MAX strength.
+                double permanentDelta = ((absElasticTorque - torsionbars.deform[i]) / activeSpring)
+                        * plasticRelaxation;
                 if (permanentDelta > 0.0) {
                     if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(OTHER_PLASTIC);
-                    torsionbars.restAngle[i] += Math.signum(elasticTorque) * permanentDelta;
-                    torsionbars.deform[i] = (float) hardenDeform(torsionbars.deform[i], maxDeform,
-                            activeSpring, permanentDelta);
+                    double sign = Math.signum(elasticTorque);
+                    torsionbars.restAngle[i] += sign * permanentDelta;
                     while (torsionbars.restAngle[i] > Math.PI) torsionbars.restAngle[i] -= Math.PI * 2;
                     while (torsionbars.restAngle[i] < -Math.PI) torsionbars.restAngle[i] += Math.PI * 2;
+                    elasticTorque -= sign * activeSpring * permanentDelta;
+                    torque = elasticTorque - (activeDamp * omega);
                 }
             }
 

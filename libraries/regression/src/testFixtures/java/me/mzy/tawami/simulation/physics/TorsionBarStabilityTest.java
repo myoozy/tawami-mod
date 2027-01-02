@@ -76,4 +76,33 @@ class TorsionBarStabilityTest {
         assertTrue(vehicle.nodes.forceY[0] < -100.0f,
                 "Expected positive precompressionAngle to push hubL downward (-Y), got forceY=" + vehicle.nodes.forceY[0]);
     }
+
+    @Test
+    void frictionDamperTorsionBarYieldsAtConstantTorqueWithoutWorkHardening() {
+        SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("n1", 1.0f, 0.0f, 0.0f, 10.0f, 1.0f, 1.0f, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("n2", 0.0f, 0.0f, 0.0f, 10.0f, 1.0f, 1.0f, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("n3", 0.0f, 0.0f, 1.0f, 10.0f, 1.0f, 1.0f, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("n4", 1.0f, 0.0f, 1.0f, 10.0f, 1.0f, 1.0f, 1, false, false, List.of()));
+
+        float frictionTorque = 25.0f;
+        vehicle.addTorsionBar(new PhysicsSpecs.TorsionBarSpec(
+                "n1", "n2", "n3", "n4",
+                5000.0f, 0.0f, 5000.0f, 0.0f,
+                frictionTorque, Float.MAX_VALUE, 0.0f, 0.0f));
+
+        VehicleInternalForceSolver solver = new VehicleInternalForceSolver(vehicle);
+        // Repeatedly displace n4 far past yield; deform must stay at 25 Nm and torque must stay capped.
+        for (int step = 0; step < 20; step++) {
+            double theta = 0.05 * (step + 1);
+            vehicle.nodes.posX[3] = (float) Math.cos(theta);
+            vehicle.nodes.posY[3] = (float) Math.sin(theta);
+            solver.solve(0.0005f, 1.0f, ElectricSnapshot.EMPTY, 0.0f);
+            assertTrue(Math.abs(vehicle.torsionbars.deform[0] - frictionTorque) < 1e-4f,
+                    "Torsionbar yield threshold must not work-harden: " + vehicle.torsionbars.deform[0]);
+            double forceMag = Math.hypot(vehicle.nodes.forceX[3], vehicle.nodes.forceY[3]);
+            assertTrue(forceMag <= frictionTorque + 1e-2,
+                    "Yielding friction damper force must remain capped near deform torque, got " + forceMag);
+        }
+    }
 }
