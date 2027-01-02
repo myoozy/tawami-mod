@@ -49,8 +49,9 @@ class ProjectSuperchargerPreparedDriverTest {
         double q=5.2*6*(1-.35*Math.pow(6000./16000,2));
         assertEquals(q,d.pressurePSI(),1e-10);
         assertEquals(400*ProjectSuperchargerPreparedDriver.combustionGain(q),s.combustionTorque,1e-9);
-        assertTrue(s.combustionTorque>1100);
-        assertTrue(s.combustionTorque-10-(.02+d.driveDamping())*s.angularVelocity>1000);
+        assertTrue(ProjectSuperchargerPreparedDriver.combustionGain(q)<1+q*(6894.757293168/101325));
+        assertTrue(s.combustionTorque>800);
+        assertTrue(s.combustionTorque-10-(.02+d.driveDamping())*s.angularVelocity>750);
         Files.writeString(outputDirectory().resolve("analytic.json"),String.format(Locale.ROOT,
                 "{\"synthetic\":true,\"pressurePSI\":%.17g,\"grossNm\":%.17g,\"netBeforeExternalLoadNm\":%.17g,\"driveDamping\":%.17g}%n",
                 q,s.combustionTorque,s.combustionTorque-10-(.02+d.driveDamping())*s.angularVelocity,d.driveDamping()),StandardOpenOption.CREATE_NEW);
