@@ -45,6 +45,7 @@ public final class ClientVehicleManager {
     private static final double MIN_INTERACTION_BOUNDS_SIDE = 0.75;
     private static final double MIN_RENDER_BOUNDS_SPAN = 4.0;
     private static final double RENDER_DEFORMATION_MARGIN = 2.0;
+    private static final double MAX_DETACHED_VISIBILITY_DISTANCE = 256.0;
     private static float[] boundsScratch = new float[NodeContainer.INIT_NODE_CAP];
 
     static record BoundsProfile(double interactionSide, double renderMaxSpan) {}
@@ -399,9 +400,16 @@ public final class ClientVehicleManager {
         double entityY = entityFor(vehicle).getY();
         double entityZ = entityFor(vehicle).getZ();
         Box interactionBounds = computeInteractionLocalBounds(vehicle);
-        Box visibilityBounds = computeCappedRenderLocalBounds(nodes, vehicle.renderBoundsMaxSpan);
-        entityFor(vehicle).setBoundingBox(interactionBounds.offset(entityX, entityY, entityZ));
-        entityFor(vehicle).setVisibilityBoundingBox(visibilityBounds.offset(entityX, entityY, entityZ));
+        List<Box> localVisibilityBoxes = computeSuperIslandRenderLocalBounds(
+                nodes, vehicle.flexbodies.renderSuperIslands(), vehicle.renderBoundsMaxSpan);
+        List<Box> worldVisibilityBoxes = new ArrayList<>(localVisibilityBoxes.size());
+        for (Box localBox : localVisibilityBoxes) {
+            worldVisibilityBoxes.add(localBox.offset(entityX, entityY, entityZ));
+        }
+        PhysicsVehicleEntity entity = entityFor(vehicle);
+        entity.setBoundingBox(interactionBounds.offset(entityX, entityY, entityZ));
+        entity.setVisibilityPartBoxes(worldVisibilityBoxes);
+        entity.setVisibilityBoundingBox(unionBoxes(worldVisibilityBoxes));
     }
 
     /**
@@ -519,6 +527,130 @@ public final class ClientVehicleManager {
         if (maxX - minX > half * 2.0) { minX = centerX - half; maxX = centerX + half; }
         if (maxY - minY > half * 2.0) { minY = centerY - half; maxY = centerY + half; }
         if (maxZ - minZ > half * 2.0) { minZ = centerZ - half; maxZ = centerZ + half; }
+        return new Box(minX, minY, minZ, maxX, maxY, maxZ);
+    }
+
+    /**
+     * Per-super-island visibility envelopes so detached parts that fly away from
+     * the main body keep their own tight AABB for frustum culling, while isolated
+     * single-node outliers and physics-exploded fragments remain excluded.
+     */
+    static List<Box> computeSuperIslandRenderLocalBounds(NodeContainer nodes, int[] superIslands, double maxSpan) {
+        int nodeCount = nodes.count;
+        if (nodeCount == 0) {
+            return List.of();
+        }
+        if (superIslands == null || superIslands.length < nodeCount) {
+            return List.of(computeCappedRenderLocalBounds(nodes, maxSpan));
+        }
+
+        int maxIslandId = -1;
+        for (int node = 0; node < nodeCount; node++) {
+            int id = superIslands[node];
+            if (id > maxIslandId) {
+                maxIslandId = id;
+            }
+        }
+        if (maxIslandId < 0) {
+            return List.of(computeCappedRenderLocalBounds(nodes, maxSpan));
+        }
+
+        int islandCount = maxIslandId + 1;
+        int[] counts = new int[islandCount];
+        double[] minX = new double[islandCount];
+        double[] minY = new double[islandCount];
+        double[] minZ = new double[islandCount];
+        double[] maxX = new double[islandCount];
+        double[] maxY = new double[islandCount];
+        double[] maxZ = new double[islandCount];
+        double[] sumX = new double[islandCount];
+        double[] sumY = new double[islandCount];
+        double[] sumZ = new double[islandCount];
+        java.util.Arrays.fill(minX, Double.POSITIVE_INFINITY);
+        java.util.Arrays.fill(minY, Double.POSITIVE_INFINITY);
+        java.util.Arrays.fill(minZ, Double.POSITIVE_INFINITY);
+        java.util.Arrays.fill(maxX, Double.NEGATIVE_INFINITY);
+        java.util.Arrays.fill(maxY, Double.NEGATIVE_INFINITY);
+        java.util.Arrays.fill(maxZ, Double.NEGATIVE_INFINITY);
+
+        for (int node = 0; node < nodeCount; node++) {
+            int id = superIslands[node];
+            if (id < 0 || id >= islandCount) {
+                continue;
+            }
+            double x = nodes.renderSnapCurrX[node];
+            double y = nodes.renderSnapCurrY[node];
+            double z = nodes.renderSnapCurrZ[node];
+            if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) {
+                continue;
+            }
+            counts[id]++;
+            minX[id] = Math.min(minX[id], x);
+            minY[id] = Math.min(minY[id], y);
+            minZ[id] = Math.min(minZ[id], z);
+            maxX[id] = Math.max(maxX[id], x);
+            maxY[id] = Math.max(maxY[id], y);
+            maxZ[id] = Math.max(maxZ[id], z);
+            sumX[id] += x;
+            sumY[id] += y;
+            sumZ[id] += z;
+        }
+
+        ensureBoundsScratchCapacity(nodeCount);
+        double medianX = NodeContainer.medianOfFinite(nodes.renderSnapCurrX, nodeCount, boundsScratch);
+        double medianY = NodeContainer.medianOfFinite(nodes.renderSnapCurrY, nodeCount, boundsScratch);
+        double medianZ = NodeContainer.medianOfFinite(nodes.renderSnapCurrZ, nodeCount, boundsScratch);
+        double maxDistSq = MAX_DETACHED_VISIBILITY_DISTANCE * MAX_DETACHED_VISIBILITY_DISTANCE;
+        double half = Math.max(MIN_RENDER_BOUNDS_SPAN, maxSpan) * 0.5;
+
+        List<Box> boxes = new ArrayList<>(Math.min(islandCount, 16));
+        for (int id = 0; id < islandCount; id++) {
+            int count = counts[id];
+            if (count < 2) {
+                continue;
+            }
+            double cx = sumX[id] / count;
+            double cy = sumY[id] / count;
+            double cz = sumZ[id] / count;
+            double dx = cx - medianX;
+            double dy = cy - medianY;
+            double dz = cz - medianZ;
+            if (dx * dx + dy * dy + dz * dz > maxDistSq) {
+                continue;
+            }
+            double iMinX = minX[id], iMaxX = maxX[id];
+            double iMinY = minY[id], iMaxY = maxY[id];
+            double iMinZ = minZ[id], iMaxZ = maxZ[id];
+            if (iMaxX - iMinX > half * 2.0) { iMinX = cx - half; iMaxX = cx + half; }
+            if (iMaxY - iMinY > half * 2.0) { iMinY = cy - half; iMaxY = cy + half; }
+            if (iMaxZ - iMinZ > half * 2.0) { iMinZ = cz - half; iMaxZ = cz + half; }
+            boxes.add(new Box(iMinX, iMinY, iMinZ, iMaxX, iMaxY, iMaxZ));
+        }
+
+        if (boxes.isEmpty()) {
+            return List.of(computeCappedRenderLocalBounds(nodes, maxSpan));
+        }
+        return boxes;
+    }
+
+    static Box unionBoxes(List<Box> boxes) {
+        if (boxes.size() == 1) {
+            return boxes.get(0);
+        }
+        double minX = Double.POSITIVE_INFINITY;
+        double minY = Double.POSITIVE_INFINITY;
+        double minZ = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY;
+        double maxY = Double.NEGATIVE_INFINITY;
+        double maxZ = Double.NEGATIVE_INFINITY;
+        for (Box box : boxes) {
+            minX = Math.min(minX, box.minX);
+            minY = Math.min(minY, box.minY);
+            minZ = Math.min(minZ, box.minZ);
+            maxX = Math.max(maxX, box.maxX);
+            maxY = Math.max(maxY, box.maxY);
+            maxZ = Math.max(maxZ, box.maxZ);
+        }
         return new Box(minX, minY, minZ, maxX, maxY, maxZ);
     }
 

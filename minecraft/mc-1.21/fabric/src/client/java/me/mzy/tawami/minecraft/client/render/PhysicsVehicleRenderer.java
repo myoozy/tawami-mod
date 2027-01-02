@@ -17,12 +17,15 @@ import me.mzy.tawami.minecraft.client.render.ComputeSkinningPipeline.SubMeshRang
 import me.mzy.tawami.minecraft.entity.PhysicsVehicleEntity;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.ShaderProgram;
+import net.minecraft.client.render.Frustum;
 import net.minecraft.client.render.GameRenderer;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.render.entity.EntityRenderer;
 import net.minecraft.client.render.entity.EntityRendererFactory;
 import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.entity.Entity;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.MathHelper;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
@@ -35,6 +38,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.IntSupplier;
+import java.util.function.Predicate;
 
 public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity> {
 
@@ -68,6 +72,57 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
     @Override
     public Identifier getTexture(PhysicsVehicleEntity entity) {
         return DEFAULT_TEXTURE;
+    }
+
+    @Override
+    public boolean shouldRender(PhysicsVehicleEntity entity, Frustum frustum, double x, double y, double z) {
+        List<Box> partBoxes = entity.getVisibilityPartBoxes();
+        if (partBoxes.isEmpty()) {
+            return super.shouldRender(entity, frustum, x, y, z);
+        }
+        return shouldRenderAnyPart(
+                partBoxes,
+                frustum::isVisible,
+                x, y, z,
+                entity.ignoreCameraFrustum,
+                Entity.getRenderDistanceMultiplier()
+        );
+    }
+
+    static boolean shouldRenderAnyPart(
+            List<Box> partBoxes,
+            Predicate<Box> frustumVisible,
+            double cameraX,
+            double cameraY,
+            double cameraZ,
+            boolean ignoreCameraFrustum,
+            double renderDistanceMultiplier
+    ) {
+        for (Box box : partBoxes) {
+            if (box == null || box.isNaN()) {
+                continue;
+            }
+            double clampedX = MathHelper.clamp(cameraX, box.minX, box.maxX);
+            double clampedY = MathHelper.clamp(cameraY, box.minY, box.maxY);
+            double clampedZ = MathHelper.clamp(cameraZ, box.minZ, box.maxZ);
+            double dx = cameraX - clampedX;
+            double dy = cameraY - clampedY;
+            double dz = cameraZ - clampedZ;
+            double distSq = dx * dx + dy * dy + dz * dz;
+
+            double size = box.getAverageSideLength();
+            if (!Double.isFinite(size) || size <= 0.0) {
+                size = 1.0;
+            }
+            double range = Math.max(1.5, size) * 64.0 * renderDistanceMultiplier;
+            if (distSq >= range * range) {
+                continue;
+            }
+            if (ignoreCameraFrustum || frustumVisible.test(box.expand(0.5))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override

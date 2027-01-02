@@ -8,6 +8,8 @@ import net.minecraft.util.math.Box;
 import org.joml.Vector3d;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -43,6 +45,47 @@ class ClientVehicleBoundsTest {
         assertEquals(-2.0, bounds.minX, 1.0e-6);
         assertEquals(4.0, bounds.maxX, 1.0e-6);
         assertTrue(bounds.maxX < 100.0);
+    }
+
+    @Test
+    void superIslandBoundsKeepDetachedPartAndSkipSingleNodeOrExplodedOutliers() {
+        NodeContainer nodes = nodes(
+                new float[]{-2, -1, 1, 2, 39, 41, 40, 1_000, 500, 501},
+                new float[]{0, 1, 0, 1, 0, 1, 0.5f, 0, 0, 1},
+                new float[]{-1, 1, -1, 1, -1, 1, 0, 0, 0, 1}
+        );
+        // Island 0: main body (4 nodes around x=0)
+        // Island 1: detached part (3 nodes around x=40)
+        // Island 2: single-node outlier at x=1000
+        // Island 3: exploded 2-node island at x=500 (> MAX_DETACHED_VISIBILITY_DISTANCE)
+        int[] superIslands = new int[]{0, 0, 0, 0, 1, 1, 1, 2, 3, 3};
+
+        List<Box> boxes = ClientVehicleManager.computeSuperIslandRenderLocalBounds(nodes, superIslands, 8.0);
+
+        assertEquals(2, boxes.size());
+        assertEquals(-2.0, boxes.get(0).minX, 1.0e-6);
+        assertEquals(2.0, boxes.get(0).maxX, 1.0e-6);
+        assertEquals(39.0, boxes.get(1).minX, 1.0e-6);
+        assertEquals(41.0, boxes.get(1).maxX, 1.0e-6);
+
+        Box union = ClientVehicleManager.unionBoxes(boxes);
+        assertEquals(-2.0, union.minX, 1.0e-6);
+        assertEquals(41.0, union.maxX, 1.0e-6);
+    }
+
+    @Test
+    void superIslandBoundsFallBackWhenPartitionUnavailable() {
+        NodeContainer nodes = nodes(
+                new float[]{-2, 0, 2},
+                new float[]{0, 1, 2},
+                new float[]{-1, 0, 1}
+        );
+
+        List<Box> boxes = ClientVehicleManager.computeSuperIslandRenderLocalBounds(nodes, null, 8.0);
+
+        assertEquals(1, boxes.size());
+        assertEquals(-2.0, boxes.get(0).minX, 1.0e-6);
+        assertEquals(2.0, boxes.get(0).maxX, 1.0e-6);
     }
 
     @Test

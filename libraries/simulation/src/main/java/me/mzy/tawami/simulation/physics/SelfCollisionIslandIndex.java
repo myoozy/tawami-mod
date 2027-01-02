@@ -137,6 +137,7 @@ final class SelfCollisionIslandIndex {
 
         if (superDirty) {
             recomputeSuperIslands(nodeCount);
+            vehicle.flexbodies.renderSuperIslands = Arrays.copyOf(superIsland, nodeCount);
             superDirty = false;
         }
 
