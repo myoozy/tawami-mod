@@ -530,10 +530,86 @@ public class WheelContainer {
                 continue;
             }
 
-            float angularVelocity = getAngularVelocity(wheel);
-            float angleLimit = capacity / stiffness;
+            // When a braking reaction lever (nodeArm) is present, the brake acts as an
+            // internal constraint between the wheel hub and the (nodeCoupling, nodeArm)
+            // pair. Integrating relative angular velocity (omega_wheel - omega_arm) makes
+            // the torque / counter-torque pair passive instead of pumping energy into the
+            // suspension pitch mode.
+            float wheelAngularVelocity = getAngularVelocity(wheel);
+            double armAngularVelocity = 0.0;
+            double armEffectiveInertia = Double.POSITIVE_INFINITY;
+            int nodeArm = nodeArmNode[wheel];
+            if (nodeArm >= 0 && nodeArm < vehicle.nodes.count) {
+                int nodeCoupling = nodeCouplingNode[wheel];
+                if (nodeCoupling < 0) nodeCoupling = node2[wheel];
+                if (nodeCoupling >= 0 && nodeCoupling < vehicle.nodes.count
+                        && nodeCoupling != nodeArm) {
+                    NodeContainer nodes = vehicle.nodes;
+                    double mArm = nodes.mass[nodeArm];
+                    double mCoup = nodes.mass[nodeCoupling];
+                    if (mArm > 0.0 && mCoup > 0.0) {
+                        double ax = nodes.posX[node2[wheel]] - nodes.posX[node1[wheel]];
+                        double ay = nodes.posY[node2[wheel]] - nodes.posY[node1[wheel]];
+                        double az = nodes.posZ[node2[wheel]] - nodes.posZ[node1[wheel]];
+                        double axisLen = Math.sqrt(ax * ax + ay * ay + az * az);
+                        if (axisLen >= 1e-9) {
+                            double dir = wheelDir[wheel] >= 0 ? 1.0 : -1.0;
+                            ax = ax * dir / axisLen;
+                            ay = ay * dir / axisLen;
+                            az = az * dir / axisLen;
+
+                            double dx = nodes.posX[nodeArm] - nodes.posX[nodeCoupling];
+                            double dy = nodes.posY[nodeArm] - nodes.posY[nodeCoupling];
+                            double dz = nodes.posZ[nodeArm] - nodes.posZ[nodeCoupling];
+                            double distSq = dx * dx + dy * dy + dz * dz;
+                            if (distSq >= 1e-9) {
+                                double dvx = nodes.velX[nodeArm] - nodes.velX[nodeCoupling];
+                                double dvy = nodes.velY[nodeArm] - nodes.velY[nodeCoupling];
+                                double dvz = nodes.velZ[nodeArm] - nodes.velZ[nodeCoupling];
+                                // Exact conjugate angular velocity of TorqueReactionSolver's 2-node couple:
+                                // P_arm = (-wheelTorque) * (a . (d x dv)) / |d|^2.
+                                double cx = dy * dvz - dz * dvy;
+                                double cy = dz * dvx - dx * dvz;
+                                double cz = dx * dvy - dy * dvx;
+                                armAngularVelocity = (ax * cx + ay * cy + az * cz) / distSq;
+
+                                double crossX = ay * dz - az * dy;
+                                double crossY = az * dx - ax * dz;
+                                double crossZ = ax * dy - ay * dx;
+                                double crossSq = crossX * crossX + crossY * crossY + crossZ * crossZ;
+                                if (crossSq >= 1e-12) {
+                                    double reducedMass = (mArm * mCoup) / (mArm + mCoup);
+                                    armEffectiveInertia = reducedMass * (distSq * distSq) / crossSq;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Cap the spring's explicit-step stiffness and add proportional torsional
+            // damping so the compliant static-hold constraint stays strictly stable and
+            // damped across high brakeSpring / light-knuckle combinations while still
+            // reaching full static holding capacity.
+            double hubInertia = getDriveRotationalInertia(wheel);
+            double effectiveInertia = hubInertia;
+            if (hubInertia > 1e-9 && Double.isFinite(armEffectiveInertia) && armEffectiveInertia > 1e-9) {
+                effectiveInertia = 1.0 / (1.0 / hubInertia + 1.0 / armEffectiveInertia);
+            }
+            double effectiveStiffness = stiffness;
+            double damping = 0.0;
+            if (effectiveInertia > 1e-9) {
+                double maxStableStiffness = 2.5 * effectiveInertia / ((double) dt * dt);
+                effectiveStiffness = Math.min(effectiveStiffness, maxStableStiffness);
+                double alpha = effectiveStiffness * dt * dt / effectiveInertia;
+                double beta = Math.min(Math.sqrt(alpha), 0.35);
+                damping = beta * effectiveInertia / dt;
+            }
+
+            float relativeAngularVelocity = (float) (wheelAngularVelocity - armAngularVelocity);
+            float angleLimit = (float) (capacity / effectiveStiffness);
             brakeAngle[wheel] = Math.clamp(
-                    brakeAngle[wheel] + angularVelocity * dt,
+                    brakeAngle[wheel] + relativeAngularVelocity * dt,
                     -angleLimit,
                     angleLimit);
 
@@ -541,7 +617,10 @@ public class WheelContainer {
             // to the impulse that would stop the pre-contact angular velocity: ground
             // contact is resolved later in the substep and may require the brake to keep
             // resisting after the wheel has reached zero speed.
-            float wheelTorque = -brakeAngle[wheel] * stiffness;
+            float wheelTorque = (float) Math.clamp(
+                    -brakeAngle[wheel] * effectiveStiffness - damping * relativeAngularVelocity,
+                    -capacity,
+                    capacity);
             applyDriveTorque(wheel, wheelTorque);
             // The pressure-wheel braking counter-torque is the exact opposite of the wheel
             // torque, distributed over nodeArm/nodeCoupling (no-op without a nodeArm).
