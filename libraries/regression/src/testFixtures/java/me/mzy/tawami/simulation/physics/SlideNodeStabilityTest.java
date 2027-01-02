@@ -129,4 +129,42 @@ class SlideNodeStabilityTest {
         assertTrue(vehicle.slidenodes.stabilitySpringCap[0] >= 1_001_000.0f,
                 "Expected collar radial cap >= 1001000, got " + vehicle.slidenodes.stabilitySpringCap[0]);
     }
+
+    @Test
+    void slidenodeStaysAttachedWhenRadialDamperSaturatesBudget() {
+        SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
+        // Analogous to air bumpstop slider bs2 on rail [bs3, bs1] with a heavy
+        // perpendicular bounded damper (bs2-mount) that saturates the node's budget.
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("bs3", 0.0f, 1.0f, 0.0f, 3.0f, 1.0f, 1.0f, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("bs1", 0.0f, 0.0f, 0.0f, 3.0f, 1.0f, 1.0f, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("bs2", 0.0f, 0.5f, 0.0f, 3.0f, 1.0f, 1.0f, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("mount", 0.5f, 0.5f, 0.0f, 10.0f, 1.0f, 1.0f, 1, false, false, List.of()));
+
+        vehicle.addBeam(new PhysicsSpecs.BeamSpec(
+                BeamContainer.BEAM_BOUNDED, "bs2", "mount", null,
+                List.of(), Float.POSITIVE_INFINITY, List.of(), 0, false,
+                500.0f, 100.0f, 250.0f, 100_000.0f, 500_000.0f,
+                1.0f, 0.0f, false, 0.0f,
+                1.0f, 1.0f, -1.0f, -1.0f, 0.01f,
+                0.0f, 0.0f, 0.0f, 0.1f, -1.0f, 15_000.0f, 100.0f, 15_000.0f,
+                0.0f, 0.0f, 0.0f, Float.MAX_VALUE, null));
+        vehicle.addSlideNode(new PhysicsSpecs.SlideNodeSpec("bs2", new String[]{"bs3", "bs1"}, 2_001_000.0f, 0.0f));
+        vehicle.finalizePhysicsSetup();
+
+        // Pull bs2 sideways away from the rail and confirm the slidenode still restores it
+        // even though the perpendicular damper alone consumed the directional budget.
+        assertEquals(0.0f, vehicle.slidenodes.stabilitySpringCap[0], 1.0f);
+        int bs2 = vehicle.nodes.nameToIndex.get("bs2");
+        int bs3 = vehicle.nodes.nameToIndex.get("bs3");
+        int bs1 = vehicle.nodes.nameToIndex.get("bs1");
+        vehicle.nodes.posX[bs2] = 0.25f;
+        VehicleInternalForceSolver solver = new VehicleInternalForceSolver(vehicle);
+        for (int step = 0; step < 2000; step++) {
+            solver.solve(0.0005f, 0.0f, ElectricSnapshot.EMPTY, 0.0f);
+        }
+        float railMidX = 0.5f * (vehicle.nodes.posX[bs3] + vehicle.nodes.posX[bs1]);
+        float radialOffset = Math.abs(vehicle.nodes.posX[bs2] - railMidX);
+        assertTrue(radialOffset < 0.02f,
+                "Expected bs2 to stay attached to rail, radialOffset=" + radialOffset);
+    }
 }

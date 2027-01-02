@@ -951,8 +951,13 @@ public final class VehicleInternalForceSolver {
 
             double directionalCap = slidenodes.stabilitySpringCap[i];
             double singleConstraintCap = 0.50 * effMass * invDt * invDt;
+            double cN = Math.max(1, nodes.degree[nId] + nodes.slideDegree[nId]);
+            double cA = Math.max(1, nodes.degree[aId] + nodes.slideDegree[aId]);
+            double cB = Math.max(1, nodes.degree[bId] + nodes.slideDegree[bId]);
+            double legacyEffMass = 1.0 / ((cN / mN) + (wA * wA * cA / mA) + (wB * wB * cB / mB));
+            double legacyCap = 0.20 * legacyEffMass * invDt * invDt;
             double maxSafeSpring = Double.isFinite(directionalCap)
-                    ? Math.min(directionalCap, singleConstraintCap)
+                    ? Math.min(Math.max(directionalCap, legacyCap), singleConstraintCap)
                     : singleConstraintCap;
             double activeSpring = Math.min(slidenodes.spring[i], maxSafeSpring);
 
