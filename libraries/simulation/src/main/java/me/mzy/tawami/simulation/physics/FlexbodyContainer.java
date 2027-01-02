@@ -14,13 +14,20 @@ public class FlexbodyContainer {
     public boolean isSkinningBound = false;
     // Physics publishes immutable partitions. The renderer never reads live union-find state.
     volatile int[] renderIslands;
+    volatile int[] renderSuperIslands;
     volatile int repairRevision;
     int[] originalIslands;
+    int[] originalSuperIslands;
     float[][] restNodes;
 
     /** Returns the latest immutable node-to-island partition published by physics, or null before first step. */
     public int[] renderIslands() {
         return renderIslands;
+    }
+
+    /** Returns the latest immutable node-to-super-island partition published by physics, or null before first step. */
+    public int[] renderSuperIslands() {
+        return renderSuperIslands;
     }
 
     /** Monotonic counter incremented when the vehicle is repaired/reset. */
@@ -30,6 +37,7 @@ public class FlexbodyContainer {
 
     void captureRestTopology(NodeContainer nodes) {
         originalIslands = renderIslands;
+        originalSuperIslands = renderSuperIslands;
         if (meshCount > 0) {
             restNodes = new float[][]{Arrays.copyOf(nodes.baseX, nodes.count),
                     Arrays.copyOf(nodes.baseY, nodes.count), Arrays.copyOf(nodes.baseZ, nodes.count)};
@@ -38,6 +46,7 @@ public class FlexbodyContainer {
 
     void restoreRenderTopology() {
         renderIslands = originalIslands;
+        renderSuperIslands = originalSuperIslands;
         repairRevision++;
     }
 
@@ -165,6 +174,7 @@ public class FlexbodyContainer {
 
     public void clear() {
         renderIslands = originalIslands = null;
+        renderSuperIslands = originalSuperIslands = null;
         restNodes = null;
         meshCount = 0;
         totalVertexCount = 0;

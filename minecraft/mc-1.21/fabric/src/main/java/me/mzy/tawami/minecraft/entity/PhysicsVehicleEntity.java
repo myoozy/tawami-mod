@@ -39,6 +39,7 @@ public class PhysicsVehicleEntity extends Entity {
     private static final int DAMAGE_WOBBLE_DURATION = 10;
 
     private Box visibilityBoundingBox;
+    private List<Box> visibilityPartBoxes = List.of();
 
     // 【标准构造函数】
     public PhysicsVehicleEntity(EntityType<?> type, World world) {
@@ -103,6 +104,15 @@ public class PhysicsVehicleEntity extends Entity {
     /** Client-only visibility envelope; interaction continues to use the normal entity box. */
     public void setVisibilityBoundingBox(Box box) {
         this.visibilityBoundingBox = box;
+    }
+
+    /** Client-only per-super-island visibility boxes for detached-part frustum culling. */
+    public void setVisibilityPartBoxes(List<Box> boxes) {
+        this.visibilityPartBoxes = boxes == null ? List.of() : boxes;
+    }
+
+    public List<Box> getVisibilityPartBoxes() {
+        return visibilityPartBoxes;
     }
 
     @Override
