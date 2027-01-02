@@ -885,8 +885,10 @@ public final class VehicleInternalForceSolver {
                 torsionbars.precompressionState[i] = precompressionState;
             }
 
+            // Torsion hydro actuation follows the opposite dihedral-angle sign from precompressionAngle
+            // (a positive actuationAngle rotates n4 right-handed around n2->n3).
             double targetAngle = torsionbars.restAngle[i]
-                    + precompressionState + torsionbars.actuationAngle[i];
+                    + precompressionState - torsionbars.actuationAngle[i];
             double deltaAngle = currentAngle - targetAngle;
             while (deltaAngle > Math.PI) deltaAngle -= Math.PI * 2;
             while (deltaAngle < -Math.PI) deltaAngle += Math.PI * 2;

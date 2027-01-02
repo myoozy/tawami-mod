@@ -212,7 +212,7 @@ public final class PropRuntime {
             if (!validNode(n1, nodeCount) || !validNode(n2, nodeCount)
                     || !validNode(n3, nodeCount) || !validNode(n4, nodeCount)) continue;
             double angle = torsionAngle(x, y, z, n1, n2, n3, n4);
-            double delta = wrapAngle(angle - bars.baseRestAngle[barIndex]);
+            double delta = -wrapAngle(angle - bars.baseRestAngle[barIndex]);
             if (!Double.isFinite(delta)) continue;
             double neutral = controls.center[i];
             double endpoint = delta >= neutral ? controls.outLimit[i] : controls.inLimit[i];
@@ -246,7 +246,7 @@ public final class PropRuntime {
         double middleLength=Math.sqrt(b2x*b2x+b2y*b2y+b2z*b2z);
         if (!(middleLength>EPS)) return Double.NaN;
         double crossX=c1y*c2z-c1z*c2y, crossY=c1z*c2x-c1x*c2z, crossZ=c1x*c2y-c1y*c2x;
-        double sine=(crossX*b2x+crossY*b2y+crossZ*b2z)/middleLength;
+        double sine=-(crossX*b2x+crossY*b2y+crossZ*b2z)/middleLength;
         double cosine=c1x*c2x+c1y*c2y+c1z*c2z;
         return Math.atan2(sine,cosine);
     }
