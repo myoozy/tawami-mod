@@ -226,13 +226,13 @@ final class EnvironmentEdgeContacts {
         VoxelSnapshot.VoxelCell cell = snapshot.cellAt(vx, vy, vz);
         if (cell == null || cell.type == VoxelSnapshot.TYPE_AIR) return 0;
         if (cell.type == VoxelSnapshot.TYPE_FULL) {
-            return resolveEdgeBox(nodes, a, b, ex, ey, ez, snapshot, vx, vy, vz,
+            return resolveEdgeBox(nodes, a, b, ex, ey, ez, snapshot, vx, vy, vz, cell.surfaceId,
                     vx, vy, vz, vx + 1.0, vy + 1.0, vz + 1.0, sat, clip) ? 1 : 0;
         }
         int hits = 0;
         float[] aabbs = cell.aabbs;
         for (int i = 0; i < aabbs.length; i += 6) {
-            if (resolveEdgeBox(nodes, a, b, ex, ey, ez, snapshot, vx, vy, vz,
+            if (resolveEdgeBox(nodes, a, b, ex, ey, ez, snapshot, vx, vy, vz, cell.surfaceId,
                     vx + aabbs[i], vy + aabbs[i + 1], vz + aabbs[i + 2],
                     vx + aabbs[i + 3], vy + aabbs[i + 4], vz + aabbs[i + 5], sat, clip)) {
                 hits++;
@@ -243,7 +243,7 @@ final class EnvironmentEdgeContacts {
 
     private static boolean resolveEdgeBox(
             NodeContainer nodes, int a, int b, double ex, double ey, double ez,
-            VoxelSnapshot snapshot, int vx, int vy, int vz,
+            VoxelSnapshot snapshot, int vx, int vy, int vz, byte surfaceId,
             double minX, double minY, double minZ, double maxX, double maxY, double maxZ,
             SatResult sat, double[] clip) {
         double ax = ex + nodes.posX[a], ay = ey + nodes.posY[a], az = ez + nodes.posZ[a];
@@ -306,7 +306,8 @@ final class EnvironmentEdgeContacts {
             if (uDotN < -1e-6) s = tExit;
             else if (uDotN > 1e-6) s = tEnter;
         }
-        return applyProjection(nodes, a, b, s, sat.nx, sat.ny, sat.nz, Math.min(sat.depth, MAX_PUSH_DISTANCE));
+        return applyProjection(nodes, a, b, s, sat.nx, sat.ny, sat.nz,
+                Math.min(sat.depth, MAX_PUSH_DISTANCE), surfaceId);
     }
 
     private static void testCrossAxis(
@@ -339,7 +340,7 @@ final class EnvironmentEdgeContacts {
     }
 
     private static boolean applyProjection(NodeContainer nodes, int a, int b, double s,
-                                           double nx, double ny, double nz, double depth) {
+                                           double nx, double ny, double nz, double depth, byte surfaceId) {
         double wa = nodes.mass[a] > 0.0f ? (1.0 - s) / nodes.mass[a] : 0.0;
         double wb = nodes.mass[b] > 0.0f ? s / nodes.mass[b] : 0.0;
         double invMassSum = (1.0 - s) * wa + s * wb;
@@ -358,7 +359,7 @@ final class EnvironmentEdgeContacts {
             double vt = Math.sqrt(tx * tx + ty * ty + tz * tz);
             if (vt > 1e-8) {
                 double mu = ((1.0 - s) * nodes.slidingFriction[a] + s * nodes.slidingFriction[b])
-                        * PhysicsWorld.BLOCK_FRICTION;
+                        * GroundSurface.bodySlidingFriction(surfaceId);
                 double jt = Math.min(vt / invMassSum, mu * jn) / vt;
                 dvx -= tx * jt; dvy -= ty * jt; dvz -= tz * jt;
             }
