@@ -793,7 +793,7 @@ public final class VehicleInternalForceSolver {
             double c1Xc2_y = c1z * c2x - c1x * c2z;
             double c1Xc2_z = c1x * c2y - c1y * c2x;
 
-            double dot1 = (c1Xc2_x * b2x + c1Xc2_y * b2y + c1Xc2_z * b2z) / b2_mag;
+            double dot1 = -(c1Xc2_x * b2x + c1Xc2_y * b2y + c1Xc2_z * b2z) / b2_mag;
             double dot2 = c1x * c2x + c1y * c2y + c1z * c2z;
             double currentAngle = Math.atan2(dot1, dot2);
 
@@ -818,8 +818,8 @@ public final class VehicleInternalForceSolver {
             while (deltaAngle > Math.PI) deltaAngle -= Math.PI * 2;
             while (deltaAngle < -Math.PI) deltaAngle += Math.PI * 2;
 
-            double g1_factor = b2_mag / c1_sq;
-            double g4_factor = -b2_mag / c2_sq;
+            double g1_factor = -b2_mag / c1_sq;
+            double g4_factor = b2_mag / c2_sq;
 
             double g1x = g1_factor * c1x, g1y = g1_factor * c1y, g1z = g1_factor * c1z;
             double g4x = g4_factor * c2x, g4y = g4_factor * c2y, g4z = g4_factor * c2z;

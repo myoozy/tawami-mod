@@ -52,4 +52,28 @@ class TorsionBarStabilityTest {
                     "Node " + i + " should damp out rather than oscillate: velY=" + vehicle.nodes.velY[i]);
         }
     }
+
+    @Test
+    void positivePrecompressionRotatesNode1RightHandedAroundAxisN2ToN3() {
+        // Mirror a trailing-arm torsion spring in engine space (Y-up, -Z forward, +X left):
+        // n2->n3 points along -X; n1 sits behind n2 (+Z) so a right-hand rotation of n1
+        // around -X pushes n1 downward (-Y, extending the suspension to lift the chassis).
+        SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("hubL",  0.5f, 0.2f,  1.15f, 10.0f, 1.0f, 1.0f, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("pivL",  0.4f, 0.2f,  1.30f, 10.0f, 1.0f, 1.0f, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("pivR", -0.4f, 0.2f,  1.30f, 10.0f, 1.0f, 1.0f, 1, false, false, List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("refR", -0.4f, 0.4f,  1.30f, 10.0f, 1.0f, 1.0f, 1, false, false, List.of()));
+
+        vehicle.addTorsionBar(new PhysicsSpecs.TorsionBarSpec(
+                "hubL", "pivL", "pivR", "refR",
+                500.0f, 0.0f, 500.0f, 0.0f,
+                1e6f, 1e6f, 0.5f, 0.0f));
+
+        VehicleInternalForceSolver solver = new VehicleInternalForceSolver(vehicle);
+        solver.solve(0.0005f, 0.0f, ElectricSnapshot.EMPTY, 0.0f);
+
+        // Positive precompressionAngle must drive hubL downward (-Y), not upward (+Y).
+        assertTrue(vehicle.nodes.forceY[0] < -100.0f,
+                "Expected positive precompressionAngle to push hubL downward (-Y), got forceY=" + vehicle.nodes.forceY[0]);
+    }
 }
