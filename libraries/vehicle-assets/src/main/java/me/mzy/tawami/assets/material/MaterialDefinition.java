@@ -221,9 +221,10 @@ public final class MaterialDefinition {
             String map = string(stage, "emissiveMap");
             if (map == null || map.isBlank()) continue;
             RgbaColor tint = readColor(stage.get("emissiveFactor"));
-            if (tint == null) tint = RgbaColor.WHITE;
+            if (tint == null) continue;
             if (!Float.isFinite(tint.r()) || !Float.isFinite(tint.g()) || !Float.isFinite(tint.b())
                     || !Float.isFinite(tint.a()) || number(stage, "emissiveIntensityNits", 1) <= 0) return null;
+            if (Math.max(tint.r(), Math.max(tint.g(), tint.b())) <= 0f) continue;
             return MaterialRenderPlan.translucent(map, null, tint, "Additive");
         }
         return uniformEmissionPlan(array);

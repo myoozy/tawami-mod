@@ -141,6 +141,29 @@ class LampCircuitTest {
     }
 
     @Test
+    void emissiveMapRequiresPositiveEmissiveFactor() {
+        var omittedFactor = JsonParser.parseString("""
+                {"version":1.5,"Stages":[{"baseColorMap":"casing_d.png","emissiveMap":"casing_d.png"}]}
+                """).getAsJsonObject();
+        assertNull(MaterialDefinition.fromJson("casing", omittedFactor, "synthetic").emission);
+
+        var zeroFactor = JsonParser.parseString("""
+                {"version":1.5,"Stages":[{"emissiveMap":"casing_d.png","emissiveFactor":[0,0,0]}]}
+                """).getAsJsonObject();
+        assertNull(MaterialDefinition.fromJson("casing_zero", zeroFactor, "synthetic").emission);
+
+        var laterActiveStage = JsonParser.parseString("""
+                {"version":1.5,"activeLayers":2,
+                 "Stages":[{"emissiveMap":"casing_d.png"},
+                           {"emissiveMap":"accent_e.png","emissiveFactor":[0.5,0,0]}]}
+                """).getAsJsonObject();
+        var def = MaterialDefinition.fromJson("casing_accent", laterActiveStage, "synthetic");
+        assertNotNull(def.emission);
+        assertEquals("accent_e.png", def.emission.diffusePath());
+        assertEquals(new RgbaColor(0.5f, 0f, 0f, 1f), def.emission.colorFactor());
+    }
+
+    @Test
     void uniformEmissiveStageWithoutMapNormalizesHdrTintAndKeepsDarkBase() {
         var hdr = JsonParser.parseString("""
                 {"Stages":[{"emissiveFactor":[60,30,0]},{"emissive":true,"glow":true}]}
