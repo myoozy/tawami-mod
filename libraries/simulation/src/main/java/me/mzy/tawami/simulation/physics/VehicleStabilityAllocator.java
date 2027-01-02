@@ -24,7 +24,8 @@ final class VehicleStabilityAllocator {
     private record Registration(
             DirectionalStabilityLimiter limiter,
             int[] normalIds, int[] supportIds, int[] boundedIds,
-            int[] lBeamIds, float[] lBeamDampingCeilings, int[] anisotropicIds) {
+            int[] lBeamIds, float[] lBeamDampingCeilings, int[] anisotropicIds,
+            int[] pressuredIds) {
     }
 
     /**
@@ -55,6 +56,7 @@ final class VehicleStabilityAllocator {
         BoundedBeamContainer boundedBeams = vehicle.boundedBeams;
         LBeamContainer lBeams = vehicle.lBeams;
         AnisotropicBeamContainer anisotropicBeams = vehicle.anisotropicBeams;
+        PressuredBeamContainer pressuredBeams = vehicle.pressuredBeams;
         float dt = 1.0f / invDt;
         int[] boundedIds = registration.boundedIds();
 
@@ -111,6 +113,15 @@ final class VehicleStabilityAllocator {
             anisotropicBeams.dampExpansion[i] = Math.min(
                     anisotropicBeams.dampExpansion[i], ceilings.maxDamping());
         }
+        for (int i = 0; i < pressuredBeams.count; i++) {
+            float dampingCeiling = axialDampingCeiling(nodes, pressuredBeams, i, invDt, dt);
+            float stiffness = Utility.positive(pressuredBeams.spring[i])
+                    + pressuredBeams.effectivePneumaticStiffness(i);
+            DirectionalStabilityLimiter.CoefficientCeilings ceilings = limiter.ceilings(
+                    registration.pressuredIds()[i], stiffness, pressuredBeams.damp[i], dampingCeiling);
+            pressuredBeams.spring[i] = Math.min(pressuredBeams.spring[i], ceilings.maxStiffness());
+            pressuredBeams.damp[i] = Math.min(pressuredBeams.damp[i], ceilings.maxDamping());
+        }
 
         allocateSlideNodes(vehicle, invDt, safetyFraction);
     }
@@ -165,6 +176,14 @@ final class VehicleStabilityAllocator {
             float c = Math.max(Utility.positive(aniso.damp[i]),
                     Utility.positive(aniso.dampExpansion[i]));
             accumulateAxialBeam(nodes, aniso, i, k, stabilityDamping(nodes, aniso, i, c, invDt, dt),
+                    invDt, a00, a01, a02, a11, a12, a22);
+        }
+
+        PressuredBeamContainer pressured = vehicle.pressuredBeams;
+        for (int i = 0; i < pressured.count; i++) {
+            float k = Utility.positive(pressured.spring[i]) + pressured.effectivePneumaticStiffness(i);
+            float c = Utility.positive(pressured.damp[i]);
+            accumulateAxialBeam(nodes, pressured, i, k, stabilityDamping(nodes, pressured, i, c, invDt, dt),
                     invDt, a00, a01, a02, a11, a12, a22);
         }
 
@@ -313,6 +332,7 @@ final class VehicleStabilityAllocator {
         BoundedBeamContainer boundedBeams = vehicle.boundedBeams;
         LBeamContainer lBeams = vehicle.lBeams;
         AnisotropicBeamContainer anisotropicBeams = vehicle.anisotropicBeams;
+        PressuredBeamContainer pressuredBeams = vehicle.pressuredBeams;
 
         DirectionalStabilityLimiter limiter =
                 new DirectionalStabilityLimiter(nodes.count, nodes.mass, invDt, safetyFraction);
@@ -353,8 +373,17 @@ final class VehicleStabilityAllocator {
                     stabilityDamping(nodes, anisotropicBeams, i, damping, invDt, dt));
         }
 
+        int[] pressuredIds = new int[pressuredBeams.count];
+        for (int i = 0; i < pressuredBeams.count; i++) {
+            float stiffness = Utility.positive(pressuredBeams.spring[i])
+                    + pressuredBeams.effectivePneumaticStiffness(i);
+            float damping = Utility.positive(pressuredBeams.damp[i]);
+            pressuredIds[i] = addAxialConstraint(limiter, nodes, pressuredBeams, i, stiffness,
+                    stabilityDamping(nodes, pressuredBeams, i, damping, invDt, dt));
+        }
+
         return new Registration(limiter, normalIds, supportIds, boundedIds,
-                lBeamIds, lBeamDampingCeilings, anisotropicIds);
+                lBeamIds, lBeamDampingCeilings, anisotropicIds, pressuredIds);
     }
 
     /**

@@ -35,6 +35,7 @@ public final class BeamGraph {
         builder.addContainer(vehicle.boundedBeams, true);
         builder.addLBeams(vehicle.lBeams);
         builder.addContainer(vehicle.anisotropicBeams, true);
+        builder.addContainer(vehicle.pressuredBeams, true);
         return builder.build();
     }
 

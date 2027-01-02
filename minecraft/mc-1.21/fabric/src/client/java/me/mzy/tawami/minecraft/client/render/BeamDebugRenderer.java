@@ -25,7 +25,7 @@ public final class BeamDebugRenderer {
     private static float[] y = new float[0];
     private static float[] z = new float[0];
     private record Colors(int[] normal, int[] support, int[] bounded, int[] anisotropic,
-                          int[] angular, int[] torsion) {}
+                          int[] pressured, int[] angular, int[] torsion) {}
     private static final Map<SoftBodyVehicle, Colors> colors = new IdentityHashMap<>();
 
     private BeamDebugRenderer() {}
@@ -48,6 +48,7 @@ public final class BeamDebugRenderer {
             colors.put(vehicle, new Colors(
                     BeamDebugColors.capture(vehicle.normalBeams), BeamDebugColors.capture(vehicle.supportBeams),
                     BeamDebugColors.capture(vehicle.boundedBeams), BeamDebugColors.capture(vehicle.anisotropicBeams),
+                    BeamDebugColors.capture(vehicle.pressuredBeams),
                     BeamDebugColors.capture(vehicle.lBeams), BeamDebugColors.capture(vehicle.torsionbars)));
         }
     }
@@ -82,6 +83,7 @@ public final class BeamDebugRenderer {
                 draw(lines, matrix, vehicle.supportBeams, snapshot.support());
                 draw(lines, matrix, vehicle.boundedBeams, snapshot.bounded());
                 draw(lines, matrix, vehicle.anisotropicBeams, snapshot.anisotropic());
+                draw(lines, matrix, vehicle.pressuredBeams, snapshot.pressured());
                 drawLBeams(lines, matrix, vehicle.lBeams, snapshot.angular());
                 drawTorsionBars(lines, matrix, vehicle.torsionbars, snapshot.torsion());
                 stack.pop();

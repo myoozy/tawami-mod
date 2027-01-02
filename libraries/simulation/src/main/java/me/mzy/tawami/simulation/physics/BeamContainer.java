@@ -24,6 +24,7 @@ public class BeamContainer {
     public static final int BEAM_LBEAM = 3;
     public static final int BEAM_HYDRO = 4;
     public static final int BEAM_ANISOTROPIC = 5;
+    public static final int BEAM_PRESSURED = 6;
 
     public java.util.List<String>[] assignedBreakGroups;
     public java.util.List<String>[] assignedDeformGroups;

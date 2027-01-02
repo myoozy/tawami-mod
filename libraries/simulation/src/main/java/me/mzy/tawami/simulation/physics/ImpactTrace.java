@@ -11,7 +11,7 @@ import java.util.List;
 /** Manual capture only. Sample at joined solver barriers, never inside a force kernel. */
 final class ImpactTrace implements PhysicsWorld.StageHook {
     private static final String[] STAGES = {"integrated", "soft", "terrain"};
-    private static final String[] TYPES = {"normal", "support", "bounded", "anisotropic"};
+    private static final String[] TYPES = {"normal", "support", "bounded", "anisotropic", "pressured"};
     private final IdentityHashMap<SoftBodyVehicle, History> histories = new IdentityHashMap<>();
     private long sequence;
 
@@ -54,7 +54,7 @@ final class ImpactTrace implements PhysicsWorld.StageHook {
             this.id = id;
             n = vehicle.nodes;
             families = new BeamContainer[]{vehicle.normalBeams, vehicle.supportBeams,
-                    vehicle.boundedBeams, vehicle.anisotropicBeams};
+                    vehicle.boundedBeams, vehicle.anisotropicBeams, vehicle.pressuredBeams};
             for (int f = 0; f < families.length; f++) initialLength[f] = new double[families[f].count];
             px = new float[n.count];
             py = new float[n.count];

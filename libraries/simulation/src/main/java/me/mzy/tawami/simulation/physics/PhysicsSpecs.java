@@ -108,8 +108,64 @@ public final class PhysicsSpecs {
              * damper controller) address beams by this name; {@code null} when the
              * beam is unnamed.
              */
-            String name
-    ) {}
+            String name,
+            float pressurePsi,
+            float surface,
+            float volumeCoef,
+            float pressureLimitPsi,
+            float lengthOffset
+    ) {
+        public BeamSpec(
+                int type,
+                String name1,
+                String name2,
+                String name3,
+                List<String> deformGroups,
+                float deformationTriggerRatio,
+                List<String> breakGroups,
+                int breakGroupType,
+                boolean disableTriangleBreaking,
+                float spring,
+                float damp,
+                float dampCutoffHz,
+                float deform,
+                float strength,
+                float precomp,
+                float precompRange,
+                boolean precompRangeDefined,
+                float precompTime,
+                float shortBound,
+                float longBound,
+                float shortBoundRange,
+                float longBoundRange,
+                float boundZone,
+                float limitSpring,
+                float limitDamp,
+                float limitDampRebound,
+                float dampVelSplit,
+                float dampVelSplitRebound,
+                float dampFast,
+                float dampRebound,
+                float dampReboundFast,
+                float springExpansion,
+                float dampExpansion,
+                float transitionZone,
+                float deformLimitStress,
+                String name
+        ) {
+            this(
+                    type, name1, name2, name3,
+                    deformGroups, deformationTriggerRatio, breakGroups, breakGroupType, disableTriangleBreaking,
+                    spring, damp, dampCutoffHz, deform, strength,
+                    precomp, precompRange, precompRangeDefined, precompTime,
+                    shortBound, longBound, shortBoundRange, longBoundRange, boundZone,
+                    limitSpring, limitDamp, limitDampRebound,
+                    dampVelSplit, dampVelSplitRebound, dampFast, dampRebound, dampReboundFast,
+                    springExpansion, dampExpansion, transitionZone, deformLimitStress, name,
+                    0.0f, 0.0f, 1.0f, Float.MAX_VALUE, 0.0f
+            );
+        }
+    }
 
     /** A two-node coupler constraint; unlike a beam it has no elastic/plastic stiffness. */
     public record CouplerSpec(

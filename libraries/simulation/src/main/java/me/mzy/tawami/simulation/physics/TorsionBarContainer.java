@@ -96,13 +96,14 @@ public class TorsionBarContainer {
         double c2y = b2z * b3x - b2x * b3z;
         double c2z = b2x * b3y - b2y * b3x;
 
-        // 利用 atan2 计算二面角 (Dihedral Angle)
+        // 利用 atan2 计算二面角 (Dihedral Angle):
+        // 采用与 BeamNG 一致的右手螺旋符号约定（n1 绕轴 b2 = p3 - p2 正向旋转使角度增大）。
         double b2_mag = Math.sqrt(b2x*b2x + b2y*b2y + b2z*b2z);
         double c1Xc2_x = c1y * c2z - c1z * c2y;
         double c1Xc2_y = c1z * c2x - c1x * c2z;
         double c1Xc2_z = c1x * c2y - c1y * c2x;
 
-        double dot1 = (c1Xc2_x * b2x + c1Xc2_y * b2y + c1Xc2_z * b2z) / b2_mag;
+        double dot1 = -(c1Xc2_x * b2x + c1Xc2_y * b2y + c1Xc2_z * b2z) / b2_mag;
         double dot2 = c1x * c2x + c1y * c2y + c1z * c2z;
 
         double angle = Math.atan2(dot1, dot2);

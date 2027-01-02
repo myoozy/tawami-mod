@@ -94,6 +94,7 @@ public final class VehicleInternalForceSolver {
 
         solveLBeams(plasticRelaxation);
         solveAnisotropicBeams(plasticRelaxation);
+        solvePressuredBeams(plasticRelaxation);
         if (tracing) profile.endPhase(OTHER_BEAMS);
 
         // Commit fracture topology only after every beam family has evaluated
@@ -741,6 +742,78 @@ public final class VehicleInternalForceSolver {
         }
     }
 
+    private void solvePressuredBeams(float plasticRelaxation) {
+        NodeContainer nodes = v.nodes;
+        PressuredBeamContainer pressuredBeams = v.pressuredBeams;
+
+        for (int i = 0; i < pressuredBeams.count; i++) {
+            if (pressuredBeams.broken[i]) continue;
+
+            int n1 = pressuredBeams.node1[i];
+            int n2 = pressuredBeams.node2[i];
+
+            float dx = nodes.posX[n2] - nodes.posX[n1];
+            float dy = nodes.posY[n2] - nodes.posY[n1];
+            float dz = nodes.posZ[n2] - nodes.posZ[n1];
+            float distSq = dx * dx + dy * dy + dz * dz;
+            if (distSq < KINDA_SMALL_NUMBER) continue;
+            float dist = (float) Math.sqrt(distSq);
+            float invDist = 1.0f / dist;
+
+            float restL = pressuredBeams.restLength[i];
+            float activeSpring = pressuredBeams.spring[i];
+            float activeDamp = pressuredBeams.damp[i];
+
+            float springForce = activeSpring * (dist - restL);
+
+            float pressureForce = 0.0f;
+            float area = pressuredBeams.surface[i];
+            if (area > KINDA_SMALL_NUMBER) {
+                float lenOffset = pressuredBeams.lengthOffset[i];
+                float extraLen = pressuredBeams.volumeCoef[i] * restL;
+                float v0 = Math.max(1.0e-4f, restL + lenOffset + extraLen);
+                float vCurr = Math.max(0.05f * v0, dist + lenOffset + extraLen);
+                float pAbs0 = Math.max(0.0f,
+                        pressuredBeams.pressurePsi[i] * PressuredBeamContainer.PSI_TO_PA
+                                + PressuredBeamContainer.ATM_PA);
+                float pGauge = pAbs0 * (v0 / vCurr) - PressuredBeamContainer.ATM_PA;
+                float limitPsi = pressuredBeams.pressureLimitPsi[i];
+                if (limitPsi < Float.MAX_VALUE * 0.5f) {
+                    pGauge = Math.min(pGauge, limitPsi * PressuredBeamContainer.PSI_TO_PA);
+                }
+                pressureForce = pGauge * area;
+            }
+
+            float vx = nodes.velX[n2] - nodes.velX[n1];
+            float vy = nodes.velY[n2] - nodes.velY[n1];
+            float vz = nodes.velZ[n2] - nodes.velZ[n1];
+            float relVel = (vx * dx + vy * dy + vz * dz) * invDist;
+            float dampForce = activeDamp * relVel;
+
+            // Positive gauge pressure pushes nodes apart (negative axial tension).
+            float totalForce = springForce - pressureForce + dampForce;
+            float absTotalForce = Math.abs(totalForce);
+
+            if (absTotalForce > pressuredBeams.strength[i]) {
+                pressuredBeams.queueBreak(i);
+                continue;
+            }
+
+            float absSpringForce = Math.abs(springForce);
+            if (activeSpring > KINDA_SMALL_NUMBER && absSpringForce > pressuredBeams.deform[i]) {
+                applyPlasticity(v, pressuredBeams, i, springForce, activeSpring, plasticRelaxation,
+                        1f, 1f, OTHER_PLASTIC);
+            }
+
+            float fx = totalForce * dx * invDist;
+            float fy = totalForce * dy * invDist;
+            float fz = totalForce * dz * invDist;
+
+            nodes.forceX[n1] += fx; nodes.forceY[n1] += fy; nodes.forceZ[n1] += fz;
+            nodes.forceX[n2] -= fx; nodes.forceY[n2] -= fy; nodes.forceZ[n2] -= fz;
+        }
+    }
+
     private void solveTorsionBars(float plasticRelaxation, float invDt) {
         NodeContainer nodes = v.nodes;
         TorsionBarContainer torsionbars = v.torsionbars;
@@ -793,7 +866,7 @@ public final class VehicleInternalForceSolver {
             double c1Xc2_y = c1z * c2x - c1x * c2z;
             double c1Xc2_z = c1x * c2y - c1y * c2x;
 
-            double dot1 = (c1Xc2_x * b2x + c1Xc2_y * b2y + c1Xc2_z * b2z) / b2_mag;
+            double dot1 = -(c1Xc2_x * b2x + c1Xc2_y * b2y + c1Xc2_z * b2z) / b2_mag;
             double dot2 = c1x * c2x + c1y * c2y + c1z * c2z;
             double currentAngle = Math.atan2(dot1, dot2);
 
@@ -812,14 +885,16 @@ public final class VehicleInternalForceSolver {
                 torsionbars.precompressionState[i] = precompressionState;
             }
 
+            // Torsion hydro actuation follows the opposite dihedral-angle sign from precompressionAngle
+            // (a positive actuationAngle rotates n4 right-handed around n2->n3).
             double targetAngle = torsionbars.restAngle[i]
-                    + precompressionState + torsionbars.actuationAngle[i];
+                    + precompressionState - torsionbars.actuationAngle[i];
             double deltaAngle = currentAngle - targetAngle;
             while (deltaAngle > Math.PI) deltaAngle -= Math.PI * 2;
             while (deltaAngle < -Math.PI) deltaAngle += Math.PI * 2;
 
-            double g1_factor = b2_mag / c1_sq;
-            double g4_factor = -b2_mag / c2_sq;
+            double g1_factor = -b2_mag / c1_sq;
+            double g4_factor = b2_mag / c2_sq;
 
             double g1x = g1_factor * c1x, g1y = g1_factor * c1y, g1z = g1_factor * c1z;
             double g4x = g4_factor * c2x, g4y = g4_factor * c2y, g4z = g4_factor * c2z;
@@ -876,18 +951,19 @@ public final class VehicleInternalForceSolver {
             }
             double absElasticTorque = Math.abs(elasticTorque);
             if (activeSpring > KINDA_SMALL_NUMBER && absElasticTorque > torsionbars.deform[i]) {
-                double maxDeform = torsionbars.strength[i];
                 if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(PLASTIC_CANDIDATES);
-                double permanentDelta = plasticDeltaFromExcess(absElasticTorque - torsionbars.deform[i],
-                        torsionbars.deform[i], maxDeform,
-                        activeSpring, plasticRelaxation);
+                // Ideal-plastic yield (no work-hardening of deform): friction dampers such as
+                // classic lever-arm shocks rely on constant slip torque at deform with FLT_MAX strength.
+                double permanentDelta = ((absElasticTorque - torsionbars.deform[i]) / activeSpring)
+                        * plasticRelaxation;
                 if (permanentDelta > 0.0) {
                     if (v.physicsEventTraceEnabled) v.internalForceProfile.increment(OTHER_PLASTIC);
-                    torsionbars.restAngle[i] += Math.signum(elasticTorque) * permanentDelta;
-                    torsionbars.deform[i] = (float) hardenDeform(torsionbars.deform[i], maxDeform,
-                            activeSpring, permanentDelta);
+                    double sign = Math.signum(elasticTorque);
+                    torsionbars.restAngle[i] += sign * permanentDelta;
                     while (torsionbars.restAngle[i] > Math.PI) torsionbars.restAngle[i] -= Math.PI * 2;
                     while (torsionbars.restAngle[i] < -Math.PI) torsionbars.restAngle[i] += Math.PI * 2;
+                    elasticTorque -= sign * activeSpring * permanentDelta;
+                    torque = elasticTorque - (activeDamp * omega);
                 }
             }
 

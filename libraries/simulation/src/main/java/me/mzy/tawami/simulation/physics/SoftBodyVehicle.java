@@ -44,6 +44,7 @@ public class SoftBodyVehicle {
     public final BoundedBeamContainer boundedBeams = new BoundedBeamContainer();
     public final LBeamContainer lBeams = new LBeamContainer();
     public final AnisotropicBeamContainer anisotropicBeams = new AnisotropicBeamContainer();
+    public final PressuredBeamContainer pressuredBeams = new PressuredBeamContainer();
     public final TriangleContainer triangles = new TriangleContainer();
     public final TorsionBarContainer torsionbars = new TorsionBarContainer();
     public final TorsionHydroContainer torsionHydros = new TorsionHydroContainer();
@@ -233,6 +234,7 @@ public class SoftBodyVehicle {
         boundedBeams.updatePrecompression(fDt);
         lBeams.updatePrecompression(fDt);
         anisotropicBeams.updatePrecompression(fDt);
+        pressuredBeams.updatePrecompression(fDt);
     }
 
     public void addNode(PhysicsSpecs.NodeSpec spec) {
@@ -362,6 +364,11 @@ public class SoftBodyVehicle {
 
                 beamIdx = anisotropicBeams.addBeam(spec, n1, n2, (float) dist);
                 container = anisotropicBeams;
+
+            } else if (spec.type() == BeamContainer.BEAM_PRESSURED) {
+
+                beamIdx = pressuredBeams.addBeam(spec, n1, n2, (float) dist);
+                container = pressuredBeams;
 
             } else {
 
@@ -574,6 +581,7 @@ public class SoftBodyVehicle {
         boundedBeams.reset();
         lBeams.reset();
         anisotropicBeams.reset();
+        pressuredBeams.reset();
         triangles.reset();
         torsionbars.reset();
         torsionHydros.reset(torsionbars);
@@ -605,6 +613,7 @@ public class SoftBodyVehicle {
         boundedBeams.clear();
         lBeams.clear();
         anisotropicBeams.clear();
+        pressuredBeams.clear();
         triangles.clear();
         torsionbars.clear();
         torsionHydros.clear();
@@ -672,7 +681,7 @@ public class SoftBodyVehicle {
 
     int physicsEventTraceBrokenBeamCount() {
         return brokenCount(normalBeams) + brokenCount(supportBeams) + brokenCount(boundedBeams)
-                + brokenCount(lBeams) + brokenCount(anisotropicBeams);
+                + brokenCount(lBeams) + brokenCount(anisotropicBeams) + brokenCount(pressuredBeams);
     }
 
     private static int brokenCount(BeamContainer container) {
@@ -690,6 +699,7 @@ public class SoftBodyVehicle {
         updateDeformGroupTriggers(boundedBeams);
         updateDeformGroupTriggers(lBeams);
         updateDeformGroupTriggers(anisotropicBeams);
+        updateDeformGroupTriggers(pressuredBeams);
     }
 
     private void updateDeformGroupTriggers(BeamContainer container) {
@@ -760,6 +770,7 @@ public class SoftBodyVehicle {
         commitPendingBeamBreaks(boundedBeams);
         commitPendingBeamBreaks(lBeams);
         commitPendingBeamBreaks(anisotropicBeams);
+        commitPendingBeamBreaks(pressuredBeams);
     }
 
     private void commitPendingBeamBreaks(BeamContainer container) {
