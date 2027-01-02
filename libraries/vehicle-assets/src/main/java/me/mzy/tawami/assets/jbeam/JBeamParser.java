@@ -755,6 +755,12 @@ public class JBeamParser {
         float currentSpringExpansion = currentSpring, currentDampExpansion = currentDamp;
         float currentTransitionZone = 0.0f;
 
+        float currentPressurePsi = 0.0f;
+        float currentSurface = 0.0f;
+        float currentVolumeCoef = 1.0f;
+        float currentPressureLimitPsi = Float.MAX_VALUE;
+        float currentLengthOffset = 0.0f;
+
         // Optional beam name; actuators (adaptive dampers) address beams by it.
         String currentName = null;
 
@@ -779,6 +785,7 @@ public class JBeamParser {
                     else if (bt.equals("|LBEAM")) currentType = BeamContainer.BEAM_LBEAM;
                     else if (bt.equals("|HYDRO")) currentType = BeamContainer.BEAM_HYDRO;
                     else if (bt.equals("|ANISOTROPIC")) currentType = BeamContainer.BEAM_ANISOTROPIC;
+                    else if (bt.equals("|PRESSURED")) currentType = BeamContainer.BEAM_PRESSURED;
                 }
 
                 currentPrecomp = getScopedBeamFloat(modifier, "beamPrecompression", currentPrecomp, 1.0f, entry.expressionContext());
@@ -812,6 +819,11 @@ public class JBeamParser {
                 currentSpringExpansion = getFloatSafe(modifier, "springExpansion", currentSpringExpansion, entry.expressionContext());
                 currentDampExpansion = getFloatSafe(modifier, "dampExpansion", currentDampExpansion, entry.expressionContext());
                 currentTransitionZone = getFloatSafe(modifier, "transitionZone", currentTransitionZone, entry.expressionContext());
+                currentPressurePsi = getScopedBeamFloat(modifier, "pressurePSI", currentPressurePsi, 0.0f, entry.expressionContext());
+                currentSurface = getScopedBeamFloat(modifier, "surface", currentSurface, 0.0f, entry.expressionContext());
+                currentVolumeCoef = getScopedBeamFloat(modifier, "volumeCoef", currentVolumeCoef, 1.0f, entry.expressionContext());
+                currentPressureLimitPsi = getScopedBeamFloat(modifier, "pressureLimitPSI", currentPressureLimitPsi, Float.MAX_VALUE, entry.expressionContext());
+                currentLengthOffset = getScopedBeamFloat(modifier, "lengthOffset", currentLengthOffset, 0.0f, entry.expressionContext());
                 currentName = getStringEvalSafe(modifier, "name", currentName, entry.expressionContext());
 
                 if (modifier.has("breakGroup")) {
@@ -852,6 +864,11 @@ public class JBeamParser {
                     float inlineDampRebound = currentDampRebound, inlineDampReboundFast = currentDampReboundFast;
                     float inlineSpringExpansion = currentSpringExpansion, inlineDampExpansion = currentDampExpansion;
                     float inlineTransitionZone = currentTransitionZone;
+                    float inlinePressurePsi = currentPressurePsi;
+                    float inlineSurface = currentSurface;
+                    float inlineVolumeCoef = currentVolumeCoef;
+                    float inlinePressureLimitPsi = currentPressureLimitPsi;
+                    float inlineLengthOffset = currentLengthOffset;
                     String inlineName = currentName;
                     String inlineId3 = null; // for L-Beams
                     java.util.List<String> inlineBreakGroups = currentBreakGroups;
@@ -900,6 +917,11 @@ public class JBeamParser {
                         inlineSpringExpansion = getFloatSafe(inline, "springExpansion", inlineSpringExpansion, entry.expressionContext());
                         inlineDampExpansion = getFloatSafe(inline, "dampExpansion", inlineDampExpansion, entry.expressionContext());
                         inlineTransitionZone = getFloatSafe(inline, "transitionZone", inlineTransitionZone, entry.expressionContext());
+                        inlinePressurePsi = getScopedBeamFloat(inline, "pressurePSI", inlinePressurePsi, 0.0f, entry.expressionContext());
+                        inlineSurface = getScopedBeamFloat(inline, "surface", inlineSurface, 0.0f, entry.expressionContext());
+                        inlineVolumeCoef = getScopedBeamFloat(inline, "volumeCoef", inlineVolumeCoef, 1.0f, entry.expressionContext());
+                        inlinePressureLimitPsi = getScopedBeamFloat(inline, "pressureLimitPSI", inlinePressureLimitPsi, Float.MAX_VALUE, entry.expressionContext());
+                        inlineLengthOffset = getScopedBeamFloat(inline, "lengthOffset", inlineLengthOffset, 0.0f, entry.expressionContext());
 
                         if (inline.has("breakGroup")) {
                             inlineBreakGroups = parseGroups(inline.get("breakGroup"), entry.expressionContext());
@@ -921,6 +943,7 @@ public class JBeamParser {
                             else if (bt.equals("|LBEAM")) inlineType = BeamContainer.BEAM_LBEAM;
                             else if (bt.equals("|HYDRO")) inlineType = BeamContainer.BEAM_HYDRO;
                             else if (bt.equals("|ANISOTROPIC")) inlineType = BeamContainer.BEAM_ANISOTROPIC;
+                            else if (bt.equals("|PRESSURED")) inlineType = BeamContainer.BEAM_PRESSURED;
                         }
                         inlineName = getStringEvalSafe(inline, "name", inlineName, entry.expressionContext());
                         inlineId3 = getStringSafe(inline, "id3:", null);
@@ -940,7 +963,8 @@ public class JBeamParser {
                             inlineBoundZone,
                             inlineLimitS, inlineLimitD, inlineLimitDRebound, inlineDampVelSplit, inlineDampVelSplitRebound, inlineDampFast,
                             inlineDampRebound, inlineDampReboundFast, inlineSpringExpansion, inlineDampExpansion, inlineTransitionZone,
-                            inlineDeformLimitStress, inlineName
+                            inlineDeformLimitStress, inlineName,
+                            inlinePressurePsi, inlineSurface, inlineVolumeCoef, inlinePressureLimitPsi, inlineLengthOffset
                     );
                     // Resolve inheritance after inline overrides, including an explicit empty reset.
                     if (Float.isNaN(expansion)) expansion = compression;

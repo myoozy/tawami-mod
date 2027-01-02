@@ -94,6 +94,7 @@ public final class VehicleInternalForceSolver {
 
         solveLBeams(plasticRelaxation);
         solveAnisotropicBeams(plasticRelaxation);
+        solvePressuredBeams(plasticRelaxation);
         if (tracing) profile.endPhase(OTHER_BEAMS);
 
         // Commit fracture topology only after every beam family has evaluated
@@ -729,6 +730,78 @@ public final class VehicleInternalForceSolver {
             float absSpringForce = Math.abs(springForce);
             if (activeSpring > KINDA_SMALL_NUMBER && absSpringForce > anisotropicBeams.deform[i]) {
                 applyPlasticity(v, anisotropicBeams, i, springForce, activeSpring, plasticRelaxation,
+                        1f, 1f, OTHER_PLASTIC);
+            }
+
+            float fx = totalForce * dx * invDist;
+            float fy = totalForce * dy * invDist;
+            float fz = totalForce * dz * invDist;
+
+            nodes.forceX[n1] += fx; nodes.forceY[n1] += fy; nodes.forceZ[n1] += fz;
+            nodes.forceX[n2] -= fx; nodes.forceY[n2] -= fy; nodes.forceZ[n2] -= fz;
+        }
+    }
+
+    private void solvePressuredBeams(float plasticRelaxation) {
+        NodeContainer nodes = v.nodes;
+        PressuredBeamContainer pressuredBeams = v.pressuredBeams;
+
+        for (int i = 0; i < pressuredBeams.count; i++) {
+            if (pressuredBeams.broken[i]) continue;
+
+            int n1 = pressuredBeams.node1[i];
+            int n2 = pressuredBeams.node2[i];
+
+            float dx = nodes.posX[n2] - nodes.posX[n1];
+            float dy = nodes.posY[n2] - nodes.posY[n1];
+            float dz = nodes.posZ[n2] - nodes.posZ[n1];
+            float distSq = dx * dx + dy * dy + dz * dz;
+            if (distSq < KINDA_SMALL_NUMBER) continue;
+            float dist = (float) Math.sqrt(distSq);
+            float invDist = 1.0f / dist;
+
+            float restL = pressuredBeams.restLength[i];
+            float activeSpring = pressuredBeams.spring[i];
+            float activeDamp = pressuredBeams.damp[i];
+
+            float springForce = activeSpring * (dist - restL);
+
+            float pressureForce = 0.0f;
+            float area = pressuredBeams.surface[i];
+            if (area > KINDA_SMALL_NUMBER) {
+                float lenOffset = pressuredBeams.lengthOffset[i];
+                float extraLen = pressuredBeams.volumeCoef[i] * restL;
+                float v0 = Math.max(1.0e-4f, restL + lenOffset + extraLen);
+                float vCurr = Math.max(0.05f * v0, dist + lenOffset + extraLen);
+                float pAbs0 = Math.max(0.0f,
+                        pressuredBeams.pressurePsi[i] * PressuredBeamContainer.PSI_TO_PA
+                                + PressuredBeamContainer.ATM_PA);
+                float pGauge = pAbs0 * (v0 / vCurr) - PressuredBeamContainer.ATM_PA;
+                float limitPsi = pressuredBeams.pressureLimitPsi[i];
+                if (limitPsi < Float.MAX_VALUE * 0.5f) {
+                    pGauge = Math.min(pGauge, limitPsi * PressuredBeamContainer.PSI_TO_PA);
+                }
+                pressureForce = pGauge * area;
+            }
+
+            float vx = nodes.velX[n2] - nodes.velX[n1];
+            float vy = nodes.velY[n2] - nodes.velY[n1];
+            float vz = nodes.velZ[n2] - nodes.velZ[n1];
+            float relVel = (vx * dx + vy * dy + vz * dz) * invDist;
+            float dampForce = activeDamp * relVel;
+
+            // Positive gauge pressure pushes nodes apart (negative axial tension).
+            float totalForce = springForce - pressureForce + dampForce;
+            float absTotalForce = Math.abs(totalForce);
+
+            if (absTotalForce > pressuredBeams.strength[i]) {
+                pressuredBeams.queueBreak(i);
+                continue;
+            }
+
+            float absSpringForce = Math.abs(springForce);
+            if (activeSpring > KINDA_SMALL_NUMBER && absSpringForce > pressuredBeams.deform[i]) {
+                applyPlasticity(v, pressuredBeams, i, springForce, activeSpring, plasticRelaxation,
                         1f, 1f, OTHER_PLASTIC);
             }
 
