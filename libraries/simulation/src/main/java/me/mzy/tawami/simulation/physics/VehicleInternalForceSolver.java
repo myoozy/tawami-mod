@@ -148,6 +148,7 @@ public final class VehicleInternalForceSolver {
             nodes.posY[i] += nodes.velY[i] * dt;
             nodes.posZ[i] += nodes.velZ[i] * dt;
         }
+        v.updateBeamPrecompression(dt);
         if (tracing) {
             profile.endPhase(REMAINDER);
             profile.finish();

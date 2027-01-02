@@ -202,6 +202,39 @@ class BeamPrecompressionRangeTest {
         assertEquals(1.0f, beams.precompTimer[0], EPS, "and restarts the timer");
     }
 
+    @Test
+    void physicsStepAdvancesTimedPrecompressionEverySubstep() {
+        SoftBodyVehicle vehicle = new SoftBodyVehicle(null);
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("a", 0.0f, 0.0f, 0.0f, 10.0f, 0.5f, 0.5f, 1, false, false, java.util.List.of()));
+        vehicle.addNode(new PhysicsSpecs.NodeSpec("b", 1.0f, 0.0f, 0.0f, 10.0f, 0.5f, 0.5f, 1, false, false, java.util.List.of()));
+        JBeamParser.parseBeams(rows("""
+                [
+                  ["id1:", "id2:"],
+                  {"beamSpring": 10000, "beamDamp": 100, "precompressionRange": 0.1,
+                   "beamPrecompressionTime": 0.1},
+                  ["a", "b"]
+                ]
+                """), vehicle, partEntry());
+        vehicle.finalizePhysicsSetup();
+
+        PhysicsWorld world = new PhysicsWorld();
+        world.addVehicle(vehicle);
+        double[] detail = new double[64];
+
+        // After one 50 ms step (100 substeps of 0.5 ms), the ramp should be halfway
+        // done (1.05 m) and the beam must already have pushed the nodes apart
+        // smoothly during the step rather than staying at 1.0 m until the end.
+        world.step(0.05, detail);
+        assertEquals(1.05f, vehicle.normalBeams.restLength[0], 1.0e-3f);
+        float sepAfterFirstStep = vehicle.nodes.posX[1] - vehicle.nodes.posX[0];
+        assertTrue(sepAfterFirstStep > 1.01f,
+                "nodes should already respond to mid-step precompression ramp, sep=" + sepAfterFirstStep);
+
+        world.step(0.05, detail);
+        assertEquals(1.1f, vehicle.normalBeams.restLength[0], 1.0e-3f);
+        assertEquals(0.0f, vehicle.normalBeams.precompTimer[0], EPS);
+    }
+
     // --- L-beams -----------------------------------------------------------
 
     @Test
