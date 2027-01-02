@@ -41,6 +41,7 @@ may remain in development history or previously built artifacts.
 ## Records by version
 
 - [Unreleased](docs/provenance/unreleased.md)
+- [v0.4.3](docs/provenance/0.4.3.md) — slot path deduplication, powertrain off-port pruning, COLLADA exact naming, textureless emissives, lamp expressions and hydro/prop bridge
 - [v0.4.2](docs/provenance/0.4.2.md) — development snapshot with decal lighting and derived lamp signals
 - [v0.4.1](docs/provenance/0.4.1.md) — dashboard, occupant camera and review through `f858130`
 - [v0.4.0](docs/provenance/0.4.0.md) — powertrain, paint, slide nodes and component extraction

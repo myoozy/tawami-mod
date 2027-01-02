@@ -23,30 +23,46 @@ public final class LampCircuit {
     public record SlotTerm(int slot, double weight) {}
     public record Output(String material, float strength) {}
 
-    /** Side-effect-free arithmetic expression over resolved signal slots. */
-    public sealed interface Expr permits Expr.Const, Expr.Slot, Expr.Neg, Expr.Binary, Expr.UnaryFn, Expr.Clamp {
+    /** Side-effect-free expression over resolved signal slots (Double.NaN encodes falsy nil/false). */
+    public sealed interface Expr permits Expr.Const, Expr.Nil, Expr.Slot, Expr.Neg, Expr.Not,
+            Expr.Binary, Expr.Compare, Expr.And, Expr.Or, Expr.UnaryFn, Expr.Clamp {
         double eval(double[] values);
+
+        static double asNumber(double v) {
+            return Double.isNaN(v) ? 0.0 : v;
+        }
 
         record Const(double value) implements Expr {
             @Override public double eval(double[] values) { return value; }
         }
 
+        record Nil() implements Expr {
+            public static final Nil INSTANCE = new Nil();
+            @Override public double eval(double[] values) { return Double.NaN; }
+        }
+
         record Slot(int index) implements Expr {
             @Override public double eval(double[] values) {
-                return index >= 0 && index < values.length ? values[index] : 0;
+                return index >= 0 && index < values.length ? values[index] : Double.NaN;
             }
         }
 
         record Neg(Expr operand) implements Expr {
-            @Override public double eval(double[] values) { return -operand.eval(values); }
+            @Override public double eval(double[] values) { return -asNumber(operand.eval(values)); }
+        }
+
+        record Not(Expr operand) implements Expr {
+            @Override public double eval(double[] values) {
+                return Double.isNaN(operand.eval(values)) ? 1.0 : Double.NaN;
+            }
         }
 
         enum Op { ADD, SUB, MUL, DIV, MIN, MAX }
 
         record Binary(Op op, Expr left, Expr right) implements Expr {
             @Override public double eval(double[] values) {
-                double a = left.eval(values);
-                double b = right.eval(values);
+                double a = asNumber(left.eval(values));
+                double b = asNumber(right.eval(values));
                 return switch (op) {
                     case ADD -> a + b;
                     case SUB -> a - b;
@@ -58,15 +74,47 @@ public final class LampCircuit {
             }
         }
 
+        enum CmpOp { EQ, NEQ, LT, LE, GT, GE }
+
+        record Compare(CmpOp op, Expr left, Expr right) implements Expr {
+            @Override public double eval(double[] values) {
+                double a = left.eval(values);
+                double b = right.eval(values);
+                boolean matched = switch (op) {
+                    case EQ -> (Double.isNaN(a) && Double.isNaN(b)) || (!Double.isNaN(a) && !Double.isNaN(b) && a == b);
+                    case NEQ -> !((Double.isNaN(a) && Double.isNaN(b)) || (!Double.isNaN(a) && !Double.isNaN(b) && a == b));
+                    case LT -> asNumber(a) < asNumber(b);
+                    case LE -> asNumber(a) <= asNumber(b);
+                    case GT -> asNumber(a) > asNumber(b);
+                    case GE -> asNumber(a) >= asNumber(b);
+                };
+                return matched ? 1.0 : Double.NaN;
+            }
+        }
+
+        record And(Expr left, Expr right) implements Expr {
+            @Override public double eval(double[] values) {
+                double a = left.eval(values);
+                return Double.isNaN(a) ? Double.NaN : right.eval(values);
+            }
+        }
+
+        record Or(Expr left, Expr right) implements Expr {
+            @Override public double eval(double[] values) {
+                double a = left.eval(values);
+                return Double.isNaN(a) ? right.eval(values) : a;
+            }
+        }
+
         record UnaryFn(Expr operand) implements Expr {
-            @Override public double eval(double[] values) { return Math.abs(operand.eval(values)); }
+            @Override public double eval(double[] values) { return Math.abs(asNumber(operand.eval(values))); }
         }
 
         record Clamp(Expr value, Expr min, Expr max) implements Expr {
             @Override public double eval(double[] values) {
-                double lo = min.eval(values);
-                double hi = max.eval(values);
-                return lo <= hi ? Math.clamp(value.eval(values), lo, hi) : lo;
+                double lo = asNumber(min.eval(values));
+                double hi = asNumber(max.eval(values));
+                return lo <= hi ? Math.clamp(asNumber(value.eval(values)), lo, hi) : lo;
             }
         }
     }
@@ -83,6 +131,7 @@ public final class LampCircuit {
         SIGNAL_BY_NAME.put("foglights", Signal.FOG);
         SIGNAL_BY_NAME.put("highbeam_wigwag_l", Signal.HIGHBEAM);
         SIGNAL_BY_NAME.put("highbeam_wigwag_r", Signal.HIGHBEAM);
+        SIGNAL_BY_NAME.put("enginerunning", Signal.RUNNING);
         SIGNAL_BY_NAME.put("reverselight", Signal.REVERSE);
         SIGNAL_BY_NAME.put("reverselights", Signal.REVERSE);
         SIGNAL_BY_NAME.put("brakelight", Signal.BRAKELIGHTS);
@@ -210,7 +259,11 @@ public final class LampCircuit {
 
     /** Returns the current numeric signal value (0 when unknown or off). */
     public double signalValue(String name) {
-        int slot = resolveSignalSlot(name);
+        return signalValueAt(resolveSignalSlot(name));
+    }
+
+    /** Returns the current numeric signal value for a previously resolved slot. */
+    public double signalValueAt(int slot) {
         return slot < 0 || slot >= values.length ? 0.0 : values[slot];
     }
 

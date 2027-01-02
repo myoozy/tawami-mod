@@ -112,6 +112,29 @@ public class SoftBodyVehicle {
         boolean reverse = powertrain.driveCount() > 0
                 && powertrain.authoredGearRatio(0, powertrain.selectedGear(0)) < 0;
         lamps.advance(seconds, driverInputs.get(brakeInputSignalId), reverse, powertrain.engineRunning());
+        syncLampElectrics();
+    }
+
+    /**
+     * Bridges lamp-owned signals (e.g. {@code lowhighbeam} for pop-up headlights) into
+     * {@link #electrics} for any hydro/torsionHydro actuator that subscribes to them.
+     */
+    void syncLampElectrics() {
+        syncHydroLampSignals(hydros.controls);
+        syncHydroLampSignals(torsionHydros.controls);
+    }
+
+    private void syncHydroLampSignals(HydroActuatorController controls) {
+        for (int i = 0; i < controls.count; i++) {
+            String source = controls.inputSource[i];
+            if (source == null || source.equalsIgnoreCase(ElectricSignals.BRAKE)) {
+                continue;
+            }
+            int slot = lamps.resolveSignalSlot(source);
+            if (slot >= 0) {
+                electrics.set(controls.inputSignalId[i], lamps.signalValueAt(slot));
+            }
+        }
     }
 
     public SoftBodyVehicle(String vehicleNamespace) {

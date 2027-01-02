@@ -937,15 +937,43 @@ public final class BaselinePowertrainCompiler {
 
     /**
      * DIAGNOSED_FALLBACK topology normalization:
-     * 1) Prune unloaded dead-end branches on multi-output carriers or shared ports when a wheel sibling exists.
-     * 2) Prune redundant shared-port branches whose existing wheel set is already covered by a sibling on the same port.
-     * 3) Couple multiple wheel-bearing outputs sharing one downstream port via synthetic 1:1 locked coaxial differentials.
-     * 4) Downgrade single-output differentials/splitShafts (e.g. after pruning an unloaded PTO branch) to pass-through shafts.
+     * 1) Prune unconnected off-port branches on single-output ideal connectors (shaft/torsionReactor/rangeBox)
+     *    when the active output port has a wheel-bearing branch.
+     * 2) Prune unloaded dead-end branches on multi-output carriers or shared ports when a wheel sibling exists.
+     * 3) Prune redundant shared-port branches whose existing wheel set is already covered by a sibling on the same port.
+     * 4) Couple multiple wheel-bearing outputs sharing one downstream port via synthetic 1:1 locked coaxial differentials.
+     * 5) Downgrade single-output differentials/splitShafts (e.g. after pruning an unloaded PTO branch) to pass-through shafts.
      */
     private static void normalizeFallbackTopology(List<Device> workingDevices, Map<String, Device> names,
                                                   Map<Device, List<Device>> children, Map<Device, List<Device>> neighbors,
                                                   Map<Device, List<String>> errors, Set<Device> isolatedAuxiliaries,
                                                   WheelContainer wheels, List<String> fallbacks) {
+        // Pass A0: Prune unconnected off-port branches on single-output ideal connectors
+        // (e.g. an AWD rear driveline left mounted on port 1 of a FWD shaft with outputPortOverride=[2])
+        // whenever the active output port has a wheel-bearing branch.
+        for (Device parent : List.copyOf(workingDevices)) {
+            if (isolatedAuxiliaries.contains(parent) || isPrimeMover(parent)) continue;
+            if (!Set.of("shaft", "torsionReactor", "rangeBox").contains(parent.type())) continue;
+            if (isWheelEndpointDevice(parent) || !errors.get(parent).isEmpty()) continue;
+            int activePort = outputPort(parent);
+            if (activePort < 1) continue;
+            List<Device> outs = children.get(parent);
+            if (outs == null || outs.size() < 2) continue;
+            boolean hasActiveWheel = outs.stream()
+                    .anyMatch(c -> c.inputIndex() == activePort && containsWheelReference(c, children, new HashSet<>()));
+            if (!hasActiveWheel) continue;
+            for (Device child : List.copyOf(outs)) {
+                if (child.inputIndex() == activePort) continue;
+                if (!containsPrimeMover(child, children, new HashSet<>())
+                        && !hasSubtreeError(child, children, errors, new HashSet<>())) {
+                    pruneSubtree(parent, child, children, neighbors, isolatedAuxiliaries);
+                    fallbacks.add("[fallback] " + child.name() + ": unconnected off-port branch on '"
+                            + parent.name() + "' port " + child.inputIndex()
+                            + " pruned (active output port is " + activePort + ")");
+                }
+            }
+        }
+
         // Pass A: Fixed-point pruning of unloaded dead-end branches on multi-output/shared-port parents.
         boolean pruned;
         do {
@@ -1111,6 +1139,11 @@ public final class BaselinePowertrainCompiler {
             fallbacks.add("[fallback] " + device.name() + ": single-output " + device.type()
                     + " (remaining output '" + sole.name() + "'@" + oldPort + ") downgraded to pass-through shaft");
         }
+    }
+
+    private static boolean isWheelEndpointDevice(Device node) {
+        return "wheel".equals(node.type()) || ("shaft".equals(node.type())
+                && (node.parameters().containsKey("wheelName") || node.parameters().containsKey("connectedWheel")));
     }
 
     private static void collectExistingWheelNames(Device node, Map<Device, List<Device>> children,

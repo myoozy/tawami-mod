@@ -238,6 +238,7 @@ public class PhysicsWorld {
         List<PhysicsRenderTimeline.Writer> renderWriters = new ArrayList<>(activeVehicles.size());
         List<ElectricSnapshot> electricSnapshots = new ArrayList<>(activeVehicles.size());
         for (SoftBodyVehicle vehicle : activeVehicles) {
+            vehicle.syncLampElectrics();
             ElectricSnapshot electricSnapshot = vehicle.electrics.snapshot();
             vehicle.driverInputs.latchTargets(electricSnapshot);
             electricSnapshots.add(electricSnapshot);
@@ -349,7 +350,7 @@ public class PhysicsWorld {
                 if (detailedTimings) metrics.broadphaseCandidateMs += (tii3 - tii2) / 1_000_000.0;
             }
 
-            metrics.narrowChecks += collisionManager.contactCount.get();
+            metrics.narrowChecks += collisionManager.contactCount.get() + collisionManager.edges.count;
             collisionManager.sweptResolvedCount.set(0);
             long softStarted = detailedTimings ? System.nanoTime() : 0L;
             boolean observeInterVehicle = eventTrace.automatic();

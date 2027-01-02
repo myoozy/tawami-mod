@@ -250,6 +250,60 @@ class PowertrainFallbackTest {
         assertTrue(build.fallbacks().stream().allMatch(s -> s.contains("redundant shared-port branch")));
     }
 
+    @Test void unconnectedOffPortBranchOnSingleOutputShaftIsPrunedWhileMiswiredShaftRejects() {
+        var wheels = SplitPowertrainRuntimeTest.body().wheels;
+        // FWD-style single-output shaft with outputPortOverride=[2] driving front axle (W0, W1),
+        // while an unconnected rear driveline remains mounted on port 1 (W2, W3).
+        List<Device> fwdWithRearMounted = List.of(
+                new Device("combustionEngine", "engine", "dummy", 0,
+                        Map.of("inertia", 1, "idleRPM", 800, "maxRPM", 6000, "torque", 200)),
+                new Device("dctGearbox", "gearbox", "engine", 1, Map.of("gearRatios", List.of(-2, 0, 2))),
+                new Device("shaft", "tcase", "gearbox", 1, Map.of("outputPortOverride", List.of(2))),
+                new Device("shaft", "frontShaft", "tcase", 2, Map.of("gearRatio", 1)),
+                new Device("differential", "frontDiff", "frontShaft", 1, Map.of("gearRatio", 3, "diffType", "open")),
+                new Device("shaft", "axleFL", "frontDiff", 1, Map.of("wheelName", "W0")),
+                new Device("shaft", "axleFR", "frontDiff", 2, Map.of("wheelName", "W1")),
+                new Device("torsionReactor", "rearReactor", "tcase", 1, Map.of()),
+                new Device("shaft", "rearShaft", "rearReactor", 1, Map.of("gearRatio", 1)),
+                new Device("differential", "rearDiff", "rearShaft", 1, Map.of("gearRatio", 3, "diffType", "open")),
+                new Device("shaft", "axleRL", "rearDiff", 1, Map.of("wheelName", "W2")),
+                new Device("shaft", "axleRR", "rearDiff", 2, Map.of("wheelName", "W3")));
+
+        assertTrue(BaselinePowertrainCompiler.compile(fwdWithRearMounted, wheels, CompilePolicy.STRICT).drives().isEmpty());
+        var fwdBuild = BaselinePowertrainCompiler.compile(fwdWithRearMounted, wheels, CompilePolicy.DIAGNOSED_FALLBACK);
+        assertEquals(1, fwdBuild.drives().size(), fwdBuild.diagnostics().toString());
+        assertEquals(2, fwdBuild.drives().getFirst().wheels().size());
+        assertEquals(List.of(0, 1), fwdBuild.drives().getFirst().wheels().stream().map(w -> w.wheelIndex()).sorted().toList());
+        assertEquals(1, fwdBuild.fallbacks().size(), fwdBuild.fallbacks().toString());
+        assertTrue(fwdBuild.fallbacks().getFirst().contains("unconnected off-port branch"));
+        assertTrue(fwdBuild.fallbacks().getFirst().contains("active output port is 2"));
+
+        // Symmetric case: default port-1 shaft driving W2/W3 while an unconnected front branch sits on port 2.
+        List<Device> rwdWithFrontMounted = new ArrayList<>(fwdWithRearMounted);
+        rwdWithFrontMounted.set(2, new Device("shaft", "tcase", "gearbox", 1, Map.of()));
+        var rwdBuild = BaselinePowertrainCompiler.compile(rwdWithFrontMounted, wheels, CompilePolicy.DIAGNOSED_FALLBACK);
+        assertEquals(1, rwdBuild.drives().size(), rwdBuild.diagnostics().toString());
+        assertEquals(List.of(2, 3), rwdBuild.drives().getFirst().wheels().stream().map(w -> w.wheelIndex()).sorted().toList());
+        assertTrue(rwdBuild.fallbacks().stream().anyMatch(s -> s.contains("frontShaft") && s.contains("active output port is 1")));
+
+        // Miswired shaft with NO active-port wheel branch must still reject.
+        List<Device> noActiveWheel = List.of(
+                new Device("combustionEngine", "engine", "dummy", 0,
+                        Map.of("inertia", 1, "idleRPM", 800, "maxRPM", 6000, "torque", 200)),
+                new Device("dctGearbox", "gearbox", "engine", 1, Map.of("gearRatios", List.of(-2, 0, 2))),
+                new Device("shaft", "tcase", "gearbox", 1, Map.of("outputPortOverride", List.of(2))),
+                new Device("shaft", "stub", "tcase", 2, Map.of("gearRatio", 1)),
+                new Device("differential", "rearDiff", "tcase", 1, Map.of("gearRatio", 3, "diffType", "open")),
+                new Device("shaft", "axleRL", "rearDiff", 1, Map.of("wheelName", "W2")),
+                new Device("shaft", "axleRR", "rearDiff", 2, Map.of("wheelName", "W3")));
+        assertTrue(BaselinePowertrainCompiler.compile(noActiveWheel, wheels, CompilePolicy.DIAGNOSED_FALLBACK).drives().isEmpty());
+
+        // Off-port branch containing a parser/validation error must NOT be silently pruned.
+        List<Device> corruptedOffPort = new ArrayList<>(fwdWithRearMounted);
+        corruptedOffPort.set(8, new Device("shaft", "rearShaft", "rearReactor", 1, Map.of("!parseError", "bad value")));
+        assertTrue(BaselinePowertrainCompiler.compile(corruptedOffPort, wheels, CompilePolicy.DIAGNOSED_FALLBACK).drives().isEmpty());
+    }
+
     @Test void structuralAndNumericalCorruptionStillRejectsEvenInFallbackMode() {
         var wheels = SplitPowertrainRuntimeTest.body().wheels;
         // Missing wheel

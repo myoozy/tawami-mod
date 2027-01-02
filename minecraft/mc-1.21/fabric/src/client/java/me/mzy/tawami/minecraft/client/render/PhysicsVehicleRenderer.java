@@ -319,14 +319,19 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
                     RenderSystem.blendFunc(blend[0], blend[1]);
                 }
                 if (draw.emission > 0) {
-                    // A missing emission mask must never turn the entire surface white.
-                    TextureResource mask = MaterialLibrary.resolveTexture(plan.diffusePath());
-                    if (mask == null) {
-                        warnOnceUnresolvedTexture(flex.vehicleNamespace, range.materialName, plan.diffusePath());
-                        continue;
+                    int texture;
+                    if (!plan.hasTexture()) {
+                        texture = VehicleTextureUploader.INSTANCE.getWhiteTexture();
+                    } else {
+                        // A missing emission mask must never turn the entire surface white.
+                        TextureResource mask = MaterialLibrary.resolveTexture(plan.diffusePath());
+                        if (mask == null) {
+                            warnOnceUnresolvedTexture(flex.vehicleNamespace, range.materialName, plan.diffusePath());
+                            continue;
+                        }
+                        texture = VehicleTextureUploader.INSTANCE.getOrUpload(mask, flex.vehicleNamespace, false);
+                        if (texture == VehicleTextureUploader.INSTANCE.getWhiteTexture()) continue;
                     }
-                    int texture = VehicleTextureUploader.INSTANCE.getOrUpload(mask, flex.vehicleNamespace, false);
-                    if (texture == VehicleTextureUploader.INSTANCE.getWhiteTexture()) continue;
                     pipeline.drawRange(range, texture, plan, modelView, projection,
                             RenderSystem.getShader(), draw.light, draw.emission);
                 } else {

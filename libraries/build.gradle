@@ -75,6 +75,13 @@ project(':regression') {
         testClassesDirs = sourceSets.testFixtures.output.classesDirs
         classpath = sourceSets.testFixtures.runtimeClasspath + configurations.testRuntimeClasspath
     }
+    tasks.register('edgeBench', JavaExec) {
+        classpath = sourceSets.testFixtures.runtimeClasspath
+        mainClass = 'me.mzy.tawami.simulation.physics.EdgeContactTest'
+        args project.findProperty('edgeMode') ?: 'timing'
+        jvmArgs '-XX:ActiveProcessorCount=4'
+        systemProperty 'tawami.disableEdgeContacts', project.findProperty('disableEdges') ?: 'false'
+    }
     tasks.register('propAcceptance', Test) {
         group = 'verification'
         testClassesDirs = sourceSets.testFixtures.output.classesDirs

@@ -45,6 +45,7 @@ public final class PowertrainInputAssembler {
         var result = new ArrayList<BaselinePowertrainConfig.Device>();
         var winners = new HashMap<String,Integer>();
         var winnerSources = new HashMap<String,String>();
+        var winnerPartIndices = new HashMap<String,Integer>();
         var sourcesSeen = new HashMap<String,Set<String>>();
         var ambiguous = new HashSet<String>();
         for (int partIndex = 0; partIndex < parts.size(); partIndex++) {
@@ -78,9 +79,16 @@ public final class PowertrainInputAssembler {
                     if (previousIndex == null) {
                         winners.put(name, result.size() - 1);
                         winnerSources.put(name, sourceName);
+                        winnerPartIndices.put(name, partIndex);
                     }
                     if (sameSourceRepeat) ambiguous.add(name);
                 } else if (sameSourceRepeat || sourceName.equals(winnerSources.get(name))) {
+                    BaselinePowertrainConfig.Device existing = result.get(previousIndex);
+                    if (sourceName.equals(winnerSources.get(name))
+                            && !Integer.valueOf(partIndex).equals(winnerPartIndices.get(name))
+                            && sameDeviceSpec(existing, device)) {
+                        continue;
+                    }
                     ambiguous.add(name);
                     result.add(withNotice(device, "same-part duplicate declaration in part '" + sourceName + "'"));
                 } else {
@@ -95,10 +103,20 @@ public final class PowertrainInputAssembler {
                     result.add(replacement);
                     winners.put(name, result.size() - 1);
                     winnerSources.put(name, sourceName);
+                    winnerPartIndices.put(name, partIndex);
                 }
             }
         }
         return result.stream().filter(java.util.Objects::nonNull).toList();
+    }
+
+    private static boolean sameDeviceSpec(BaselinePowertrainConfig.Device a, BaselinePowertrainConfig.Device b) {
+        return a != null && b != null
+                && java.util.Objects.equals(a.type(), b.type())
+                && java.util.Objects.equals(a.name(), b.name())
+                && java.util.Objects.equals(a.inputName(), b.inputName())
+                && a.inputIndex() == b.inputIndex()
+                && java.util.Objects.equals(a.parameters(), b.parameters());
     }
 
     private static boolean hasErrorMarker(BaselinePowertrainConfig.Device device) {

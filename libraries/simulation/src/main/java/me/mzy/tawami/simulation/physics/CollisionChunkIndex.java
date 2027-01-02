@@ -109,6 +109,8 @@ final class CollisionChunkIndex {
         splitTriangles(collidableTriangles, oversizedTriangleCount, collidableTriangles.length, meshlets);
         meshlets = refineLeavesByAtomicIsland(meshlets, true);
         triangleMembers = flatten(meshlets);
+        edgeIndex = null;
+        surfaceEdges = null;
         triangleMeshletStart = starts(meshlets);
         regroupableMeshletCount = countMultiMemberLeaves(meshlets);
         refreshSuperIslandTags();
@@ -278,6 +280,7 @@ final class CollisionChunkIndex {
         }
         allMeshletsMinX = totalMeshletMinX; allMeshletsMinY = totalMeshletMinY; allMeshletsMinZ = totalMeshletMinZ;
         allMeshletsMaxX = totalMeshletMaxX; allMeshletsMaxY = totalMeshletMaxY; allMeshletsMaxZ = totalMeshletMaxZ;
+        if (edgeIndex != null) edgeIndex.invalidateLiveOwners();
         refitMeshletBoundsNanos = detailedTimings ? System.nanoTime() - stageStarted : 0L;
     }
 
@@ -900,6 +903,204 @@ final class CollisionChunkIndex {
             }
         }
         return result;
+    }
+
+    private static final double DIAGONAL_EDGE_MARGIN =
+            Math.sqrt(2.0) * CollisionPipeline.SOFT_CONTACT_THICKNESS + 1e-6;
+
+    private EdgeIndex edgeIndex;
+    private EnvironmentEdgeContacts.SurfaceEdges surfaceEdges;
+
+    EnvironmentEdgeContacts.SurfaceEdges surfaceEdges() {
+        if (surfaceEdges == null || surfaceEdges.builtTriangleCount != vehicle.triangles.count) {
+            surfaceEdges = new EnvironmentEdgeContacts.SurfaceEdges(vehicle.triangles);
+        }
+        return surfaceEdges;
+    }
+
+    boolean surfaceOverlap(CollisionChunkIndex other) {
+        return overlaps(allMeshletsMinX, allMeshletsMinY, allMeshletsMinZ,
+                allMeshletsMaxX, allMeshletsMaxY, allMeshletsMaxZ,
+                other.allMeshletsMinX, other.allMeshletsMinY, other.allMeshletsMinZ,
+                other.allMeshletsMaxX, other.allMeshletsMaxY, other.allMeshletsMaxZ);
+    }
+
+    /** Early-exit check whether any active meshlet of this vehicle overlaps any of {@code other}. */
+    boolean hasAnyMeshletOverlap(CollisionChunkIndex other) {
+        return appendEdges(other, null);
+    }
+
+    /**
+     * Lazy per-vehicle edge ownership and sweep scratch built only when two
+     * vehicles' swept surfaces overlap. Reuses the existing meshlet partition
+     * and swept node bounds.
+     */
+    private final class EdgeIndex {
+        final long[] keys = new long[triangleMeshletCount()];
+        final double[] prefix = new double[keys.length];
+        final int[] nodeA = new int[3 * triangleMembers.length];
+        final int[] nodeB = new int[nodeA.length];
+        final int[] prior = new int[nodeA.length];
+        final int[] liveMembers = new int[nodeA.length];
+        final int[] liveEnd = new int[keys.length];
+
+        EdgeIndex() {
+            Arrays.fill(liveEnd, -1);
+            Map<Long, Integer> lastByEdge = new java.util.HashMap<>();
+            TriangleContainer triangles = vehicle.triangles;
+            for (int i = 0; i < triangleMembers.length; i++) {
+                int tri = triangleMembers[i];
+                register(lastByEdge, 3 * i, triangles.node1[tri], triangles.node2[tri]);
+                register(lastByEdge, 3 * i + 1, triangles.node2[tri], triangles.node3[tri]);
+                register(lastByEdge, 3 * i + 2, triangles.node3[tri], triangles.node1[tri]);
+            }
+        }
+
+        void invalidateLiveOwners() {
+            Arrays.fill(liveEnd, -1);
+        }
+
+        private void register(Map<Long, Integer> lastByEdge, int edgeSlot, int u, int v) {
+            int lo = Math.min(u, v);
+            int hi = Math.max(u, v);
+            nodeA[edgeSlot] = lo;
+            nodeB[edgeSlot] = hi;
+            Integer prev = lastByEdge.put(((long) lo << 32) | hi, edgeSlot);
+            prior[edgeSlot] = prev == null ? -1 : prev;
+        }
+
+        // Only sort the portion of this vehicle inside the querying vehicle's swept bounds.
+        int prepareSweep(CollisionChunkIndex query) {
+            int count = 0;
+            for (int meshlet = 0; meshlet < keys.length; meshlet++) {
+                if (meshletOverlapsSurface(meshlet, query)) {
+                    keys[count++] = sortKey(meshletMinX[meshlet], meshlet);
+                }
+            }
+            Arrays.sort(keys, 0, count);
+            double prefixMax = Double.NEGATIVE_INFINITY;
+            for (int i = 0; i < count; i++) {
+                prefixMax = Math.max(prefixMax, meshletMaxX[(int) keys[i]]);
+                prefix[i] = prefixMax;
+            }
+            return count;
+        }
+
+        // A meshlet owns a fixed slice. Resolve live owners only on the first overlapping pair.
+        int liveEndOf(int meshlet) {
+            if (liveEnd[meshlet] >= 0) return liveEnd[meshlet];
+            int write = 3 * triangleMeshletStart[meshlet];
+            int sliceEnd = 3 * triangleMeshletStart[meshlet + 1];
+            for (int edgeSlot = write; edgeSlot < sliceEnd; edgeSlot++) {
+                if (!isEdgeActive(edgeSlot)) continue;
+                int prev = prior[edgeSlot];
+                while (prev >= 0 && !isEdgeActive(prev)) prev = prior[prev];
+                if (prev < 0) liveMembers[write++] = edgeSlot;
+            }
+            return liveEnd[meshlet] = write;
+        }
+
+        private boolean isEdgeActive(int edgeSlot) {
+            return triangleMinX[triangleMembers[edgeSlot / 3]] != Double.POSITIVE_INFINITY;
+        }
+    }
+
+    private EdgeIndex edges() {
+        if (edgeIndex == null) edgeIndex = new EdgeIndex();
+        return edgeIndex;
+    }
+
+    private boolean meshletOverlapsSurface(int meshlet, CollisionChunkIndex other) {
+        return overlaps(meshletMinX[meshlet], meshletMinY[meshlet], meshletMinZ[meshlet],
+                meshletMaxX[meshlet], meshletMaxY[meshlet], meshletMaxZ[meshlet],
+                other.allMeshletsMinX, other.allMeshletsMinY, other.allMeshletsMinZ,
+                other.allMeshletsMaxX, other.allMeshletsMaxY, other.allMeshletsMaxZ);
+    }
+
+    // A null output is an early-exit island connectivity query.
+    boolean appendEdges(CollisionChunkIndex other, EdgeContacts out) {
+        if (!surfaceOverlap(other)) return false;
+        EdgeIndex left = edges();
+        EdgeIndex right = other.edges();
+        int rightCount = right.prepareSweep(this);
+        if (rightCount == 0) return false;
+
+        double radius = CollisionPipeline.SOFT_CONTACT_THICKNESS;
+        for (int leftMeshlet = 0; leftMeshlet < left.keys.length; leftMeshlet++) {
+            if (!meshletOverlapsSurface(leftMeshlet, other)) continue;
+            double lmMinX = meshletMinX[leftMeshlet], lmMinY = meshletMinY[leftMeshlet], lmMinZ = meshletMinZ[leftMeshlet];
+            double lmMaxX = meshletMaxX[leftMeshlet], lmMaxY = meshletMaxY[leftMeshlet], lmMaxZ = meshletMaxZ[leftMeshlet];
+
+            int first = firstPrefixCandidate(right.prefix, 0, rightCount, lmMinX);
+            long limit = sortableLimit(lmMaxX);
+            for (int k = first; k < rightCount && right.keys[k] <= limit; k++) {
+                int rightMeshlet = (int) right.keys[k];
+                double rmMinX = other.meshletMinX[rightMeshlet], rmMinY = other.meshletMinY[rightMeshlet], rmMinZ = other.meshletMinZ[rightMeshlet];
+                double rmMaxX = other.meshletMaxX[rightMeshlet], rmMaxY = other.meshletMaxY[rightMeshlet], rmMaxZ = other.meshletMaxZ[rightMeshlet];
+                if (!overlaps(lmMinX, lmMinY, lmMinZ, lmMaxX, lmMaxY, lmMaxZ,
+                        rmMinX, rmMinY, rmMinZ, rmMaxX, rmMaxY, rmMaxZ)) {
+                    continue;
+                }
+                if (out == null) return true;
+
+                int leftStart = 3 * triangleMeshletStart[leftMeshlet];
+                int leftEnd = left.liveEndOf(leftMeshlet);
+                int rightStart = 3 * other.triangleMeshletStart[rightMeshlet];
+                int rightEnd = right.liveEndOf(rightMeshlet);
+                for (int lIdx = leftStart; lIdx < leftEnd; lIdx++) {
+                    int leftEdge = left.liveMembers[lIdx];
+                    int a = left.nodeA[leftEdge], b = left.nodeB[leftEdge];
+                    double eMinX = Math.min(nodeMinX[a], nodeMinX[b]) - radius;
+                    double eMaxX = Math.max(nodeMaxX[a], nodeMaxX[b]) + radius;
+                    if (eMaxX < rmMinX || eMinX > rmMaxX) continue;
+                    double eMinY = Math.min(nodeMinY[a], nodeMinY[b]) - radius;
+                    double eMaxY = Math.max(nodeMaxY[a], nodeMaxY[b]) + radius;
+                    if (eMaxY < rmMinY || eMinY > rmMaxY) continue;
+                    double eMinZ = Math.min(nodeMinZ[a], nodeMinZ[b]) - radius;
+                    double eMaxZ = Math.max(nodeMaxZ[a], nodeMaxZ[b]) + radius;
+                    if (eMaxZ < rmMinZ || eMinZ > rmMaxZ) continue;
+
+                    int leftTri = triangleMembers[leftEdge / 3];
+                    for (int rIdx = rightStart; rIdx < rightEnd; rIdx++) {
+                        int rightEdge = right.liveMembers[rIdx];
+                        int c = right.nodeA[rightEdge], d = right.nodeB[rightEdge];
+                        if (eMaxX >= Math.min(other.nodeMinX[c], other.nodeMinX[d])
+                                && eMinX <= Math.max(other.nodeMaxX[c], other.nodeMaxX[d])
+                                && eMaxY >= Math.min(other.nodeMinY[c], other.nodeMinY[d])
+                                && eMinY <= Math.max(other.nodeMaxY[c], other.nodeMaxY[d])
+                                && eMaxZ >= Math.min(other.nodeMinZ[c], other.nodeMinZ[d])
+                                && eMinZ <= Math.max(other.nodeMaxZ[c], other.nodeMaxZ[d])) {
+                            if (diagonalGap(a, b, other, c, d)) continue;
+                            out.add(vehicle, a, b, leftTri,
+                                    other.vehicle, c, d, other.triangleMembers[rightEdge / 3]);
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    // Project the convex hull of each edge's two swept endpoint boxes. The ordinary
+    // edge AABB also includes empty corners, especially on long diagonal edges.
+    private boolean diagonalGap(int a, int b, CollisionChunkIndex other, int c, int d) {
+        return separatedOnPlane(a, b, c, d, nodeMinX, nodeMaxX, nodeMinY, nodeMaxY,
+                        other.nodeMinX, other.nodeMaxX, other.nodeMinY, other.nodeMaxY)
+                || separatedOnPlane(a, b, c, d, nodeMinX, nodeMaxX, nodeMinZ, nodeMaxZ,
+                        other.nodeMinX, other.nodeMaxX, other.nodeMinZ, other.nodeMaxZ)
+                || separatedOnPlane(a, b, c, d, nodeMinY, nodeMaxY, nodeMinZ, nodeMaxZ,
+                        other.nodeMinY, other.nodeMaxY, other.nodeMinZ, other.nodeMaxZ);
+    }
+
+    private static boolean separatedOnPlane(int a, int b, int c, int d,
+                                            double[] xLo, double[] xHi, double[] yLo, double[] yHi,
+                                            double[] uLo, double[] uHi, double[] vLo, double[] vHi) {
+        // The two unnormalized axes (1,1) and (1,-1) have length sqrt(2).
+        double margin = DIAGONAL_EDGE_MARGIN;
+        return Math.max(xHi[a] + yHi[a], xHi[b] + yHi[b]) + margin < Math.min(uLo[c] + vLo[c], uLo[d] + vLo[d])
+                || Math.max(uHi[c] + vHi[c], uHi[d] + vHi[d]) + margin < Math.min(xLo[a] + yLo[a], xLo[b] + yLo[b])
+                || Math.max(xHi[a] - yLo[a], xHi[b] - yLo[b]) + margin < Math.min(uLo[c] - vHi[c], uLo[d] - vHi[d])
+                || Math.max(uHi[c] - vLo[c], uHi[d] - vLo[d]) + margin < Math.min(xLo[a] - yHi[a], xLo[b] - yHi[b]);
     }
 
     private static long sortKey(double value, int original) {

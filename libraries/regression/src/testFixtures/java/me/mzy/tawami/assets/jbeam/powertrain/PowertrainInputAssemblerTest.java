@@ -87,6 +87,17 @@ class PowertrainInputAssemblerTest {
                 .anyMatch(note -> note.contains("(Tawami policy)")));
     }
 
+    @Test void identicalCrossPartRepeatFromSameSourceDeduplicatesCleanly() {
+        var diff = Map.<String,Object>of("powertrain", List.of(HEADER,
+                List.of("differential", "rear_diff", "driveshaft", 1, Map.of("diffType", "open"))));
+        var assembled = PowertrainInputAssembler.assemble(List.of(diff, diff), Map.of(),
+                List.of("rear_diff_part", "rear_diff_part"));
+
+        assertEquals(1, assembled.size());
+        assertEquals("rear_diff", assembled.getFirst().name());
+        assertEquals("differential", assembled.getFirst().type());
+    }
+
     @Test void parserErrorMarkedDeviceIsNeverHiddenByLaterValidDeclaration() {
         var conflict = Map.<String,Object>of("powertrain", List.of(HEADER,
                 List.of("shaft", "same", "engine", 1, "invalid-extra-value")));

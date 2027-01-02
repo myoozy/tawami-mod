@@ -226,7 +226,51 @@ public final class MaterialDefinition {
                     || !Float.isFinite(tint.a()) || number(stage, "emissiveIntensityNits", 1) <= 0) return null;
             return MaterialRenderPlan.translucent(map, null, tint, "Additive");
         }
-        return null;
+        return uniformEmissionPlan(array);
+    }
+
+    /**
+     * Textureless uniform glow fallback for materials that declare {@code "emissive": true}
+     * without an {@code emissiveMap} (for example lamp glow materials with {@code emissiveFactor}
+     * on stage 0 and {@code emissive: true} on stage 0 or stage 1).
+     */
+    private static MaterialRenderPlan uniformEmissionPlan(JsonArray array) {
+        int limit = Math.min(4, array.size());
+        int emissiveStage = -1;
+        for (int i = 0; i < limit; i++) {
+            if (!(array.get(i) instanceof JsonObject stage)) continue;
+            if (bool(stage, "emissive", false)) {
+                emissiveStage = i;
+                break;
+            }
+        }
+        if (emissiveStage < 0) return null;
+
+        RgbaColor tint = null;
+        for (int i = emissiveStage; i >= 0 && tint == null; i--) {
+            if (array.get(i) instanceof JsonObject stage) {
+                if (number(stage, "emissiveIntensityNits", 1) <= 0) return null;
+                tint = readColor(stage.get("emissiveFactor"));
+            }
+        }
+        // Without an explicit emissiveFactor, a stale legacy "emissive": true flag on
+        // chrome/trim/textured materials must not turn the surface into a solid glow.
+        if (tint == null) return null;
+        if (!Float.isFinite(tint.r()) || !Float.isFinite(tint.g()) || !Float.isFinite(tint.b())
+                || !Float.isFinite(tint.a())) {
+            return null;
+        }
+        float r = Math.max(0f, tint.r());
+        float g = Math.max(0f, tint.g());
+        float b = Math.max(0f, tint.b());
+        float peak = Math.max(r, Math.max(g, b));
+        if (peak <= 0f) return null;
+        if (peak > 1f) {
+            r /= peak;
+            g /= peak;
+            b /= peak;
+        }
+        return MaterialRenderPlan.translucent(null, null, new RgbaColor(r, g, b, 1f), "Additive");
     }
 
     private static RgbaColor parseColorFactor(JsonObject json) {
